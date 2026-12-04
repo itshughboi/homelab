@@ -1,0 +1,76 @@
+# TrueNAS SCALE -> Prometheus. TrueNAS pushes its reporting data (Netdata) as Graphite to
+# 10.10.30.73:9109 (Reporting -> Exporters -> GRAPHITE, prefix "truenas"); graphite_exporter turns it
+# into Prometheus metrics with the community mapping (truenas-graphite-mapping.conf) and serves them
+# on 9108. No credentials involved.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: truenas-graphite
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: truenas-graphite}}
+  template:
+    metadata:
+      labels: {app: truenas-graphite}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 65534, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: graphite-exporter
+          image: prom/graphite-exporter:v0.17.0
+          args:
+            - --graphite.mapping-config=/config/truenas-graphite-mapping.conf
+            - --graphite.sample-expiry=10m
+          ports:
+            - {name: graphite, containerPort: 9109, protocol: TCP}
+            - {name: metrics, containerPort: 9108}
+          volumeMounts: [{name: mapping, mountPath: /config, readOnly: true}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 20m, memory: 64Mi}, limits: {memory: 256Mi}}
+      volumes:
+        - name: mapping
+          configMap: {name: truenas-graphite-mapping}
+---
+# TrueNAS pushes here (Cilium LB IPAM, minipc-pool)
+apiVersion: v1
+kind: Service
+metadata:
+  name: truenas-graphite-push
+  annotations:
+    lbipam.cilium.io/ips: "10.10.30.73"
+spec:
+  type: LoadBalancer
+  selector: {app: truenas-graphite}
+  ports: [{name: graphite, port: 9109, targetPort: graphite, protocol: TCP}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: truenas-graphite
+  labels: {app: truenas-graphite}
+spec:
+  selector: {app: truenas-graphite}
+  ports: [{name: metrics, port: 9108, targetPort: metrics}]
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: truenas-graphite
+spec:
+  selector: {matchLabels: {app: truenas-graphite}}
+  endpoints:
+    - port: metrics
+      interval: 60s
+      honorLabels: true   # keep the mapping's job/instance labels (the dashboards expect job="truenas")
+---
+# The LAN (TrueNAS) reaches the Graphite port through the LoadBalancer IP. Entities, as in
+# syncthing/networkpolicy-lan.yaml: traffic arriving via the LB isn't a pod/namespace.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-truenas-graphite-push
+spec:
+  endpointSelector: {matchLabels: {app: truenas-graphite}}
+  ingress:
+    - fromEntities: [world, remote-node, host]
+      toPorts:
+        - ports: [{port: "9109", protocol: TCP}]

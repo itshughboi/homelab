@@ -1,0 +1,21 @@
+# IPs handed to type: LoadBalancer Services. Keep outside the UniFi DHCP pool.
+apiVersion: cilium.io/v2
+kind: CiliumLoadBalancerIPPool
+metadata:
+  name: minipc-pool
+spec:
+  blocks:
+    - start: 10.10.30.70
+      stop: 10.10.30.79
+---
+apiVersion: cilium.io/v2alpha1
+kind: CiliumL2AnnouncementPolicy
+metadata:
+  name: minipc-l2
+spec:
+  loadBalancerIPs: true
+  externalIPs: false   # only announce LB-IPAM addresses (audit S-07; values.yaml externalIPs off)
+  nodeSelector:
+    matchExpressions:
+      - key: node-role.kubernetes.io/control-plane
+        operator: DoesNotExist

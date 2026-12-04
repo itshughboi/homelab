@@ -1,0 +1,58 @@
+# romm on Talos: the manifests in this folder plus the patches below.
+# Plain kustomize (Argo CD compatible). Build: kubectl kustomize .
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: romm            # = the folder name = Argo CD's destination namespace
+resources:
+  - deployment.yaml
+  - ingressroute.yaml
+  - mariadb.yaml
+  - namespace.yaml
+  - pvc.yaml
+  - service.yaml
+# Newer of production (Docker) and the k3s manifest - never older than Docker
+images:
+  - name: rommapp/romm
+    newTag: "5.0.0"
+  - name: mariadb
+    newTag: "11.8.6"
+patches:
+  # Live Docker hostname under .talos.hughboi.cc; Traefik's default (lab CA) cert
+  - target: {kind: IngressRoute, name: romm}
+    patch: |-
+      - op: replace
+        path: /spec/routes/0/match
+        value: Host(`romm.talos.hughboi.cc`)
+      - op: replace
+        path: /spec/tls
+        value: {}
+  # lab size (was 10Gi)
+  - target: {kind: PersistentVolumeClaim, name: romm-resources}
+    patch: |-
+      - op: replace
+        path: /spec/resources/requests/storage
+        value: 5Gi
+  # lab size (was 100Gi)
+  - target: {kind: PersistentVolumeClaim, name: romm-library}
+    patch: |-
+      - op: replace
+        path: /spec/resources/requests/storage
+        value: 5Gi
+  # lab size (was 10Gi)
+  - target: {kind: PersistentVolumeClaim, name: romm-assets}
+    patch: |-
+      - op: replace
+        path: /spec/resources/requests/storage
+        value: 5Gi
+  # Default for every workload: no legacy service-link env vars (FOO_PORT=tcp://...). Apps here
+  # reach each other by DNS, and several read <APP>_PORT as their own setting and crash.
+  - target: {kind: Deployment}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/enableServiceLinks
+        value: false
+generators:
+  - ksops.yaml
+# Default-deny ingress + the allows every app needs (traefik, monitoring, homepage, own namespace)
+components:
+  - ../../components/default-deny-ingress

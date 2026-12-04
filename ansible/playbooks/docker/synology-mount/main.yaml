@@ -1,0 +1,105 @@
+---
+# The Synology "jellyfin" share on dock-prod (issue #138): credentials in a root-only file, mounted
+# on demand (systemd automount), so a boot-time network hiccup can't leave an empty folder behind.
+#
+#   ansible-playbook playbooks/docker/synology-mount/main.yaml
+#
+# Prerequisite (once, and after every password change): the credentials file
+# /etc/samba/synology-jellyfin.cred (root, 0600) with two lines `username=...` / `password=...`.
+# Owner writes it without the password ever being shown; see README.md here.
+#
+# Before: /etc/systemd/system/mnt-jellyfin.mount had username/password inline and was world-readable,
+# mounted once at boot (failed on 2026-10-15: "connection refused", no retry), plus a dead fstab line
+# pointing at a credentials file that didn't exist.
+# Now: mnt-jellyfin.automount mounts //10.10.10.15/jellyfin at /mnt/jellyfin on first access and keeps
+# it; the mount unit reads the credentials file. Jellyfin binds /mnt/jellyfin/Concerts read-only with
+# create_host_path: false - that path only exists while the share is mounted, so Docker refuses to
+# start the container instead of handing it an empty folder.
+
+- name: Synology jellyfin share on dock-prod
+  hosts: dock-prod
+  gather_facts: false
+  become: true
+  vars:
+    cred_file: /etc/samba/synology-jellyfin.cred
+  tasks:
+    - name: The credentials file exists and is root-only
+      ansible.builtin.stat:
+        path: "{{ cred_file }}"
+      register: cred
+
+    - name: Stop if it doesn't
+      ansible.builtin.assert:
+        that:
+          - cred.stat.exists
+          - cred.stat.pw_name == 'root'
+          - cred.stat.mode == '0600'
+        fail_msg: "Write {{ cred_file }} first (root, 0600): see this playbook's README.md"
+
+    - name: Mount unit (reads the credentials file; no password in the unit)
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/mnt-jellyfin.mount
+        mode: "0644"
+        content: |
+          # Managed by ansible/playbooks/docker/synology-mount. Started by mnt-jellyfin.automount.
+          [Unit]
+          Description=Synology jellyfin share (//10.10.10.15/jellyfin)
+          After=network-online.target
+          Wants=network-online.target
+
+          [Mount]
+          What=//10.10.10.15/jellyfin
+          Where=/mnt/jellyfin
+          Type=cifs
+          Options=credentials={{ cred_file }},iocharset=utf8,file_mode=0777,dir_mode=0777,_netdev
+          TimeoutSec=30
+
+    - name: Automount unit (mounts on first access, after boot as well)
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/mnt-jellyfin.automount
+        mode: "0644"
+        content: |
+          # Managed by ansible/playbooks/docker/synology-mount
+          [Unit]
+          Description=Automount the Synology jellyfin share
+
+          [Automount]
+          Where=/mnt/jellyfin
+          TimeoutIdleSec=0
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Retire the dead fstab line (pointed at a credentials file that never existed)
+      ansible.builtin.replace:
+        path: /etc/fstab
+        regexp: '^(//10\.10\.10\.15/jellyfin\s.*)$'
+        replace: '# replaced by mnt-jellyfin.automount (ansible synology-mount, #138): \1'
+
+    - name: Switch to the automount (unmount the old session, then mount through the automount)
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          systemctl daemon-reload
+          systemctl disable mnt-jellyfin.mount 2>/dev/null || true
+          systemctl stop mnt-jellyfin.mount || true
+          systemctl enable --now mnt-jellyfin.automount
+          ls /mnt/jellyfin/Concerts >/dev/null
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Check - the share is mounted, from the credentials file, with content
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          findmnt -no FSTYPE /mnt/jellyfin | grep -qx cifs || { echo "not a cifs mount"; exit 1; }
+          n=$(ls -A /mnt/jellyfin/Concerts | wc -l); [ "$n" -gt 0 ] || { echo "Concerts is empty"; exit 1; }
+          grep -q 'password=' /etc/systemd/system/mnt-jellyfin.mount && { echo "password still in the unit"; exit 1; }
+          echo "ok: cifs mounted, Concerts has $n entries, no password in the unit"
+        executable: /bin/bash
+      register: syn_check
+      changed_when: false
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: "{{ syn_check.stdout }}"

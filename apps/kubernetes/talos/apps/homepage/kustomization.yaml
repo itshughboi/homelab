@@ -1,0 +1,102 @@
+# homepage on Talos: the manifests in this folder plus the patches below.
+# Plain kustomize (Argo CD compatible). Build: kubectl kustomize .
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: homepage            # = the folder name = Argo CD's destination namespace
+resources:
+  - deployment.yaml
+  - ingressroute.yaml
+  - namespace.yaml
+  - pvc.yaml
+  - service.yaml
+# Newer of production (Docker) and the k3s manifest - never older than Docker
+images:
+  - name: ghcr.io/gethomepage/homepage
+    newTag: "v1.13.1"
+configMapGenerator:
+  # Dashboard config lives in git (config/); the name gets a content hash, so editing a file
+  # rolls the Deployment automatically.
+  - name: homepage-config
+    namespace: homepage
+    files:
+      - config/settings.yaml
+      - config/services.yaml
+      - config/widgets.yaml
+      - config/bookmarks.yaml
+      - config/kubernetes.yaml
+      - config/docker.yaml
+      - config/proxmox.yaml
+      - config/custom.css
+      - config/custom.js
+patches:
+  # Live Docker hostname under .talos.hughboi.cc; Traefik's default (lab CA) cert
+  - target: {kind: IngressRoute, name: homepage}
+    patch: |-
+      - op: replace
+        path: /spec/routes/0/match
+        value: Host(`home.talos.hughboi.cc`)
+      - op: replace
+        path: /spec/tls
+        value: {}
+  # Default for every workload: no legacy service-link env vars (FOO_PORT=tcp://...). Apps here
+  # reach each other by DNS, and several read <APP>_PORT as their own setting and crash.
+  - target: {kind: Deployment}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/enableServiceLinks
+        value: false
+  # Mount the generated config files over the PVC copies (homepage still writes logs to the PVC)
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: homepage
+        namespace: homepage
+      spec:
+        template:
+          spec:
+            containers:
+              - name: homepage
+                volumeMounts:
+                  - name: homepage-config
+                    mountPath: /app/config/settings.yaml
+                    subPath: settings.yaml
+                  - name: homepage-config
+                    mountPath: /app/config/services.yaml
+                    subPath: services.yaml
+                  - name: homepage-config
+                    mountPath: /app/config/widgets.yaml
+                    subPath: widgets.yaml
+                  - name: homepage-config
+                    mountPath: /app/config/bookmarks.yaml
+                    subPath: bookmarks.yaml
+                  - name: homepage-config
+                    mountPath: /app/config/kubernetes.yaml
+                    subPath: kubernetes.yaml
+                  - name: homepage-config
+                    mountPath: /app/config/docker.yaml
+                    subPath: docker.yaml
+                  - name: homepage-config
+                    mountPath: /app/config/proxmox.yaml
+                    subPath: proxmox.yaml
+                  - name: homepage-config
+                    mountPath: /app/config/custom.css
+                    subPath: custom.css
+                  - name: homepage-config
+                    mountPath: /app/config/custom.js
+                    subPath: custom.js
+            volumes:
+              - name: homepage-config
+                configMap:
+                  name: homepage-config
+  # Read pod/node metrics for the cluster widget and per-service CPU/memory
+  - target: {kind: ClusterRole, name: homepage}
+    patch: |-
+      - op: add
+        path: /rules/-
+        value: {apiGroups: [metrics.k8s.io], resources: [nodes, pods], verbs: [get, list]}
+generators:
+  - ksops.yaml
+# Default-deny ingress + the allows every app needs (traefik, monitoring, homepage, own namespace)
+components:
+  - ../../components/default-deny-ingress

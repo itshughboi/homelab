@@ -1,0 +1,331 @@
+---
+# Deploy a Docker Compose service on a remote host, with SOPS-encrypted secrets
+# decrypted on the controller (Athena) only — the private age key never leaves
+# Athena, and the target host never needs sops/age installed at all.
+#
+# Equivalent of running `./scripts/sops-run.sh <service> up -d` by hand on the
+# target host, but driven from Semaphore over SSH — no manual server access.
+#
+# Usage (Semaphore Task Template — prompt for `service` as an extra var):
+#   ansible-playbook -i ../../../inventories/hosts.ini main.yaml -e service=ntfy
+#
+# Requires: apps/docker/<service>/.env.sops must already exist (run
+# ./scripts/sops-migrate.sh <service> once, from a machine with the age key,
+# before the first sops-deploy run for a given service).
+#
+# Some services (e.g. mailrise) bake secrets directly into a config file
+# instead of reading them from env vars — for those, apps/docker/<service>/
+# has one or more <filename>.<ext>.sops files instead of (or alongside)
+# .env.sops, and this playbook decrypts each straight to <filename>.<ext> on
+# the target host (strips the trailing ".sops" only — mailrise.conf.sops ->
+# mailrise.conf). There's no migrate-script equivalent for this yet —
+# encrypt by hand with:
+#   sops --encrypt --config .sops.yaml apps/docker/<service>/<filename>.<ext> \
+#     > apps/docker/<service>/<filename>.<ext>.sops
+#
+# Do NOT run this via Semaphore's "Dry Run" option. Dry run = Ansible check
+# mode, and ansible.builtin.command (used for the sops decrypt task) doesn't
+# support check mode — it just reports "skipping" with no error, which then
+# cascades into "Copy decrypted env file to the target host" failing with
+# "Could not find or access '/tmp/sops-deploy-<service>.env' on the Ansible
+# Controller". A normal (non-dry-run) task run works fine. Cost a long
+# debugging session before the cause was traced to dry-run mode rather than
+# anything in this playbook.
+
+- name: Deploy a Docker Compose service with SOPS secrets
+  hosts: docker
+  gather_facts: false
+  become: true
+
+  vars:
+    # remote_repo_dir: fixed path on the target host (dock-prod) — that's a real,
+    # permanent clone we manage.
+    #
+    # controller_repo_dir: NOT a fixed path. When Semaphore runs this playbook, the
+    # "controller" (wherever delegate_to: localhost actually lands — Athena, since
+    # that's where Semaphore/Ansible run) is Semaphore's own per-task checkout, at
+    # a path like /tmp/semaphore/project_1/repository_1_template_2/ — a different,
+    # unpredictable directory every run, NOT /home/hughboi/homelab. Derive it from
+    # playbook_dir, which Ansible sets correctly regardless of checkout path.
+    remote_repo_dir: /home/hughboi/homelab
+    controller_repo_dir: "{{ (playbook_dir + '/../../../..') | realpath }}"
+    sops_config: "{{ controller_repo_dir }}/.sops.yaml"
+    # Decrypted secrets never pass through a `register`'d Ansible variable at all
+    # — decrypt straight to a file on disk, so nothing sensitive is ever held in
+    # a fact that Semaphore's log streaming could capture.
+    # Nested services (immich/home) would otherwise put the temp file in a missing /tmp/<dir>/
+    service_slug: "{{ service | replace('/', '-') }}"
+    controller_env_file: "/tmp/sops-deploy-{{ service_slug }}.env"
+    # docker_compose_v2's env_files param resolves relative to project_src, and by
+    # default docker compose already looks for exactly this filename there — so
+    # this doubles as "the normal .env docker compose reads" and "the thing we
+    # clean up after," no env_files: param needed on the deploy task at all.
+    remote_env_file: "{{ remote_repo_dir }}/apps/docker/{{ service }}/.env"
+    service_dir: "{{ controller_repo_dir }}/apps/docker/{{ service }}"
+    # The commit this service was last deployed from (written after a healthy deploy). Outside the
+    # repo so git never sees it. Used to work out which of the service's files changed.
+    deploy_marker: "/home/hughboi/.deployed/{{ service_slug }}.rev"
+
+  tasks:
+    - name: Fail fast if no service was specified
+      ansible.builtin.fail:
+        msg: "Pass -e service=<name> (matches apps/docker/<name>/), e.g. -e service=ntfy"
+      when: service is not defined
+      delegate_to: localhost
+
+    # The docker group has more than one member (dock-prod + athena). A service
+    # lives on exactly one host, so a run must be limited to that host
+    # (Semaphore Limit field, or CLI -l). If it isn't, ansible_play_hosts holds
+    # every group member and we'd deploy the service to hosts it doesn't belong
+    # on — fail fast instead.
+    - name: Fail fast if the run targets more than one host  # noqa: run-once[task] (intentional single-host guard; plays never use strategy: free)
+      ansible.builtin.fail:
+        msg: >
+          This run targets {{ ansible_play_hosts | length }} hosts
+          ({{ ansible_play_hosts | join(', ') }}). Limit it to the single host
+          that runs '{{ service }}' — set Semaphore's Limit field (or pass
+          -l dock-prod / -l athena on the CLI).
+      when: ansible_play_hosts | length > 1
+      run_once: true
+      delegate_to: localhost
+
+    # Gitea by direct IP:port on Athena, NOT https://gitea.hughboi.cc — that
+    # hostname is served by Traefik on dock-prod, so when Traefik is down (or is
+    # the very service being deployed) the pull fails with "Failed to connect to
+    # gitea.hughboi.cc port 443" and this playbook can't bring Traefik back up.
+    # Prune deleted branches on every fetch: a stale origin/renovate ref once blocked fetching
+    # renovate/cilium-1.x ("cannot lock ref"), which failed every deploy (2026-10-25).
+    - name: Prune stale remote branches on fetch
+      ansible.builtin.command:
+        cmd: git -C {{ remote_repo_dir }} config remote.origin.prune true
+      vars:
+        ansible_become: false
+      changed_when: false
+      failed_when: false   # first deploy to a host: the repo isn't cloned yet
+
+    - name: Pull latest repo on target host
+      ansible.builtin.git:
+        repo: http://10.10.10.8:3000/hughboi/homelab.git
+        dest: "{{ remote_repo_dir }}"
+        version: main
+        update: true
+      vars:
+        ansible_become: false   # as hughboi: `become: false` alone loses to the inventory's ansible_become=yes
+      register: repo_pull
+
+    # Docker only recreates a container when its compose definition, .env or image changed. A
+    # change to a bind-mounted config file (traefik's config.yml, unbound.conf, a decrypted
+    # *.sops file) isn't one of those, and the old container keeps reading the old file: git
+    # replaces the file, the container still holds the old one. So diff the service's directory
+    # between the commit it was last deployed from and now, and recreate the containers if
+    # anything other than docs (*.md) changed.
+    - name: List the service's files that changed since its last deploy
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          prev=$(cat {{ deploy_marker }} 2>/dev/null || echo "{{ repo_pull.before | default('', true) }}")
+          if ! git -C {{ remote_repo_dir }} cat-file -e "${prev}^{commit}" 2>/dev/null; then
+            echo "(no record of the last deployed commit: recreating to be safe)"; exit 0
+          fi
+          git -C {{ remote_repo_dir }} diff --name-only "$prev" HEAD -- apps/docker/{{ service }} | grep -v -E '\.md$' || true
+        executable: /bin/bash
+      vars:
+        ansible_become: false
+      register: service_changes
+      changed_when: false
+
+    - name: Recreate the containers if the service's files changed
+      ansible.builtin.set_fact:
+        compose_recreate: "{{ 'always' if service_changes.stdout | trim | length > 0 else 'auto' }}"
+
+    - name: Show what changed (file names only)
+      ansible.builtin.debug:
+        msg: "recreate={{ compose_recreate }}; changed: {{ service_changes.stdout_lines | default([]) }}"
+
+    - name: Check for .env.sops on the controller (Athena)
+      ansible.builtin.stat:
+        path: "{{ service_dir }}/.env.sops"
+      delegate_to: localhost
+      become: false
+      register: sops_env_file
+
+    # Config-as-secret services (e.g. mailrise, fasten-health) commit
+    # <filename>.<ext>.sops instead of .env.sops — find any of those for this
+    # service. Excludes .env.sops itself (handled separately above) via the
+    # patterns regex. recurse: true because some services nest theirs under a
+    # subdirectory (e.g. home-assistant's config/secrets.yaml.sops, since the
+    # whole config/ dir is what's bind-mounted into the container).
+    - name: Check for *.sops config files on the controller (Athena)
+      ansible.builtin.find:
+        paths: "{{ service_dir }}"
+        patterns: '^(?!\.env\.sops$).*\.sops$'
+        use_regex: true
+        recurse: true
+      delegate_to: localhost
+      become: false
+      register: sops_config_files
+
+    - name: Fail if neither .env.sops nor a *.sops config file exists
+      ansible.builtin.fail:
+        msg: >
+          No apps/docker/{{ service }}/.env.sops and no *.sops config file
+          found. Run ./scripts/sops-migrate.sh {{ service }} (for a plain
+          .env) or encrypt a config file by hand (see comment at top of this
+          playbook) first.
+      delegate_to: localhost
+      # allow_no_secrets=true: the service really has no secrets (ntfy, jellyfin, ...). The
+      # deploy-docker workflow passes it for services marked `plain` in apps/docker/deploy-targets.txt.
+      when:
+        - not sops_env_file.stat.exists and sops_config_files.matched == 0
+        - not (allow_no_secrets | default(false) | bool)
+
+    # Everything that touches decrypted secrets is in one block: the always: section removes the
+    # plaintext (target .env, controller temp files) even when the deploy fails. Before this, a
+    # failed image pull left the decrypted .env on the target host (2026-10-20, paperless-ngx).
+    - name: Decrypt, deploy, and always remove the plaintext
+      block:
+        - name: Decrypt .env.sops to a temp file on the controller
+          ansible.builtin.command:
+            cmd: >
+              sops --decrypt --config {{ sops_config }}
+              --input-type dotenv --output-type dotenv
+              --output {{ controller_env_file }}
+              {{ service_dir }}/.env.sops
+          delegate_to: localhost
+          become: false
+          changed_when: false
+          when: sops_env_file.stat.exists
+
+        - name: Copy decrypted env file to the target host
+          ansible.builtin.copy:
+            src: "{{ controller_env_file }}"
+            dest: "{{ remote_env_file }}"
+            mode: "0600"
+          when: sops_env_file.stat.exists
+
+        # Decrypt each *.sops config file straight to its real filename (strip
+        # the trailing ".sops" — mailrise.conf.sops -> mailrise.conf) on the
+        # controller, then copy it out to the same relative path on the target
+        # host. Loops so a service can have more than one. relative_path keeps
+        # any subdirectory (e.g. config/secrets.yaml.sops for home-assistant,
+        # since the whole config/ dir is bind-mounted into the container) —
+        # the /tmp staging filename is flattened (slashes -> __) since /tmp/
+        # itself has no matching subdirectory to write into.
+        # sops picks the format from the file name, and "<name>.sops" ends in .sops, which it reads
+        # as binary (a JSON wrapper). A dotenv file encrypted as dotenv (e.g. grafana/oidc.env.sops,
+        # written by scripts/pocket-id-client.sh OUT=...) has to be named as such, or decrypting it
+        # fails with "Error unmarshalling input json" (2026-11-24).
+        - name: Decrypt config-secret files to the controller
+          ansible.builtin.command:
+            cmd: >
+              sops --decrypt --config {{ sops_config }}
+              {{ '--input-type dotenv --output-type dotenv' if item.path.endswith('.env.sops') else '' }}
+              --output /tmp/sops-deploy-{{ service_slug }}-{{ (item.path | relpath(service_dir) | replace('.sops', '')) | replace('/', '__') }}
+              {{ item.path }}
+          loop: "{{ sops_config_files.files | default([]) }}"
+          loop_control:
+            label: "{{ item.path | basename }}"
+          delegate_to: localhost
+          become: false
+          changed_when: false
+          when: sops_config_files.matched > 0
+
+        # mode 0644, not 0600: unlike .env (read briefly by root/compose, then
+        # deleted), config-secret files are bind-mounted into the container and
+        # read continuously by the service's own process, which is rarely root
+        # (e.g. mailrise runs as a non-root image user) — 0600 root-owned caused
+        # "Permission denied" reading /etc/mailrise.conf inside the container,
+        # even though the copy task itself reported success. World-readable is
+        # an acceptable tradeoff here since host access is already restricted to
+        # hughboi via SSH; the whole point of this playbook is these files never
+        # touch the target host except as this one already-decrypted copy.
+        - name: Copy decrypted config-secret files to the target host
+          ansible.builtin.copy:
+            src: "/tmp/sops-deploy-{{ service_slug }}-{{ (item.path | relpath(service_dir) | replace('.sops', '')) | replace('/', '__') }}"
+            dest: "{{ remote_repo_dir }}/apps/docker/{{ service }}/{{ item.path | relpath(service_dir) | replace('.sops', '') }}"
+            mode: "0644"
+          loop: "{{ sops_config_files.files | default([]) }}"
+          loop_control:
+            label: "{{ item.path | basename }}"
+          when: sops_config_files.matched > 0
+
+        - name: Deploy via docker compose on the target host
+          community.docker.docker_compose_v2:
+            project_src: "{{ remote_repo_dir }}/apps/docker/{{ service }}"
+            state: present
+            pull: always
+            # Services built from the repo (docs, jellyfin, promgraftail parts): rebuild on every
+            # deploy. Without this, compose reused the existing image, so docs.hughboi.cc stayed on
+            # its 2026-10-21 build through every "successful" deploy (#7).
+            build: always
+            recreate: "{{ compose_recreate }}"
+      always:
+        - name: Remove decrypted env file from the target host
+          ansible.builtin.file:
+            path: "{{ remote_env_file }}"
+            state: absent
+          when: sops_env_file.stat.exists
+
+        - name: Remove decrypted env file from the controller
+          ansible.builtin.file:
+            path: "{{ controller_env_file }}"
+            state: absent
+          delegate_to: localhost
+          become: false
+          when: sops_env_file.stat.exists
+
+        - name: Remove decrypted config-secret files from the controller
+          ansible.builtin.file:
+            path: "/tmp/sops-deploy-{{ service_slug }}-{{ (item.path | relpath(service_dir) | replace('.sops', '')) | replace('/', '__') }}"
+            state: absent
+          loop: "{{ sops_config_files.files | default([]) }}"
+          loop_control:
+            label: "{{ item.path | basename }}"
+          delegate_to: localhost
+          become: false
+          when: sops_config_files.matched > 0
+
+    # Config-secret files stay decrypted on the target host between deploys
+    # (mailrise reads its config from disk continuously, unlike .env which
+    # docker compose only reads at container-start time) — not cleaned up
+    # after deploy the way .env is.
+
+    # Health gate: every container of the project must be running (and healthy, if it has a
+    # healthcheck) on two checks in a row 5s apart; a one-shot container that exited 0 is fine.
+    # Fails at the first crash, restart loop or unhealthy container, and gives "health: starting"
+    # up to ~2 min. A failure here fails the Semaphore task and the CI job that started it.
+    # There is no automatic rollback: revert the commit and the workflow deploys the previous
+    # version the same way (or run this template again by hand after fixing).
+    - name: Wait for the service's containers to be running and healthy  # noqa: jinja[invalid] (cmd is !unsafe: Go-template braces, not Jinja)
+      ansible.builtin.shell:
+        # !unsafe: Go-template braces in --format, not Jinja. The directory comes in via the environment.
+        cmd: !unsafe |
+          set -o pipefail
+          sleep 10
+          good=0
+          for _ in $(seq 1 24); do
+            ps=$(docker ps -a --filter "label=com.docker.compose.project.working_dir=$SERVICE_DIR" --format '{{.Names}}|{{.State}}|{{.Status}}')
+            [ -n "$ps" ] || { echo "no containers found for $SERVICE_DIR"; exit 1; }
+            bad=$(echo "$ps" | awk -F'|' '$2 ~ /restarting|dead/ || $3 ~ /unhealthy/ || ($2 == "exited" && $3 !~ /^Exited \(0\)/)')
+            [ -z "$bad" ] || { echo "FAILED:"; echo "$bad"; exit 1; }
+            if [[ $ps == *"health: starting"* || $ps == *"|created|"* ]]; then good=0; else good=$((good + 1)); fi
+            [ "$good" -ge 2 ] && { echo "$ps"; exit 0; }
+            sleep 5
+          done
+          echo "still starting after 2 min:"; echo "$ps"; exit 1
+        executable: /bin/bash
+      environment:
+        SERVICE_DIR: "{{ remote_repo_dir }}/apps/docker/{{ service }}"
+      changed_when: false
+      register: health_gate
+
+    - name: Show the containers' state
+      ansible.builtin.debug:
+        var: health_gate.stdout_lines
+
+    - name: Record the deployed commit (the next run diffs from here)
+      ansible.builtin.shell:
+        cmd: mkdir -p "$(dirname {{ deploy_marker }})" && git -C {{ remote_repo_dir }} rev-parse HEAD > {{ deploy_marker }}
+      vars:
+        ansible_become: false
+      changed_when: true

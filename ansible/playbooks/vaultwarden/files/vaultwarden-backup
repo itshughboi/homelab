@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Vaultwarden backup (dock-prod, daily, vaultwarden-backup.timer, runs as hughboi).
+# Managed by ansible/playbooks/vaultwarden/backup.yaml.
+# 1. SQLite online backup of db.sqlite3 (consistent while Vaultwarden runs), integrity_check
+# 2. tar of data/ (attachments, sends, rsa key, the copy) -> encrypted with age -> + sha256
+# 3. test-restore: decrypt it again, check the database inside, compare item counts with live
+# 4. prune older than 45 days; report to backup-report (metrics + urgent ntfy on failure)
+# Off-host: restic copies /home/hughboi (including backups/) to TrueNAS every 12 h.
+set -euo pipefail
+ROOT=/home/hughboi/data/vaultwarden
+DATA=$ROOT/data
+OUT=$ROOT/backups
+RECIPIENT=age15zjkhtmytnx5l6fhhpte6gg5ha9ede28tgwcd2ewxtwth9l5090sve0rv6
+KEY=$HOME/.config/age/keys.txt        # the matching private key, for the test-restore
+KEEP_DAYS=45
+MAX_AGE=$((26 * 3600))                # daily + 2 h slack
+
+fail() { backup-report vaultwarden fail "$MAX_AGE" "$1"; exit 1; }
+trap 'fail "line $LINENO: $BASH_COMMAND"' ERR
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+umask 077
+
+# 1. consistent copy
+sqlite3 "$DATA/db.sqlite3" ".backup '$work/db-backup.sqlite3'"
+[ "$(sqlite3 "$work/db-backup.sqlite3" 'PRAGMA integrity_check;')" = ok ] || fail "integrity_check failed on the copy"
+items=$(sqlite3 "$work/db-backup.sqlite3" 'select count(*) from ciphers;')
+[ "$items" -gt 0 ] || fail "copy has 0 vault items"
+
+# 2. archive
+mkdir -p "$OUT"
+day=$(TZ=America/Denver date +%F)
+enc=$OUT/vaultwarden-$day.tar.gz.age
+# the live db files are replaced by the copy, so a restore is "untar, start"
+mkdir -p "$work/stage/data"
+rsync -a --exclude='db.sqlite3*' "$DATA/" "$work/stage/data/"
+cp "$work/db-backup.sqlite3" "$work/stage/data/db.sqlite3"
+tar -C "$work/stage" -czf "$work/final.tar.gz" data
+age -r "$RECIPIENT" -o "$enc.tmp" "$work/final.tar.gz"
+mv "$enc.tmp" "$enc"
+(cd "$OUT" && sha256sum "$(basename "$enc")" > "$(basename "$enc").sha256")
+
+# 3. test-restore
+mkdir "$work/restore"
+age -d -i "$KEY" "$enc" | tar -C "$work/restore" -xzf -
+r=$work/restore/data/db.sqlite3
+[ "$(sqlite3 "$r" 'PRAGMA integrity_check;')" = ok ] || fail "restored database failed integrity_check"
+ritems=$(sqlite3 "$r" 'select count(*) from ciphers;')
+[ "$ritems" = "$items" ] || fail "restored $ritems items, expected $items"
+
+# 4. prune + report
+find "$OUT" -maxdepth 1 -type f \( -name 'vaultwarden-*.tar.gz.age' -o -name 'vaultwarden-*.tar.gz.age.sha256' \) -mtime +"$KEEP_DAYS" -delete
+size=$(du -h "$enc" | cut -f1)
+echo "vaultwarden backup ok: $(basename "$enc") $size, $items items, test-restore ok"
+backup-report vaultwarden ok "$MAX_AGE" "$items items, $size"

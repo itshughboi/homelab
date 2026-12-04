@@ -1,0 +1,78 @@
+# Blackbox exporter: runs the uptime checks listed in monitoring/uptime.yaml (that file is where you
+# add/remove checks - this one only defines HOW each kind of check is done).
+#
+#   module              checks                                       Gatus equivalent
+#   http_2xx            HTTP(S) answers 2xx (after redirects), valid TLS  [STATUS] == 200
+#   http_2xx_insecure   same, but accepts self-signed certificates
+#   tcp_connect         the port accepts a TCP connection                 [CONNECTED] == true (tcp://)
+#   icmp                the host answers ping                             [CONNECTED] == true (icmp://)
+#   dns_authoritative   answers SOA for hughboi.cc (bind9's own zone)
+#   dns_resolve         resolves cloudflare.com to a real A record        [DNS_RCODE] == NOERROR, [BODY] != 0.0.0.0
+# Certificate expiry ([CERTIFICATE_EXPIRATION] > 48h) is an alert on every HTTPS check (uptime.yaml).
+config:
+  modules:
+    http_2xx:
+      prober: http
+      timeout: 10s
+      http:
+        preferred_ip_protocol: ip4
+        valid_status_codes: []        # default: any 2xx
+        follow_redirects: true
+    http_2xx_insecure:
+      prober: http
+      timeout: 10s
+      http:
+        preferred_ip_protocol: ip4
+        valid_status_codes: []
+        follow_redirects: true
+        tls_config:
+          insecure_skip_verify: true  # Proxmox/PBS/TrueNAS UIs, the lab CA until Let's Encrypt
+    tcp_connect:
+      prober: tcp
+      timeout: 5s
+      tcp:
+        preferred_ip_protocol: ip4
+    icmp:
+      prober: icmp
+      timeout: 5s
+      icmp:
+        preferred_ip_protocol: ip4
+    dns_authoritative:
+      prober: dns
+      timeout: 5s
+      dns:
+        query_name: hughboi.cc
+        query_type: SOA
+        valid_rcodes: [NOERROR]
+        validate_answer_rrs:
+          fail_if_not_matches_regexp: ['.*\tSOA\t.*']
+        preferred_ip_protocol: ip4
+    dns_resolve:
+      prober: dns
+      timeout: 5s
+      dns:
+        query_name: cloudflare.com
+        query_type: A
+        valid_rcodes: [NOERROR]
+        validate_answer_rrs:
+          fail_if_not_matches_regexp: ['.*\tA\t.*']
+          fail_if_matches_regexp: ['.*\tA\t0\.0\.0\.0$']   # a blocklist answer is a failure
+        preferred_ip_protocol: ip4
+    # Encrypted egress: Quad9 answers proto.on.quad9.net with how the query reached it. "dot" =
+    # DNS-over-TLS; anything else (or no answer) = a resolver is sending plain text to the internet.
+    dns_encrypted:
+      prober: dns
+      timeout: 5s
+      dns:
+        query_name: proto.on.quad9.net
+        query_type: TXT
+        valid_rcodes: [NOERROR]
+        validate_answer_rrs:
+          fail_if_none_matches_regexp: ['.*\tTXT\t"dot"$']
+        preferred_ip_protocol: ip4
+
+# Unprivileged ICMP (ping sockets) for every group: ping works without the NET_RAW capability.
+podSecurityContext:
+  sysctls:
+    - name: net.ipv4.ping_group_range
+      value: "0 2147483647"

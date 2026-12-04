@@ -1,0 +1,145 @@
+---
+services:
+  tubearchivist:
+    container_name: tube-archivist
+    image: bbilly1/tubearchivist:v0.6.0
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        tag: "{{.Name}}"
+        labels: "com.docker.compose.project,com.docker.compose.service"
+    depends_on:
+      archivist-es:
+        condition: service_healthy
+      archivist-redis:
+        condition: service_started
+    environment:
+      - ES_URL=http://archivist-es:9200
+      - REDIS_CON=redis://archivist-redis:6379
+      - TA_HOST=${TA_HOST}
+      - TA_USERNAME=${TA_USERNAME}
+      - TA_PASSWORD=${TA_PASSWORD}
+      - ELASTIC_PASSWORD=${ES_PASSWORD}
+      - TZ=America/Denver
+    volumes:
+      - /mnt/truenas/yt-audios:/youtube
+      - cache:/cache
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.yt.entrypoints=http"
+      - "traefik.http.routers.yt.rule=Host(`yt.hughboi.cc`)"
+      - "traefik.http.middlewares.yt-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.yt.middlewares=yt-https-redirect"
+      - "traefik.http.routers.yt-secure.entrypoints=https"
+      - "traefik.http.routers.yt-secure.rule=Host(`yt.hughboi.cc`)"
+      - "traefik.http.routers.yt-secure.tls=true"
+      - "traefik.http.routers.yt-secure.service=yt"
+      - "traefik.http.services.yt.loadbalancer.server.port=8000"
+      - "traefik.docker.network=proxy"
+    networks:
+      - proxy
+      - archivist
+      - pot
+
+  # PO token provider for yt-dlp - YouTube 403s video downloads without it.
+  # Pin to the bgutil plugin version bundled in the TA image (check: yt-dlp -v shows "bgutil:http-x.y.z").
+  # TA setting: Settings -> Application -> PO Token Provider URL = http://bgutil-provider:4416
+  bgutil-provider:
+    container_name: bgutil-provider
+    image: brainicism/bgutil-ytdlp-pot-provider:1.3.2
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        tag: "{{.Name}}"
+        labels: "com.docker.compose.project,com.docker.compose.service"
+    environment:
+      - TZ=America/Denver
+    # No published ports / no Traefik - the server is unauthenticated
+    networks:
+      - pot
+
+  archivist-redis:
+    container_name: archivist-redis
+    image: redis:7.4.9
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        tag: "{{.Name}}"
+        labels: "com.docker.compose.project,com.docker.compose.service"
+    expose:
+      - "6379"
+    volumes:
+      - redis:/data
+    networks:
+      - archivist
+
+  archivist-es:
+    container_name: archivist-es
+    image: bbilly1/tubearchivist-es:8.19.0
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        tag: "{{.Name}}"
+        labels: "com.docker.compose.project,com.docker.compose.service"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s -u elastic:${ES_PASSWORD} http://localhost:9200/_cluster/health | grep -q '\"status\":\"green\\|yellow\"'"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    environment:
+      - ELASTIC_PASSWORD=${ES_PASSWORD}
+      - ES_JAVA_OPTS=-Xms1g -Xmx1g
+      - xpack.security.enabled=true
+      - discovery.type=single-node
+      - path.repo=/usr/share/elasticsearch/data/snapshot
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    volumes:
+      - es:/usr/share/elasticsearch/data
+    expose:
+      - "9200"
+    pids_limit: 500
+    mem_limit: 2g
+    mem_reservation: 1g
+    networks:
+      - archivist
+
+
+volumes:
+  cache:
+    name: tube-archivist_cache
+  redis:
+    name: tube-archivist_redis
+  es:
+    name: tube-archivist_es
+
+networks:
+  proxy:
+    external: true
+  archivist:
+    internal: true
+  pot: {}  # normal bridge: bgutil-provider needs egress to YouTube, so it can't sit on the internal network

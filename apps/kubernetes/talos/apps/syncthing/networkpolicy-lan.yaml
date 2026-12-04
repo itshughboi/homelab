@@ -1,0 +1,15 @@
+# Syncthing devices on the LAN reach the sync ports through the LoadBalancer IP (10.10.30.70).
+# CiliumNetworkPolicy with entities for the same reason as adguard/networkpolicy-lan.yaml.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-lan-sync
+spec:
+  endpointSelector: {}
+  ingress:
+    - fromEntities: [world, remote-node, host]
+      toPorts:
+        - ports:
+            - {port: "22000", protocol: TCP}
+            - {port: "22000", protocol: UDP}
+            - {port: "21027", protocol: UDP}

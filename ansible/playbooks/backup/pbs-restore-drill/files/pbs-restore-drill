@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# pbs-restore-drill: proves a PBS backup can be restored and boots. Weekly on pve-srv-1
+# (pbs-restore-drill.timer). Managed by ansible/playbooks/backup/pbs-restore-drill.
+#
+# Restores the newest backup of one VM (DRILL_VMID, /etc/pbs-restore-drill.conf) from the Proxmox
+# storage "pbs" to a scratch VM (SCRATCH_VMID) on local storage, unplugs every network card
+# (link_down=1, so the copy can never answer on the network as the real VM), boots it, waits for
+# the QEMU guest agent to answer, then destroys the copy. Reports through backup-report as
+# "restore-drill-pbs": a failure is an urgent ntfy on the "pbs" topic, and no success within
+# 8 days is a critical alert. It never touches a VM it did not create: the scratch VMID must be
+# free, or hold a VM tagged restore-drill (a copy left behind by an earlier run).
+set -uo pipefail
+CONF=/etc/pbs-restore-drill.conf
+DRILL_VMID=108; SCRATCH_VMID=9900; SOURCE=pbs; TARGET=local-lvm; BOOT_WAIT=300
+# shellcheck source=/dev/null
+[[ -r $CONF ]] && . "$CONF"
+NAME=restore-drill-pbs MAX_AGE=$((8 * 86400))
+export NTFY_TOPIC=pbs
+start=$(date +%s)
+
+ours() { qm config "$SCRATCH_VMID" 2>/dev/null | grep -qE '^tags:.*restore-drill'; }
+cleanup() {
+  ours || return 0
+  qm stop "$SCRATCH_VMID" --skiplock 1 --timeout 60 >/dev/null 2>&1 || true
+  qm destroy "$SCRATCH_VMID" --purge 1 --destroy-unreferenced-disks 1 >/dev/null 2>&1 || true
+}
+fail() { echo "FAIL: $1" >&2; backup-report "$NAME" fail "$MAX_AGE" "$1" >/dev/null; cleanup; exit 1; }
+
+if qm status "$SCRATCH_VMID" >/dev/null 2>&1; then
+  ours || fail "VM $SCRATCH_VMID exists and is not a restore-drill copy; nothing was done"
+  echo "removing the copy an earlier run left behind"; cleanup
+fi
+
+vol=$(pvesh get "/nodes/$(hostname)/storage/$SOURCE/content" --content backup --vmid "$DRILL_VMID" --output-format json 2>/dev/null \
+  | jq -r 'sort_by(.ctime) | last | .volid // empty')
+[[ -n $vol ]] || fail "no backup of VM $DRILL_VMID on storage $SOURCE"
+echo "restoring $vol to VM $SCRATCH_VMID on $TARGET"
+out=$(qmrestore "$vol" "$SCRATCH_VMID" --storage "$TARGET" --unique 1 2>&1) || fail "qmrestore failed: ${out: -300}"
+qm set "$SCRATCH_VMID" --name restore-drill --tags restore-drill --onboot 0 >/dev/null || fail "could not tag VM $SCRATCH_VMID"
+
+# Unplug every network card before the first boot.
+while IFS= read -r line; do
+  key=${line%%:*}; val=${line#*: }
+  [[ $val == *link_down=1* ]] || qm set "$SCRATCH_VMID" --"$key" "$val,link_down=1" >/dev/null || fail "could not unplug $key"
+done < <(qm config "$SCRATCH_VMID" | grep -E '^net[0-9]+:')
+qm config "$SCRATCH_VMID" | grep -E '^net[0-9]+:' | grep -qv 'link_down=1' && fail "a network card is still plugged in"
+
+qm config "$SCRATCH_VMID" | grep -qE '^agent: (1|enabled=1)' || fail "VM $DRILL_VMID has no guest agent enabled; pick a VM that has one (DRILL_VMID)"
+qm start "$SCRATCH_VMID" >/dev/null || fail "the restored VM did not start"
+waited=0
+until qm guest cmd "$SCRATCH_VMID" ping >/dev/null 2>&1; do
+  sleep 10; waited=$((waited + 10))
+  [[ $(qm status "$SCRATCH_VMID" | awk '{print $2}') == running ]] || fail "the restored VM stopped while booting"
+  ((waited < BOOT_WAIT)) || fail "the guest agent did not answer within ${BOOT_WAIT}s"
+done
+cleanup
+took=$(( $(date +%s) - start ))
+echo "ok: $vol restored, booted (agent answered after ${waited}s), removed; ${took}s in all"
+backup-report "$NAME" ok "$MAX_AGE" "VM $DRILL_VMID, ${took}s" >/dev/null

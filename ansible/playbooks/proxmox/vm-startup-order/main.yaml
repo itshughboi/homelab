@@ -1,0 +1,53 @@
+---
+# VM start/shutdown order on the Proxmox hosts, from `pve_vm_startup` in each host's host_vars
+# (vmid: {name, order, up, down}). Proxmox starts VMs in `order`, waiting `up` seconds after each,
+# and shuts them down in reverse order, giving each `down` seconds. Also makes sure they start on
+# boot. Changes only take effect at the next boot/shutdown: nothing is restarted.
+#
+#   cd ansible
+#   ansible-playbook playbooks/proxmox/vm-startup-order/main.yaml --check --diff \
+#     -e ansible_ssh_private_key_file=~/.ssh/homelab-mac_id_ed25519
+#   (then without --check)
+#
+# UI equivalent: VM -> Options -> Start/Shutdown order. Why this order:
+# docs/2-proxmox/pve/README.md#vm-start-and-shutdown-order
+- name: VM start/shutdown order
+  hosts: proxmox
+  gather_facts: false
+  tasks:
+    - name: Current settings
+      ansible.builtin.command: >-
+        pvesh get /nodes/{{ inventory_hostname }}/qemu/{{ item.key }}/config --output-format json
+      loop: "{{ (pve_vm_startup | default({})) | dict2items }}"
+      loop_control:
+        label: "{{ item.key }} {{ item.value.name }}"
+      register: current
+      changed_when: false
+      check_mode: false
+
+    - name: The VM is the one we think it is
+      vars:
+        cfg: "{{ item.stdout | from_json }}"
+      ansible.builtin.assert:
+        that: cfg.name == item.item.value.name
+        fail_msg: >-
+          VM {{ item.item.key }} is named '{{ cfg.name }}', not '{{ item.item.value.name }}':
+          fix host_vars first
+        quiet: true
+      loop: "{{ current.results }}"
+      loop_control:
+        label: "{{ item.item.key }}"
+
+    - name: Set order, delays and start on boot
+      vars:
+        v: "{{ item.item.value }}"
+        cfg: "{{ item.stdout | from_json }}"
+        wanted: >-
+          order={{ v.order }}{{ (',up=' ~ v.up) if v.up is defined else '' }}{{ (',down=' ~ v.down) if v.down is defined else '' }}
+        have: "{{ cfg.startup | default('') }}"
+      ansible.builtin.command: qm set {{ item.item.key }} --startup {{ wanted }} --onboot 1
+      loop: "{{ current.results }}"
+      loop_control:
+        label: "{{ item.item.key }} {{ v.name }}: '{{ have }}' -> '{{ wanted }}'"
+      when: have != wanted or (cfg.onboot | default(0) | int) != 1
+      changed_when: true

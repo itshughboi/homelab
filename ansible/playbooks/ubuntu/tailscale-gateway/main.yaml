@@ -1,0 +1,171 @@
+---
+# The Tailscale subnet router (tailscale-gateway, VM 1000, 10.10.80.10): the way into the homelab
+# from outside. Makes a plain Ubuntu VM into the gateway, and keeps the running one as git says:
+# Tailscale installed, packet forwarding on, the routes from network/tailscale/devices.tsv
+# advertised. The routes still have to be approved on the Tailscale side
+# (scripts/tailscale-devices.sh --apply tailscale-gateway, or autoApprovers in the policy).
+#
+#   cd ansible
+#   ansible-playbook playbooks/ubuntu/tailscale-gateway/main.yaml --check --diff
+#   ansible-playbook playbooks/ubuntu/tailscale-gateway/main.yaml
+# From a machine that reaches the gateway only over Tailscale (its LAN address is not routed over
+# the tailnet): add  -e ansible_host=<its 100.x address>
+#
+# Safe on the running gateway while you are connected through it: it never upgrades or restarts
+# Tailscale (the update playbook does upgrades), and setting the routes it already has changes
+# nothing.
+#
+# A new VM has to join the tailnet once, tagged tag:gateway. Give the playbook a one-time key:
+#   TS_AUTHKEY=tskey-auth-... ansible-playbook playbooks/ubuntu/tailscale-gateway/main.yaml
+# (admin console -> Settings -> Keys -> Generate auth key: one-off, pre-approved, tag:gateway).
+# As an environment variable it stays out of the shell history and of Semaphore's task log. On the
+# VM it goes to a root-only file for `tailscale up` and is deleted straight after.
+# SSH keys and sshd settings are the ubuntu/ssh-baseline playbook's job (-l tailscale-gateway).
+- name: Tailscale gateway (subnet router)
+  hosts: tailscale_gateway
+  gather_facts: true
+  become: true
+  vars:
+    tailscale_authkey: "{{ lookup('ansible.builtin.env', 'TS_AUTHKEY') }}"
+    ts_tag: tag:gateway
+    ts_devices_file: "{{ playbook_dir }}/../../../../network/tailscale/devices.tsv"
+    # The gateway's line in devices.tsv: name, tags, routes (comma-separated).
+    ts_gateway_line: "{{ lookup('ansible.builtin.file', ts_devices_file).splitlines() | select('match', '^tailscale-gateway\\s') | first }}"
+    ts_routes: "{{ ts_gateway_line.split()[2] }}"
+
+  tasks:
+    - name: The routes come from devices.tsv
+      ansible.builtin.assert:
+        that:
+          - ts_routes | length > 0
+          - ts_routes is match('^[0-9./,]+$')
+        fail_msg: "no routes for tailscale-gateway in {{ ts_devices_file }} (third column)"
+        quiet: true
+
+    - name: Repo signing key
+      ansible.builtin.get_url:
+        url: "https://pkgs.tailscale.com/stable/ubuntu/{{ ansible_facts.distribution_release }}.noarmor.gpg"
+        dest: /usr/share/keyrings/tailscale-archive-keyring.gpg
+        mode: "0644"
+
+    - name: Remove the one-line repo file (Tailscale's install script writes it)
+      ansible.builtin.file:
+        path: /etc/apt/sources.list.d/tailscale.list
+        state: absent
+
+    - name: Repo (deb822)
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/tailscale.sources
+        mode: "0644"
+        content: |
+          Types: deb
+          URIs: https://pkgs.tailscale.com/stable/ubuntu
+          Suites: {{ ansible_facts.distribution_release }}
+          Components: main
+          Signed-By: /usr/share/keyrings/tailscale-archive-keyring.gpg
+
+    # present, not latest: an upgrade restarts tailscaled and cuts remote access for a moment.
+    # Upgrades come with the normal update playbook.
+    - name: Tailscale installed
+      ansible.builtin.apt:
+        name: tailscale
+        state: present
+        update_cache: true
+      ignore_errors: "{{ ansible_check_mode }}"
+
+    - name: Forward packets between the tailnet and the home networks
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/99-tailscale.conf
+        mode: "0644"
+        content: |
+          # Managed by ansible/playbooks/ubuntu/tailscale-gateway: a subnet router must forward.
+          net.ipv4.ip_forward = 1
+          net.ipv6.conf.all.forwarding = 1
+      register: ts_sysctl
+
+    - name: Load the forwarding settings
+      ansible.builtin.command: sysctl -p /etc/sysctl.d/99-tailscale.conf
+      changed_when: true
+      when: ts_sysctl is changed
+
+    - name: The service is running and starts at boot
+      ansible.builtin.service:
+        name: tailscaled
+        state: started
+        enabled: true
+
+    - name: Logged in?
+      ansible.builtin.command: tailscale status --json
+      register: ts_status
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Work out the login state
+      ansible.builtin.set_fact:
+        ts_running: "{{ (ts_status.stdout | default('{}', true) | from_json).BackendState | default('') == 'Running' }}"
+
+    - name: Not on the tailnet and no key to join with
+      ansible.builtin.fail:
+        msg: >-
+          {{ inventory_hostname }} is not on the tailnet. Run again with TS_AUTHKEY=tskey-auth-...
+          (a one-off, pre-approved key with {{ ts_tag }}; see the top of this playbook).
+      when: not ts_running and tailscale_authkey | length == 0 and not ansible_check_mode
+
+    - name: Join the tailnet
+      when: not ts_running and tailscale_authkey | length > 0
+      block:
+        - name: Auth key to a root-only file (so it is not on the command line)
+          ansible.builtin.copy:
+            dest: /root/.tailscale-authkey
+            content: "{{ tailscale_authkey }}"
+            mode: "0600"
+          no_log: true
+
+        - name: Join with the gateway's tag and routes
+          ansible.builtin.command: >-
+            tailscale up --auth-key=file:/root/.tailscale-authkey --advertise-tags={{ ts_tag }}
+            --hostname={{ inventory_hostname }} --advertise-routes={{ ts_routes }} --accept-routes=false
+          changed_when: true
+      always:
+        - name: Delete the auth key file
+          ansible.builtin.file:
+            path: /root/.tailscale-authkey
+            state: absent
+
+    - name: Routes advertised now
+      ansible.builtin.command: tailscale debug prefs
+      register: ts_prefs
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Compare with devices.tsv
+      ansible.builtin.set_fact:
+        ts_routes_now: "{{ ((ts_prefs.stdout | default('{}', true) | from_json).AdvertiseRoutes | default([], true)) | sort | join(',') }}"
+        ts_routes_want: "{{ ts_routes.split(',') | sort | join(',') }}"
+
+    # A gateway that accepted its own routes from the tailnet would send LAN traffic into the tunnel.
+    - name: Advertise exactly the routes in devices.tsv, accept none
+      ansible.builtin.command: tailscale set --advertise-routes={{ ts_routes }} --accept-routes=false
+      changed_when: true
+      when: ts_routes_now != ts_routes_want and not ansible_check_mode
+
+    - name: What changes (check mode)
+      ansible.builtin.debug:
+        msg: "would change the advertised routes from [{{ ts_routes_now }}] to [{{ ts_routes_want }}]"
+      when: ts_routes_now != ts_routes_want and ansible_check_mode
+
+    - name: State after the run
+      ansible.builtin.command: tailscale status --json
+      register: ts_after
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Show it
+      ansible.builtin.debug:
+        msg:
+          - "tailnet address: {{ ((ts_after.stdout | default('{}', true) | from_json).Self | default({})).TailscaleIPs | default(['not on the tailnet']) | first }}"
+          - "tags: {{ ((ts_after.stdout | default('{}', true) | from_json).Self | default({})).Tags | default(['none'], true) | join(', ') }}"
+          - "advertised routes: {{ ts_routes_want }}"

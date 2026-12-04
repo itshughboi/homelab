@@ -1,0 +1,22 @@
+# Non-Helm platform objects + encrypted platform secrets (apps/kubernetes/talos/platform/).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: platform-config
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  project: talos
+  source:
+    repoURL: http://10.10.10.8:3000/hughboi/homelab.git
+    targetRevision: main
+    path: apps/kubernetes/talos/platform
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [ServerSideApply=true]
+    retry:
+      limit: 5
+      backoff: {duration: 30s, factor: 2, maxDuration: 10m}

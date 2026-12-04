@@ -1,0 +1,2 @@
+---
+# Proxmox credentials come from HOMEPAGE_VAR_PROXMOX_* in the homepage-env Secret.

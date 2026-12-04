@@ -1,0 +1,99 @@
+# Applied to control plane nodes only.
+
+# etcd peers advertise on the node subnet only (never the VIP).
+cluster:
+  etcd:
+    advertisedSubnets:
+      - 10.10.30.0/24
+    # etcd metrics on the node IP (plain HTTP, metrics only) so Prometheus can scrape them;
+    # Talos' default is localhost only.
+    extraArgs:
+      listen-metrics-urls: http://0.0.0.0:2381
+---
+# Controller-manager and scheduler metrics on the node IP instead of localhost. These ports are
+# HTTPS and require an authorized token (Prometheus' service account), so nothing is exposed
+# anonymously.
+apiVersion: v1alpha1
+kind: KubeControllerManagerConfig
+extraArgs:
+  bind-address: 0.0.0.0
+---
+apiVersion: v1alpha1
+kind: KubeSchedulerConfig
+extraArgs:
+  bind-address: 0.0.0.0
+---
+# Pods in kube-system may get a Talos API credential limited to taking etcd snapshots (a
+# talos.dev ServiceAccount): used by the etcd-backup CronJob (apps/kubernetes/talos/platform/etcd-backup).
+apiVersion: v1alpha1
+kind: KubeTalosAPIAccessConfig
+allowedRoles:
+  - os:etcd:backup
+allowedKubernetesNamespaces:
+  - kube-system
+---
+# CNI is Cilium (installed with Helm after bootstrap), which also replaces kube-proxy.
+apiVersion: v1alpha1
+kind: KubeFlannelCNIConfig
+$patch: delete
+---
+apiVersion: v1alpha1
+kind: KubeProxyConfig
+enabled: false
+---
+# Approves kubelet serving CSRs (pairs with serverTLSBootstrap in common.yaml).
+apiVersion: v1alpha1
+kind: KubeExternalManifestConfig
+name: kubelet-serving-cert-approver
+url: https://raw.githubusercontent.com/alex1989hu/kubelet-serving-cert-approver/v0.12.1/deploy/standalone-install.yaml
+---
+apiVersion: v1alpha1
+kind: KubeExternalManifestConfig
+name: metrics-server
+url: https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.9.0/components.yaml
+---
+# ---- Host firewall: control planes (default + shared rules in common.yaml) ---------------------
+# Kubernetes API and Talos API from anywhere: both are authenticated (token / mutual TLS), and
+# kubectl/talosctl must work from workstations and Tailscale (arrives as 10.10.80.10).
+apiVersion: v1alpha1
+kind: NetworkRuleConfig
+name: apis
+portSelector:
+  ports: [6443, 50000]
+  protocol: tcp
+ingress:
+  - subnet: 0.0.0.0/0
+---
+# trustd: workers fetch their certificates from the control planes
+apiVersion: v1alpha1
+kind: NetworkRuleConfig
+name: trustd
+portSelector:
+  ports: [50001]
+  protocol: tcp
+ingress:
+  - subnet: 10.10.30.0/24
+---
+# etcd clients + peers: the three control planes only
+apiVersion: v1alpha1
+kind: NetworkRuleConfig
+name: etcd
+portSelector:
+  ports: [2379-2380]
+  protocol: tcp
+ingress:
+  - subnet: 10.10.30.51/32
+  - subnet: 10.10.30.52/32
+  - subnet: 10.10.30.53/32
+---
+# Metrics Prometheus scrapes: etcd (2381, plain HTTP), controller-manager (10257), scheduler (10259)
+apiVersion: v1alpha1
+kind: NetworkRuleConfig
+name: control-plane-metrics
+portSelector:
+  ports: [2381, 10257, 10259]
+  protocol: tcp
+ingress:
+  - subnet: 10.10.30.0/24
+  - subnet: 10.10.10.0/24
+  - subnet: 10.244.0.0/16

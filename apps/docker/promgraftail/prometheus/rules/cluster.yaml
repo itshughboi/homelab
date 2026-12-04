@@ -1,0 +1,14 @@
+# The Talos cluster, seen from outside it. Its Prometheus pushes everything here (remote write, label
+# cluster="talos"); if that stops, either the cluster or its monitoring is down, and this notices.
+# Its API server and apps are checked by the uptime checks (group "Talos platform" / "Talos apps").
+groups:
+  - name: cluster
+    rules:
+      - alert: TalosMetricsMissing
+        expr: absent_over_time(up{cluster="talos"}[10m])
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: The Talos cluster stopped sending metrics
+          description: 'No samples from the cluster for 15 minutes: its Prometheus, its network or the whole cluster is down. Check the "Talos platform" uptime checks and HostDown for the Talos nodes.'

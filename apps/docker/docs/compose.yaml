@@ -1,0 +1,48 @@
+---
+# Self-hosted docs site at https://docs.hughboi.cc: the Gitea-side twin of the GitHub Pages site
+# (Gitea has no Pages feature). Deployed by deploy-on-merge whenever docs/ or this folder changes:
+# sops-deploy (plain) on dock-prod builds the image from its repo checkout (pull_policy: build) and
+# Compose replaces the container when the image changed. By hand, on dock-prod:
+#   cd ~/homelab && git pull && docker compose -f apps/docker/docs/compose.yaml up -d --build
+# The build only sees docs/ (Dockerfile.dockerignore): the repo checkout also holds live app data.
+services:
+  docs:
+    container_name: docs
+    build:
+      context: ../../.. # repo root — the Hugo build needs docs/ + sync.sh + go.mod
+      dockerfile: apps/docker/docs/Dockerfile
+      args:
+        BASE_URL: "https://docs.hughboi.cc/"
+        BOOK_REPO: "https://gitea.hughboi.cc/hughboi/homelab"
+    image: homelab-docs:latest
+    pull_policy: build   # never pulled (no registry image): built on every deploy
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        tag: "{{.Name}}"
+        labels: "com.docker.compose.project,com.docker.compose.service"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.docs.entrypoints=http"
+      - "traefik.http.routers.docs.rule=Host(`docs.hughboi.cc`)"
+      - "traefik.http.middlewares.docs-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.docs.middlewares=docs-https-redirect"
+      - "traefik.http.routers.docs-secure.entrypoints=https"
+      - "traefik.http.routers.docs-secure.rule=Host(`docs.hughboi.cc`)"
+      - "traefik.http.routers.docs-secure.tls=true"
+      - "traefik.http.routers.docs-secure.tls.certresolver=cloudflare"
+      - "traefik.http.routers.docs-secure.service=docs"
+      - "traefik.http.services.docs.loadbalancer.server.port=80"
+      - "traefik.docker.network=proxy"
+    networks:
+      - proxy
+
+
+networks:
+  proxy:
+    external: true

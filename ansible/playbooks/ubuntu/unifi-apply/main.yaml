@@ -1,0 +1,100 @@
+---
+# Applies a UniFi file from main to the controller: networks.tsv, dhcp.tsv, wifi.tsv,
+# firewall.yaml or clients.tsv (network/unifi/). Run by Semaphore (template "unifi-apply") when a
+# merge to main changes one of those files (.gitea/workflows/ci.yaml, job apply-tailscale, via
+# scripts/apply-on-merge.sh, which applies them in that order). By hand:
+#
+#   cd ansible
+#   ansible-playbook playbooks/ubuntu/unifi-apply/main.yaml -e what=clients
+#
+# It runs on Athena, as hughboi, in the checkout the hourly drift check also uses (~/homelab):
+# pull main, run the script with --apply using the admin login from
+# network/unifi/apply-secrets.sops.yaml (only Athena can decrypt it), then run the script again
+# with the read-only account and fail unless the controller now matches the file. The write
+# login is never in Gitea, in CI or on the command line. The scripts never delete anything.
+- name: Apply a UniFi file from main
+  hosts: mgmt
+  gather_facts: false
+  become: false
+  vars:
+    ansible_become: false   # the inventory sets become for every host; see tailscale-apply
+    what: ""   # networks | dhcp | wifi | firewall | clients
+    sha: ""    # optional: the merged commit; the checkout must contain it
+    repo: "/home/{{ ansible_user }}/homelab"
+    apply_secrets: network/unifi/apply-secrets.sops.yaml
+    apply_cmd:
+      networks: scripts/unifi-networks.sh --apply
+      dhcp: scripts/unifi-dhcp.sh --apply
+      wifi: scripts/unifi-wifi.sh --apply
+      firewall: scripts/unifi-firewall.sh apply --apply
+      clients: scripts/unifi-clients.sh --apply
+    check_cmd:
+      networks: scripts/unifi-networks.sh
+      dhcp: scripts/unifi-dhcp.sh
+      wifi: scripts/unifi-wifi.sh
+      firewall: scripts/unifi-firewall.sh diff
+      clients: scripts/unifi-clients.sh
+
+  tasks:
+    - name: what is one of the UniFi files
+      ansible.builtin.assert:
+        that: what in apply_cmd
+        fail_msg: "run with -e what=networks|dhcp|wifi|firewall|clients"
+        quiet: true
+
+    - name: Running as the checkout's owner, not root
+      ansible.builtin.command: id -un
+      register: whoami
+      changed_when: false
+      failed_when: whoami.stdout != ansible_user
+
+    - name: The checkout is on main  # noqa: command-instead-of-module
+      ansible.builtin.command: git -C {{ repo | quote }} rev-parse --abbrev-ref HEAD
+      register: branch
+      changed_when: false
+      failed_when: branch.stdout != 'main'
+
+    - name: Pull main  # noqa: command-instead-of-module
+      ansible.builtin.command: git -C {{ repo | quote }} pull --ff-only
+      register: pull
+      changed_when: "'Already up to date' not in pull.stdout"
+
+    - name: The checkout contains the merged commit  # noqa: command-instead-of-module
+      ansible.builtin.command: git -C {{ repo | quote }} merge-base --is-ancestor {{ sha | quote }} HEAD
+      changed_when: false
+      when: sha | length > 0
+
+    # The login goes from sops into the script's environment inside one shell: not into Ansible
+    # variables, not into the task log. The scripts print no secret.
+    - name: Apply
+      ansible.builtin.shell: |
+        set -euo pipefail
+        cd {{ repo | quote }}
+        UNIFI_USER=$(sops -d --extract '["unifi_apply_user"]' {{ apply_secrets | quote }})
+        UNIFI_PASS=$(sops -d --extract '["unifi_apply_password"]' {{ apply_secrets | quote }})
+        export UNIFI_USER UNIFI_PASS
+        {{ apply_cmd[what] }} </dev/null
+      args:
+        executable: /bin/bash
+      register: out
+      changed_when: out.stdout is search('^[1-9][0-9]* changed', multiline=True)
+
+    - name: What the script did
+      ansible.builtin.debug:
+        msg: "{{ out.stdout_lines }}"
+
+    # Proof, with the read-only account: the controller now matches the file.
+    - name: The controller matches the file
+      ansible.builtin.shell: |
+        set -uo pipefail
+        cd {{ repo | quote }}
+        {{ check_cmd[what] }} </dev/null
+      args:
+        executable: /bin/bash
+      register: check
+      changed_when: false
+      failed_when: check.rc != 0
+
+    - name: Check result
+      ansible.builtin.debug:
+        msg: "{{ check.stdout_lines[-5:] }}"

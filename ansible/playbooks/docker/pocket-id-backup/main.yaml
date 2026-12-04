@@ -1,0 +1,254 @@
+---
+# Pocket ID snapshots: dock-prod → Athena every 15 minutes, checked and test-restored daily.
+#
+#   ansible-playbook playbooks/docker/pocket-id-backup/main.yaml
+#   # optional stale-backup alert (healthchecks.io check, period 15 min, grace 45 min):
+#   ansible-playbook playbooks/docker/pocket-id-backup/main.yaml -e pocket_id_snapshot_ping_url=https://hc-ping.com/<uuid>
+#
+# Why: Pocket ID is the SSO for everything, and all of it (users, passkeys, OIDC clients, keys) is
+# one SQLite file. Losing it means re-registering every passkey and re-creating every client.
+# Not a standby: a copy at another address can't serve logins (passkeys are bound to
+# pocket.hughboi.cc, apps trust that exact issuer). Restore puts the data back behind the same name.
+# Restore steps: README.md next to this file.
+#
+# What it installs:
+#   dock-prod: /usr/local/sbin/pocket-id-snapshot + pocket-id-snapshot.timer (every 15 min, runs as
+#              hughboi, who owns the data), ~hughboi/.ssh/pocket-id-backup (a key that can only write
+#              into Athena's backup folder)
+#   athena:    /home/hughboi/backups/pocket-id (0700), the key in hughboi's authorized_keys as
+#              rrsync -wo (write-only, that folder only, no shell, no forwarding),
+#              /usr/local/sbin/pocket-id-snapshot-check + pocket-id-snapshot-check.timer (daily:
+#              prune to 2 days of every snapshot + 30 dailies, test-restore the newest, fail if stale)
+# Then it takes and ships a snapshot and runs the check once, and fails if either fails.
+
+- name: Pocket ID snapshot target (Athena)
+  hosts: athena
+  gather_facts: false
+  become: true
+  vars:
+    backup_dir: /home/hughboi/backups/pocket-id
+  tasks:
+    - name: Backup folder, hughboi only
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: hughboi
+        group: hughboi
+        mode: "0700"
+      loop: [/home/hughboi/backups, "{{ backup_dir }}"]
+
+    - name: backup-report helper (metrics + failure ntfy)
+      ansible.builtin.copy:
+        src: "{{ backup_report_src }}"
+        dest: /usr/local/sbin/backup-report
+        mode: "0755"
+
+    - name: ntfy server for backup-report
+      ansible.builtin.copy:
+        dest: /etc/backup-report.conf
+        mode: "0644"
+        content: |
+          # Managed by Ansible (ubuntu/backup-report and the backup playbooks)
+          NTFY_BASE={{ ntfy_base_url }}
+
+    - name: Check's metrics file, writable by hughboi
+      ansible.builtin.file:
+        path: /var/lib/prometheus/node-exporter/backup_pocket-id-check.prom
+        state: touch
+        owner: hughboi
+        group: hughboi
+        mode: "0644"
+        modification_time: preserve
+        access_time: preserve
+
+    - name: Daily check script (prune, test-restore, freshness)
+      ansible.builtin.copy:
+        src: files/pocket-id-snapshot-check
+        dest: /usr/local/sbin/pocket-id-snapshot-check
+        mode: "0755"
+
+    - name: Daily check units
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        mode: "0644"
+        content: "{{ item.content }}"
+      loop:
+        - name: pocket-id-snapshot-check.service
+          content: |
+            # Managed by ansible/playbooks/docker/pocket-id-backup
+            [Unit]
+            Description=Prune and test-restore Pocket ID snapshots
+            [Service]
+            Type=oneshot
+            User=hughboi
+            ExecStart=/usr/local/sbin/pocket-id-snapshot-check
+        - name: pocket-id-snapshot-check.timer
+          content: |
+            # Managed by ansible/playbooks/docker/pocket-id-backup
+            [Unit]
+            Description=Daily Pocket ID snapshot check
+            [Timer]
+            OnCalendar=*-*-* 06:30:00
+            Persistent=true
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Enable the daily check
+      ansible.builtin.systemd:
+        name: pocket-id-snapshot-check.timer
+        enabled: true
+        state: started
+        daemon_reload: true
+
+- name: Pocket ID snapshots (dock-prod)
+  hosts: dock-prod
+  gather_facts: false
+  become: true
+  vars:
+    backup_dir: /home/hughboi/backups/pocket-id
+    key: /home/hughboi/.ssh/pocket-id-backup
+    pocket_id_snapshot_ping_url: ""
+  tasks:
+    - name: SSH key for the snapshot upload (dock-prod hughboi -> Athena, write-only)
+      ansible.builtin.command:
+        cmd: ssh-keygen -q -t ed25519 -N "" -C pocket-id-backup@dock-prod -f {{ key }}
+        creates: "{{ key }}"
+      become: true
+      become_user: hughboi
+
+    - name: Read the public key
+      ansible.builtin.slurp:
+        src: "{{ key }}.pub"
+      register: backup_pub
+
+    - name: Athena accepts it only as rrsync write-only into the backup folder
+      ansible.posix.authorized_key:
+        user: hughboi
+        key: "{{ backup_pub.content | b64decode | trim }}"
+        key_options: 'command="/usr/bin/rrsync -wo {{ backup_dir }}",restrict'
+        comment: pocket-id-backup@dock-prod
+      delegate_to: athena
+
+    - name: Read Athena's host key (no trust-on-first-use)
+      ansible.builtin.slurp:
+        src: /etc/ssh/ssh_host_ed25519_key.pub
+      register: athena_hostkey
+      delegate_to: athena
+
+    - name: Pin Athena's host key for hughboi
+      ansible.builtin.known_hosts:
+        path: /home/hughboi/.ssh/known_hosts
+        name: 10.10.10.8
+        key: "10.10.10.8 {{ (athena_hostkey.content | b64decode).split()[0:2] | join(' ') }}"
+
+    - name: The known_hosts file stays hughboi's
+      ansible.builtin.file:
+        path: /home/hughboi/.ssh/known_hosts
+        owner: hughboi
+        group: hughboi
+        mode: "0644"
+
+    - name: backup-report helper (metrics + failure ntfy)
+      ansible.builtin.copy:
+        src: "{{ backup_report_src }}"
+        dest: /usr/local/sbin/backup-report
+        mode: "0755"
+
+    - name: ntfy server for backup-report (posts to /pocket-id)
+      ansible.builtin.copy:
+        dest: /etc/backup-report.conf
+        mode: "0644"
+        content: |
+          # Managed by Ansible (ubuntu/backup-report, docker/pocket-id-backup, vaultwarden/backup.yaml)
+          NTFY_BASE={{ ntfy_base_url }}
+
+    - name: Metrics file, writable by hughboi
+      ansible.builtin.file:
+        path: /var/lib/prometheus/node-exporter/backup_pocket-id.prom
+        state: touch
+        owner: hughboi
+        group: hughboi
+        mode: "0644"
+        modification_time: preserve
+        access_time: preserve
+
+    - name: Snapshot script
+      ansible.builtin.copy:
+        src: files/pocket-id-snapshot
+        dest: /usr/local/sbin/pocket-id-snapshot
+        mode: "0755"
+
+    - name: Healthchecks ping URL (optional; alerts when snapshots stop)
+      ansible.builtin.copy:
+        dest: /etc/pocket-id-snapshot.ping
+        content: "{{ pocket_id_snapshot_ping_url }}"
+        owner: hughboi
+        mode: "0600"
+      no_log: true
+      when: pocket_id_snapshot_ping_url | length > 0
+
+    - name: Snapshot units
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        mode: "0644"
+        content: "{{ item.content }}"
+      loop:
+        - name: pocket-id-snapshot.service
+          content: |
+            # Managed by ansible/playbooks/docker/pocket-id-backup
+            [Unit]
+            Description=Snapshot Pocket ID's database and ship it to Athena
+            [Service]
+            Type=oneshot
+            User=hughboi
+            ExecStart=/usr/local/sbin/pocket-id-snapshot
+        - name: pocket-id-snapshot.timer
+          content: |
+            # Managed by ansible/playbooks/docker/pocket-id-backup
+            [Unit]
+            Description=Pocket ID snapshot every 15 minutes
+            [Timer]
+            OnCalendar=*:0/15
+            RandomizedDelaySec=60
+            Persistent=true
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Enable the snapshots
+      ansible.builtin.systemd:
+        name: pocket-id-snapshot.timer
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Take and ship one now
+      ansible.builtin.systemd:
+        name: pocket-id-snapshot.service
+        state: started
+      changed_when: true
+
+    - name: It worked (journal)
+      ansible.builtin.shell:
+        cmd: >-
+          set -o pipefail;
+          systemctl show -p Result --value pocket-id-snapshot.service | grep -qx success &&
+          journalctl -u pocket-id-snapshot.service -n 3 --no-pager -o cat
+        executable: /bin/bash
+      register: snap_result
+      changed_when: false
+
+    - name: Check it on Athena (prune + test-restore)
+      ansible.builtin.command: /usr/local/sbin/pocket-id-snapshot-check
+      become: true
+      become_user: hughboi
+      delegate_to: athena
+      register: check_result
+      changed_when: false
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: "{{ snap_result.stdout_lines + check_result.stdout_lines }}"

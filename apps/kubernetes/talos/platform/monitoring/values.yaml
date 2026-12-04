@@ -1,0 +1,238 @@
+# kube-prometheus-stack on the Talos cluster (standalone; was k3s values + a Talos override).
+# etcd, scheduler and controller-manager metrics are exposed on the control-plane IPs by
+# talos/lab/patches/controlplane.yaml (etcd :2381 HTTP, the other two HTTPS + token). No kube-proxy.
+# Alerts: every alert -> Discord AND ntfy (talos-alerts topic), so either can be down.
+# Watchdog (always firing) -> healthchecks.io every ~50s: if pings stop, healthchecks.io alerts you
+# that the monitoring itself is broken. Credentials are files from the alertmanager-receivers Secret.
+# Monitors/rules/probes are selected cluster-wide (not only release-labelled ones).
+grafana:
+  enabled: true
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  persistence:
+    enabled: true
+    storageClassName: longhorn
+    size: 2Gi
+  # One pod, one ReadWriteOnce volume: a rolling update starts the new pod while the old one still
+  # holds the volume, so the new pod waits forever (found 2026-11-14: a pod stuck in Init for 8 h,
+  # the old pod kept serving the old settings, and the folder change from #233 never took effect).
+  # Recreate stops the old pod first. Cost: Grafana is away for the half minute a rollout takes.
+  deploymentStrategy:
+    type: Recreate
+  ingress:
+    enabled: false
+  # GF_AUTH_GENERIC_OAUTH_CLIENT_ID / _SECRET for the Pocket ID login (platform/grafana-oidc.sops.yaml)
+  envFromSecret: grafana-oidc
+  grafana.ini:
+    # "Sign in with Pocket ID". Pocket ID group "admin" -> GrafanaAdmin (server admin + org Admin), anyone
+    # else who gets through Pocket ID -> Viewer. The local admin login stays as break-glass.
+    auth.generic_oauth:
+      enabled: true
+      name: Pocket ID
+      icon: signin
+      scopes: openid profile email groups
+      auth_url: https://pocket.hughboi.cc/authorize
+      token_url: https://pocket.hughboi.cc/api/oidc/token
+      api_url: https://pocket.hughboi.cc/api/oidc/userinfo
+      use_pkce: true
+      allow_sign_up: true
+      login_attribute_path: preferred_username
+      name_attribute_path: name
+      email_attribute_path: email
+      groups_attribute_path: groups
+      role_attribute_path: contains(groups[*], 'admin') && 'GrafanaAdmin' || 'Viewer'
+      allow_assign_grafana_admin: true
+      signout_redirect_url: https://pocket.hughboi.cc/api/oidc/end-session
+    analytics:
+      reporting_enabled: false
+      check_for_updates: false
+    server:
+      domain: grafana.talos.hughboi.cc
+      root_url: https://grafana.talos.hughboi.cc
+  # Folders like the central Grafana on dock-prod: dashboards from git carry a grafana_folder
+  # annotation (platform/kustomization.yaml: Storage, DNS, Infrastructure), and the chart's own
+  # Kubernetes dashboards go to "Kubernetes" (dock-prod has the same set, exported from this chart
+  # by scripts/k8s-dashboards-export.py into grafana/dashboards/Kubernetes/).
+  sidecar:
+    dashboards:
+      folderAnnotation: grafana_folder
+      provider:
+        foldersFromFilesStructure: true
+      annotations:
+        grafana_folder: Kubernetes
+  additionalDataSources:
+  - name: Loki
+    type: loki
+    url: http://loki-gateway.monitoring.svc.cluster.local
+    access: proxy
+    isDefault: false
+    jsonData:
+      maxLines: 1000
+  # The Docker hosts' logs (every container on dock-prod and Athena, via the Loki logging driver),
+  # e.g. BIND9's query log for the DNS dashboard. Read-only use from here.
+  - name: Loki (Docker hosts)
+    uid: loki-docker
+    type: loki
+    url: https://loki.hughboi.cc
+    access: proxy
+    isDefault: false
+    jsonData:
+      maxLines: 1000
+prometheus:
+  prometheusSpec:
+    # 15 days so the Uptime dashboard can show 7-day availability. ~0.9 GB/day at ~250k series;
+    # retentionSize caps it below the volume size if series grow. (Resizing an existing volume:
+    # patch the PVC to the new size - Longhorn expands it online - then change it here.)
+    retention: 15d
+    retentionSize: 17GB
+    # Without a memory request Prometheus is BestEffort: Talos' OOM controller kills it first when
+    # a worker runs low, and the scheduler may pack it onto the fullest worker. That crash-looped it
+    # on w1 on 2026-10-23 (killed mid WAL replay, each restart left more WAL to replay). The limit
+    # also sets GOMEMLIMIT (~90% of it), so the GC keeps it under the cap.
+    resources:
+      requests:
+        cpu: 200m
+        memory: 2Gi
+      limits:
+        memory: 4Gi
+    # Central monitoring lives OUTSIDE the cluster (dock-prod, docs/9-talos/10-Observability.md):
+    # everything scraped here is also pushed there, labelled cluster="talos", so Grafana and the
+    # alerts keep working (and notice) when this cluster is down. The endpoint only accepts the
+    # Talos nodes' IPs.
+    externalLabels:
+      cluster: talos
+    remoteWrite:
+    - url: https://metrics.hughboi.cc/api/v1/write
+      queueConfig:
+        maxSamplesPerSend: 5000
+        capacity: 20000
+        maxShards: 10
+      # The Proxmox hosts are scraped here only as a fallback view (job proxmox-hosts-fallback,
+      # below); the central Prometheus scrapes them itself. Don't send them back, or every host
+      # series (and its alerts) would exist twice there.
+      writeRelabelConfigs:
+      - sourceLabels: [job]
+        regex: proxmox-hosts-fallback
+        action: drop
+    # Alerts from this cluster's rules go to the central Alertmanager (one routing policy for the
+    # whole lab); the in-cluster Alertmanager is off.
+    additionalAlertManagerConfigs:
+    - scheme: https
+      api_version: v2
+      static_configs:
+      - targets: [alertmanager.hughboi.cc]
+    storageSpec:
+      volumeClaimTemplate:
+        # Longhorn recurring-job group "no-backup" (longhorn/recurring-jobs.yaml): trimmed weekly, not
+        # backed up. Metrics are cheap to lose, and the nightly backup snapshot kept every block
+        # Prometheus rewrote that day, so the volume used ~25 GiB per replica for 20 Gi of data.
+        # These labels only reach a NEW volume; the existing one was labelled by hand (2026-11-24):
+        #   kubectl -n monitoring label pvc prometheus-kube-prometheus-stack-prometheus-db-prometheus-kube-prometheus-stack-prometheus-0 \
+        #     recurring-job.longhorn.io/source=enabled recurring-job-group.longhorn.io/no-backup=enabled
+        metadata:
+          labels:
+            recurring-job.longhorn.io/source: enabled
+            recurring-job-group.longhorn.io/no-backup: enabled
+        spec:
+          storageClassName: longhorn
+          accessModes:
+          - ReadWriteOnce
+          resources:
+            requests:
+              storage: 20Gi
+    additionalScrapeConfigs:
+    # bind_exporter runs next to bind9 on Athena (apps/docker/bind9/compose.yaml)
+    - job_name: bind9
+      static_configs:
+      - targets:
+        - 10.10.10.8:9119
+        labels:
+          instance: athena
+    # (The Docker hosts' node exporters were scraped here until 2026-10-22. The central Prometheus on
+    # dock-prod owns them now, so a dead cluster can't hide a full disk on dock-prod.)
+    # Fallback view of the bare-metal hosts (2026-11-07): the central Prometheus owns them (and
+    # alerts on them), but if dock-prod is down this Grafana still shows host health and the
+    # "Host temperatures" dashboard. Same instance names as central; not remote-written (above).
+    - job_name: proxmox-hosts-fallback
+      scrape_interval: 60s
+      static_configs:
+      - targets: ['10.10.10.1:9100']
+        labels: {instance: pve-srv-1}
+      - targets: ['10.10.10.2:9100']
+        labels: {instance: pve-srv-2}
+      - targets: ['10.10.10.3:9100']
+        labels: {instance: pve-srv-3}
+      - targets: ['10.10.10.4:9100']
+        labels: {instance: pve-srv-4}
+      # Only what the fallback dashboards use, so this stays a few hundred series per host.
+      metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: node_hwmon_.*|node_cpu_seconds_total|node_load(1|5|15)|node_memory_(MemTotal|MemAvailable)_bytes|node_filesystem_(size|avail)_bytes|node_boot_time_seconds|node_uname_info|up
+        action: keep
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+    scrapeConfigSelectorNilUsesHelmValues: false
+alertmanager:
+  # HA pair with the central Alertmanager on dock-prod (2026-11-07). Both Prometheuses send every
+  # alert to BOTH Alertmanagers; the two gossip (port 9094) and share silences and the notification
+  # log, so you get one notification while both are up, and still get one when either side is down.
+  # Before this, a dead dock-prod meant no alerts at all except the healthchecks.io dead man's switch.
+  #  - Config: the SAME file as dock-prod's (apps/docker/promgraftail/alertmanager/alertmanager.yaml),
+  #    turned into the Secret alertmanager-config by platform/kustomization.yaml. Edit only that file.
+  #  - Credentials: Secret alertmanager-receivers (discord-webhook-url, healthchecks-url), mounted at
+  #    /etc/alertmanager/secrets/alertmanager-receivers/ - dock-prod mounts its copies at the same path.
+  #  - Reachable from dock-prod at 10.10.30.74 (Service alertmanager-peer: 9093 API, 9094 gossip).
+  #  - With dock-prod down, ntfy (on dock-prod) can't be reached: Discord and healthchecks.io still are.
+  enabled: true
+  alertmanagerSpec:
+    useExistingSecret: true
+    configSecret: alertmanager-config
+    replicas: 1
+    forceEnableClusterMode: true
+    clusterAdvertiseAddress: "10.10.30.74:9094"
+    additionalPeers:
+    - "10.10.10.10:9094"
+    resources:
+      requests: {cpu: 10m, memory: 64Mi}
+      limits: {memory: 256Mi}
+    storage:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: longhorn
+          accessModes:
+          - ReadWriteOnce
+          resources:
+            requests:
+              storage: 2Gi
+    secrets:
+    - alertmanager-receivers
+nodeExporter:
+  enabled: true
+kubeStateMetrics:
+  enabled: true
+defaultRules:
+  rules:
+    kubeProxy: false              # Cilium replaces kube-proxy
+  disabled:
+    KubeJobFailed: true           # replaced in homelab-rules.yaml (only Jobs from the last 24 h)
+kubeEtcd:
+  enabled: true
+  endpoints: [10.10.30.51, 10.10.30.52, 10.10.30.53]
+  service: {enabled: true, port: 2381, targetPort: 2381}
+  serviceMonitor: {scheme: http}
+kubeControllerManager:
+  enabled: true
+  endpoints: [10.10.30.51, 10.10.30.52, 10.10.30.53]
+  service: {enabled: true, port: 10257, targetPort: 10257}
+  serviceMonitor: {https: true, insecureSkipVerify: true}   # self-signed serving cert
+kubeScheduler:
+  enabled: true
+  endpoints: [10.10.30.51, 10.10.30.52, 10.10.30.53]
+  service: {enabled: true, port: 10259, targetPort: 10259}
+  serviceMonitor: {https: true, insecureSkipVerify: true}
+kubeProxy:
+  enabled: false

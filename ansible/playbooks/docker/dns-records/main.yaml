@@ -1,0 +1,62 @@
+---
+# The static DNS records of hughboi.cc, from git to BIND.
+#
+# The records are a file, network/dns/hughboi.cc.tsv. BIND's zones are dynamic, so a record is
+# changed with a signed update and not by deploying a zone file (bind9-deploy does not deploy
+# zone files for that reason). This playbook runs scripts/dns-records.sh on Athena, where the
+# TSIG key is: without "apply" it only shows how the file differs from the live zone; with it,
+# the differences are sent as one update. A record that is live but not in the file is removed.
+#
+#   scripts/semaphore-run.sh dns-records --show 80               look (changes nothing)
+#   scripts/semaphore-run.sh dns-records apply=true --show 80    make the zone match main
+# or, from a checkout:  cd ansible && ansible-playbook playbooks/docker/dns-records/main.yaml [-e apply=true]
+#
+# It uses Athena's checkout of main (~/homelab, the one the drift check uses), pulled first as
+# its owner; only the script itself runs as root, because root reads the key.
+- name: DNS records from main
+  hosts: mgmt
+  gather_facts: false
+  vars:
+    apply: false
+    sha: ""    # optional: the merged commit; the checkout must contain it
+    repo: "/home/{{ ansible_user }}/homelab"
+
+  tasks:
+    - name: The checkout is on main  # noqa: command-instead-of-module
+      ansible.builtin.command: git -C {{ repo | quote }} rev-parse --abbrev-ref HEAD
+      register: branch
+      changed_when: false
+      failed_when: branch.stdout != 'main'
+      check_mode: false
+      vars:
+        ansible_become: false
+
+    - name: Pull main  # noqa: command-instead-of-module
+      ansible.builtin.command: git -C {{ repo | quote }} pull --ff-only
+      register: pull
+      changed_when: "'Already up to date' not in pull.stdout"
+      vars:
+        ansible_become: false
+
+    - name: The checkout contains the merged commit  # noqa: command-instead-of-module
+      ansible.builtin.command: git -C {{ repo | quote }} merge-base --is-ancestor {{ sha | quote }} HEAD
+      changed_when: false
+      when: sha | length > 0
+      vars:
+        ansible_become: false
+
+    # Exit 1 from a look means "differs", which is a result, not a failure.
+    - name: Compare, and apply if asked
+      ansible.builtin.command:
+        cmd: "{{ repo }}/scripts/dns-records.sh {{ '--apply' if (apply | bool) else '' }}"
+      become: true
+      vars:
+        ansible_become: true
+      register: out
+      changed_when: "'done: the live zone now matches' in out.stdout"
+      failed_when: out.rc > 1 or ((apply | bool) and out.rc != 0)
+      check_mode: false
+
+    - name: What the script said
+      ansible.builtin.debug:
+        msg: "{{ out.stdout_lines }}"

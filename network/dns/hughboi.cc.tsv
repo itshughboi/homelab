@@ -1,0 +1,25 @@
+# The static records of the zone hughboi.cc: what BIND on Athena serves, as a file.
+# Applied with scripts/dns-records.sh on Athena (Semaphore template dns-records): the zone is
+# dynamic, so records change through signed updates, never by editing a zone file.
+# Columns, separated by TABS: name, lifetime in seconds, type, value, note.
+# name: @ is hughboi.cc itself, * is "every name not listed here". Types handled: A, CNAME, MX.
+# Not in this file and never touched: SOA and NS, and everything under talos.hughboi.cc
+# (ExternalDNS in the cluster owns that). A record of these types that is live but not in this
+# file is REMOVED on apply: the file is the whole truth.
+# Lifetime 300 = a changed record reaches every device within five minutes (it was three days).
+@	300	A	10.10.10.10	the bare domain: Traefik on dock-prod
+*	300	A	10.10.10.10	every name not listed here: Traefik on dock-prod (the Docker services)
+www	300	CNAME	hughboi.cc.	
+ns1	3600	A	10.10.10.8	the name server itself (BIND on Athena)
+athena	300	A	10.10.10.8	
+bind9	300	A	10.10.10.8	
+dock-prod	300	A	10.10.10.10	
+gitea	300	A	10.10.10.10	on Athena, served through Traefik
+semaphore	300	A	10.10.10.10	on Athena, served through Traefik
+truenas	300	A	10.10.10.10	web UI through Traefik; the box itself is 10.10.10.5
+pbs	300	A	10.10.10.6	PBS itself: own certificate, 443 forwarded to 8007 (docs/5-security/Certificates.md)
+pve-srv-1	300	A	10.10.10.1	the host itself: own certificate, 443 forwarded to 8006
+pve-srv-2	300	A	10.10.10.2	
+pve-srv-3	300	A	10.10.10.3	
+pve-srv-4	300	A	10.10.10.4	
+pve-nas	300	A	10.10.10.7	the NAS box (Proxmox: TrueNAS and PBS); not built yet

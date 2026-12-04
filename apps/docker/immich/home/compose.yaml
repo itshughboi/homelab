@@ -1,0 +1,134 @@
+
+name: immich
+
+services:
+  immich-server:
+    container_name: immich_server
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 4g   # cap so one runaway can't starve dock-prod (peak 1.6 GB, 2026-10-21)
+    image: ghcr.io/immich-app/immich-server:${IMMICH_VERSION:-release}
+    # no command: "start.sh immich" is deprecated (v1.118); the image entrypoint is the supported start
+    extends:
+      file: hwaccel.transcoding.yaml
+      service: vaapi
+    depends_on:
+      - redis
+      - database
+    restart: always
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        tag: "{{.Name}}"
+        labels: "com.docker.compose.project,com.docker.compose.service"
+    volumes:
+      # Do not edit the next line. If you want to change the media storage location on your system, edit the value of UPLOAD_LOCATION in the .env file
+      - /home/hughboi/data/immich/upload/:/usr/src/app/upload  # may want to change to a bind mount. This is like if you uploaded from your phone to Immich where the files would be stored
+      - /mnt/truenas/immich:/external-media:ro
+      - /etc/localtime:/etc/localtime:ro
+    env_file:
+      - .env
+    healthcheck:
+      disable: false
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.immich.entrypoints=http"
+      - "traefik.http.routers.immich.rule=Host(`immich.hughboi.cc`)"
+      - "traefik.http.middlewares.immich-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.immich.middlewares=immich-https-redirect"
+      - "traefik.http.routers.immich-secure.entrypoints=https"
+      - "traefik.http.routers.immich-secure.rule=Host(`immich.hughboi.cc`)"
+      - "traefik.http.routers.immich-secure.tls=true"
+      - "traefik.http.routers.immich-secure.service=immich"
+      - "traefik.http.services.immich.loadbalancer.server.port=2283"
+      - "traefik.docker.network=proxy"    
+    networks:
+      - proxy
+      - immich
+
+
+  immich-machine-learning:
+    container_name: immich_machine_learning
+    mem_limit: 6g   # cap so one runaway can't starve dock-prod (models load on demand (OpenVINO), 2026-10-21)
+    image: ghcr.io/immich-app/immich-machine-learning:${IMMICH_VERSION:-release}-openvino
+    restart: always
+    cap_add:                       ## Needed for GPU usage
+      - SYS_ADMIN                  ## Needed for GPU usage
+    security_opt:                  ## Needed for GPU usage
+      - apparmor=unconfined        ## Needed for GPU usage
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        tag: "{{.Name}}"
+        labels: "com.docker.compose.project,com.docker.compose.service"
+    extends:
+      file: hwaccel.ml.yaml
+      service: hwaccel
+    volumes:
+      - immich-cache:/cache
+    env_file:
+      - .env
+    healthcheck:
+      disable: false
+    networks:
+      - immich
+
+  redis:
+    container_name: immich_redis
+    security_opt:
+      - no-new-privileges:true
+    image: docker.io/valkey/valkey:8-bookworm
+    restart: always
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    healthcheck:
+      test: redis-cli ping || exit 1
+    networks:
+      - immich
+
+  database:
+    container_name: immich_postgres
+    security_opt:
+      - no-new-privileges:true
+    image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvector0.8.0-pgvectors0.3.0 
+    restart: always
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        tag: "{{.Name}}"
+        labels: "com.docker.compose.project,com.docker.compose.service"
+    volumes:
+      - immich-postgres:/var/lib/postgresql/data
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_USER: ${DB_USERNAME}
+      POSTGRES_DB: ${DB_DATABASE_NAME}
+      POSTGRES_INITDB_ARGS: '--data-checksums'
+      DB_STORAGE_TYPE : ${DB_STORAGE_TYPE:-SSD}
+    env_file:
+      - .env
+    networks:
+      - immich
+
+volumes:
+  immich-cache:
+    name: immich_immich-cache
+  immich-postgres:
+    name: immich_immich-postgres
+
+
+networks:
+  proxy:
+    external: true
+  immich:
+

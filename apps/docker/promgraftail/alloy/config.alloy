@@ -1,0 +1,213 @@
+/*
+ * Grafana Alloy — replaces Promtail for this stack (Phase 2).
+ *
+ * This is a faithful port of promtail/config.yaml (logs only), preserving the
+ * same log streams so nothing is lost in the switch:
+ *   - dock-prod host /var/log/*log
+ *   - docker container logs (json-file, the "docker" block below)
+ *   - UniFi gateway syslog on :1515
+ *   - AdGuard query log (JSON) with the same field extraction / labels
+ *
+ * Optional host + docker METRICS sections (unix exporter, cadvisor) are included
+ * but commented out — enabling them is a separate decision from the promtail swap.
+ */
+
+// ── Output: Loki ────────────────────────────────────────────────────────────
+// Internal endpoint (alloy runs on the promgraftail network). Matches promtail's
+// push target (which used the public URL; internal is faster and avoids Traefik).
+loki.write "default" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
+
+// ── dock-prod host /var/log ─────────────────────────────────────────────────
+// Promtail job: dock-prod_system -> label job=dock-prod_varlogs, path /var/log/*log.
+local.file_match "varlogs" {
+  path_targets = [{
+    __address__ = "localhost",
+    __path__    = "/var/log/*log",
+    job         = "dock-prod_varlogs",
+    host        = "dock-prod",
+  }]
+}
+
+loki.source.file "varlogs" {
+  targets    = local.file_match.varlogs.targets
+  forward_to = [loki.write.default.receiver]
+}
+
+// ── UniFi gateway syslog (:1515/udp, published as 1542) ─────────────────────
+// The UXG Max sends its logs (firewall, IPS, DHCP, system) as BSD syslog (RFC 3164) over UDP.
+// UniFi: Settings -> CyberSecure / System -> Logging / SIEM: server 10.10.10.10, port 1542.
+// Replaces the old target wazuh.hughboi.cc (Wazuh was retired 2026-10-20). In Loki: {job="unifi"}.
+loki.source.syslog "unifi" {
+  listener {
+    address       = "0.0.0.0:1515"
+    protocol      = "udp"
+    syslog_format = "rfc3164"
+    labels        = {job = "unifi", host = "gateway"}
+  }
+  forward_to = [loki.process.unifi.receiver]
+}
+
+// Two gateway services log every few seconds and say nothing useful: earlyoom (memory
+// statistics) and mcad's "Changing LU inform interval". Dropped here so Loki keeps the rest.
+// Count of dropped lines: loki_process_dropped_lines_total{reason="unifi_noise"}.
+loki.process "unifi" {
+  stage.drop {
+    expression          = ".*earlyoom\\[\\d+\\]:.*"
+    drop_counter_reason = "unifi_noise"
+  }
+  stage.drop {
+    expression          = ".*mcad\\[\\d+\\]:.*inform interval.*"
+    drop_counter_reason = "unifi_noise"
+  }
+  forward_to = [loki.write.default.receiver]
+}
+
+// ── AdGuard query log (JSON) ────────────────────────────────────────────────
+// Port of the adguard-queries job: parse querylog.json, use AdGuard's own
+// timestamp, derive blocked from Result.IsFiltered, keep low-cardinality labels
+// (client, blocked, qtype). Raw JSON stays as the log body for `| json` in Grafana.
+local.file_match "adguard" {
+  path_targets = [{
+    __address__ = "localhost",
+    __path__    = "/adguard-querylog/querylog.json",
+    job         = "adguard-queries",
+    host        = "dock-prod",
+  }]
+}
+
+loki.source.file "adguard" {
+  targets    = local.file_match.adguard.targets
+  forward_to = [loki.process.adguard.receiver]
+}
+
+loki.process "adguard" {
+  // Extract fields from the JSON line.
+  stage.json {
+    expressions = {
+      timestamp   = "T",
+      query       = "QH",
+      qtype       = "QT",
+      client      = "IP",
+      upstream    = "Upstream",
+      cached      = "Cached",
+      elapsed     = "Elapsed",
+      is_filtered = "Result.IsFiltered",
+    }
+  }
+  // Use AdGuard's own RFC3339Nano timestamp.
+  stage.timestamp {
+    source = "timestamp"
+    format = "RFC3339Nano"
+  }
+  // Derive blocked=true/false from Result.IsFiltered.
+  stage.template {
+    source   = "blocked"
+    template = "{{ if eq .is_filtered \"true\" }}true{{ else }}false{{ end }}"
+  }
+  // Low-cardinality labels only (domain intentionally stays in the JSON body).
+  stage.labels {
+    values = {
+      client  = "",
+      blocked = "",
+      qtype   = "",
+    }
+  }
+  forward_to = [loki.write.default.receiver]
+}
+
+// ── Docker container logs (json-file) ───────────────────────────────────────
+// Replaced the Docker Loki logging driver (audit S-03; finished 2026-11-27, the plugin is gone).
+// Every service uses the json-file driver with `tag` and `labels` options, so Docker writes the container name
+// and the Compose labels into "attrs" on every log line; this block turns them into the labels the
+// plugin produced (container_name, compose_project, compose_service, host, source). Lines without
+// a tag (CI job containers, containers whose logs stay local on purpose) are dropped. BIND's query
+// log arrives this way from Athena's Alloy (container_name="bind9"); the old syslog receiver on
+// :1514 was unused and is removed. Reads log files only: no Docker socket.
+local.file_match "docker" {
+  path_targets = [{
+    __address__ = "localhost",
+    __path__    = "/var/lib/docker/containers/*/*-json.log",
+    job         = "docker",
+    host        = "dock-prod",
+  }]
+}
+
+loki.source.file "docker" {
+  targets    = local.file_match.docker.targets
+  forward_to = [loki.process.docker.receiver]
+}
+
+loki.process "docker" {
+  stage.json {
+    expressions = {
+      log    = "log",
+      stream = "stream",
+      time   = "time",
+      attrs  = "attrs",
+    }
+  }
+
+  stage.json {
+    source      = "attrs"
+    expressions = {
+      container_name  = "tag",
+      compose_project = "\"com.docker.compose.project\"",
+      compose_service = "\"com.docker.compose.service\"",
+    }
+  }
+
+  stage.timestamp {
+    source = "time"
+    format = "RFC3339Nano"
+  }
+
+  stage.labels {
+    values = {
+      container_name  = "",
+      compose_project = "",
+      compose_service = "",
+      source          = "stream",
+    }
+  }
+
+  stage.match {
+    selector            = "{job=\"docker\", container_name=\"\"}"
+    action              = "drop"
+    drop_counter_reason = "container_without_tag"
+  }
+
+  stage.label_drop {
+    values = ["filename"]
+  }
+
+  stage.output {
+    source = "log"
+  }
+  forward_to = [loki.write.default.receiver]
+}
+
+// ── OPTIONAL: host metrics (unix exporter) → Prometheus ──────────────────────
+// New capability beyond promtail. Uncomment to push node metrics to Prometheus
+// (Prometheus has --web.enable-remote-write-receiver enabled).
+//
+// prometheus.exporter.unix "node" {
+//   disable_collectors = ["ipvs", "btrfs", "infiniband", "xfs", "zfs"]
+// }
+// discovery.relabel "node" {
+//   targets = prometheus.exporter.unix.node.targets
+//   rule { target_label = "instance"  replacement = "dock-prod" }
+//   rule { target_label = "job"       replacement = "dock-prod-node" }
+// }
+// prometheus.scrape "node" {
+//   targets         = discovery.relabel.node.output
+//   forward_to      = [prometheus.remote_write.metrics.receiver]
+//   scrape_interval = "15s"
+// }
+//
+// prometheus.remote_write "metrics" {
+//   endpoint { url = "http://prometheus:9090/api/v1/write" }
+// }

@@ -1,0 +1,73 @@
+# Nightly etcd snapshot to TrueNAS (NFS), 14 days kept - off the cluster, readable from anywhere.
+# Talos API access from a pod: a talos.dev ServiceAccount whose only role is os:etcd:backup (allowed
+# by KubeTalosAPIAccessConfig in talos/lab/patches/controlplane.yaml). Talos turns it into a Secret
+# with a talosconfig; talosctl finds it at /var/run/secrets/talos.dev/config.
+# Restore: runbook chapter 13 ("etcd quorum lost").
+apiVersion: talos.dev/v1alpha1
+kind: ServiceAccount
+metadata:
+  name: etcd-backup
+  namespace: kube-system
+spec:
+  roles:
+    - os:etcd:backup
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: etcd-backup
+  namespace: kube-system
+spec:
+  suspend: true                     # PAUSED 2026-11-30: failing since 2026-11-28, probably because the TrueNAS pool it writes to is nearly full. Back on when the 40 TB pool is in (remove this line)
+  schedule: "30 8 * * *"            # 08:30 UTC, before the Longhorn backups at 09:00
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile: {type: RuntimeDefault}
+          initContainers:
+            # The talosctl image is just the binary (no shell): take the snapshot into a scratch volume
+            - name: snapshot
+              image: ghcr.io/siderolabs/talosctl:v1.14.5     # keep = the cluster's Talos version
+              # -n 10.10.30.50: the API VIP, so the snapshot comes from whichever control plane is alive
+              # (the generated talosconfig has an endpoint, talos.default, but no target node)
+              args: ["-n", "10.10.30.50", "etcd", "snapshot", "/work/etcd.db"]
+              securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+              volumeMounts:
+                - {name: talos-secrets, mountPath: /var/run/secrets/talos.dev}
+                - {name: work, mountPath: /work}
+          containers:
+            - name: store
+              image: busybox:1.37.0
+              command:
+                - sh
+                - -c
+                - |
+                  set -e
+                  mkdir -p /backup/etcd
+                  f=/backup/etcd/etcd-$(date -u +%Y%m%d-%H%M).db
+                  cp /work/etcd.db "$f"
+                  ls -l "$f"
+                  find /backup/etcd -name 'etcd-*.db' -mtime +14 -print -delete
+              securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+              volumeMounts:
+                - {name: work, mountPath: /work}
+                - {name: backup, mountPath: /backup}
+          volumes:
+            - name: talos-secrets
+              secret: {secretName: etcd-backup}
+            - name: work
+              emptyDir: {}
+            - name: backup
+              nfs:                              # same TrueNAS share as the Longhorn backups
+                server: 10.10.40.5   # TrueNAS on the storage VLAN: needs the nodes' VLAN 40 NIC (issue #176)
+                path: /mnt/The Archive/talos

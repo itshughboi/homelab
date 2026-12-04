@@ -1,0 +1,46 @@
+auto lo
+iface lo inet loopback
+
+{% if pve_has_storage_vlan | default(false) %}
+# Physical NIC — MTU 9000 required so jumbo frames on VLAN 40 can pass through
+iface {{ pve_mgmt_nic }} inet manual
+	mtu 9000
+
+{% else %}
+iface {{ pve_mgmt_nic }} inet manual
+
+{% endif %}
+# Management bridge — VLAN-aware trunk, carries all VLANs to VMs
+auto {{ pve_mgmt_bridge }}
+iface {{ pve_mgmt_bridge }} inet static
+	address {{ pve_mgmt_ip }}/24
+	gateway 10.10.10.254
+	bridge-ports {{ pve_mgmt_nic }}
+	bridge-stp off
+	bridge-fd 0
+	bridge-vlan-aware yes
+	bridge-vids 2-4094
+{% if pve_has_storage_vlan | default(false) %}
+	mtu 9000
+{% endif %}
+
+{% if pve_corosync_vlan | default(false) %}
+# Corosync heartbeat on its own VLAN 20 (host-level, no VMs attach here). Off by default:
+# Corosync runs on the management IP until each node has a dedicated port (docs: pve/Corosync.md).
+auto {{ pve_mgmt_bridge }}.20
+iface {{ pve_mgmt_bridge }}.20 inet static
+	address {{ pve_corosync_ip }}/24
+	vlan-raw-device {{ pve_mgmt_bridge }}
+{% endif %}
+{% if pve_has_storage_vlan | default(false) %}
+
+# Storage VLAN — no host IP, VMs (PBS, TrueNAS, Longhorn workers) get their own IPs
+# MTU 9000 for PBS↔TrueNAS NFS and Longhorn replica sync
+auto {{ pve_mgmt_bridge }}.40
+iface {{ pve_mgmt_bridge }}.40 inet manual
+	vlan-raw-device {{ pve_mgmt_bridge }}
+	mtu 9000
+{% endif %}
+
+# Proxmox SDN and other drop-ins (installed by default; keep it)
+source /etc/network/interfaces.d/*

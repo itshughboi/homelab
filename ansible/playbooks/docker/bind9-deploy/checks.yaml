@@ -1,0 +1,46 @@
+---
+# Health checks for one BIND9 instance (dns_ip:dns_port). Included by main.yaml for the running
+# server (baseline), the sandbox, the live server after a switch, and after a rollback.
+# Vars: dns_port, check_label, check_axfr (false for servers that predate TSIG-only transfers),
+# check_encrypted (outside lookups must reach Quad9 over DoT; false for a server that still recurses).
+
+- name: Zone answers authoritatively - {{ check_label }}
+  ansible.builtin.command: dig +time=2 +tries=1 -p {{ dns_port }} @{{ dns_ip }} {{ zone }} SOA
+  register: chk_soa
+  changed_when: false
+  until: "'status: NOERROR' in chk_soa.stdout and chk_soa.stdout is search('flags:[^;]* aa')"
+  retries: 20
+  delay: 2
+
+- name: Recursion resolves names (cold cache) - {{ check_label }}
+  ansible.builtin.command: dig +time=4 +tries=1 -p {{ dns_port }} @{{ dns_ip }} {{ item }} A
+  loop: [cloudflare.com, github.com, quad9.net]
+  register: chk_rec
+  changed_when: false
+  failed_when: "'status: NOERROR' not in chk_rec.stdout or 'ANSWER: 0' in chk_rec.stdout"
+
+- name: DNSSEC validates (isc.org carries the ad flag) - {{ check_label }}
+  ansible.builtin.command: dig +dnssec +time=4 +tries=1 -p {{ dns_port }} @{{ dns_ip }} isc.org A
+  register: chk_ad
+  changed_when: false
+  failed_when: chk_ad.stdout is not search('flags:[^;]* ad')
+
+- name: DNSSEC rejects a broken signature (dnssec-failed.org must SERVFAIL) - {{ check_label }}
+  ansible.builtin.command: dig +time=4 +tries=1 -p {{ dns_port }} @{{ dns_ip }} dnssec-failed.org A
+  register: chk_bad
+  changed_when: false
+  failed_when: "'status: SERVFAIL' not in chk_bad.stdout"
+
+- name: Zone transfer refused without the TSIG key - {{ check_label }}
+  ansible.builtin.command: dig +short +time=3 +tries=1 -p {{ dns_port }} @{{ dns_ip }} {{ zone }} AXFR
+  register: chk_axfr
+  changed_when: false
+  failed_when: chk_axfr.stdout_lines | reject('search', 'Transfer failed') | list | length > 0
+  when: check_axfr | bool
+
+- name: Outside lookups leave encrypted (Quad9 sees DNS-over-TLS) - {{ check_label }}
+  ansible.builtin.command: dig +short +time=4 +tries=2 -p {{ dns_port }} @{{ dns_ip }} txt proto.on.quad9.net
+  register: chk_proto
+  changed_when: false
+  failed_when: chk_proto.stdout != '"dot"'
+  when: check_encrypted | default(false) | bool

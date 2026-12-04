@@ -1,0 +1,20 @@
+# Cilium LoadBalancer IP pool + L2 announcement policy (talos/lab/cilium/lb-pool.yaml).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cilium-config
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  project: talos
+  source:
+    repoURL: http://10.10.10.8:3000/hughboi/homelab.git
+    targetRevision: main
+    path: talos/lab/cilium
+    directory:
+      include: lb-pool.yaml
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}

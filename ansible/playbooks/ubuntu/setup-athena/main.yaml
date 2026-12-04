@@ -1,0 +1,192 @@
+---
+# Bootstrap playbook for Athena (10.10.10.8)
+# Run from laptop after Terraform creates the VM:
+#   ansible-playbook -i ../../../inventories/hosts.ini main.yaml --ask-vault-pass
+#
+# What this does:
+#   1. Installs Docker, Git, OpenTofu, SOPS, age
+#   2. Clones the homelab repo to ~hughboi/homelab (where every deploy expects it)
+#   3. Starts bind9, Gitea, and Semaphore via Docker Compose
+#
+# After this playbook completes:
+#   - Push the repo to Gitea and configure GitHub mirror
+#   - Log into Semaphore and add inventory + playbooks
+#   - All future Ansible runs go through Semaphore, not the laptop
+
+- name: Bootstrap Athena
+  hosts: athena
+  become: true
+  gather_facts: true
+
+  vars:
+    homelab_repo: "https://github.com/itshughboi/homelab-v2.git"
+    homelab_dest: /home/hughboi/homelab
+    tofu_version: "1.8.1"
+    sops_version: "3.9.0"
+    age_version: "1.2.0"
+
+  tasks:
+
+    # ── System ────────────────────────────────────────────────────────────────
+
+    - name: Update apt cache and upgrade packages
+      ansible.builtin.apt:
+        update_cache: true
+        upgrade: dist
+        autoremove: true
+
+    - name: Install base dependencies
+      ansible.builtin.apt:
+        name:
+          - git
+          - curl
+          - gnupg
+          - ca-certificates
+          - apt-transport-https
+          - software-properties-common
+          - qemu-guest-agent
+          - nfs-common
+          - prometheus-node-exporter
+        state: present
+
+    - name: Enable and start qemu-guest-agent
+      ansible.builtin.service:
+        name: qemu-guest-agent
+        state: started
+        enabled: true
+
+    # Athena boots with a Proxmox cloud-init drive. Any VM config change (e.g. enabling the guest
+    # agent) gives it a new instance-id, and cloud-init then deletes and regenerates the SSH host
+    # keys, so every client sees "REMOTE HOST IDENTIFICATION HAS CHANGED" (happened 2026-10-22).
+    - name: Keep SSH host keys when cloud-init sees a new instance
+      ansible.builtin.copy:
+        dest: /etc/cloud/cloud.cfg.d/99-homelab-keep-host-keys.cfg
+        content: |
+          # Managed by ansible/playbooks/ubuntu/setup-athena
+          ssh_deletekeys: false
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Enable and start prometheus-node-exporter
+      ansible.builtin.service:
+        name: prometheus-node-exporter
+        state: started
+        enabled: true
+
+    # ── DNS resolver ──────────────────────────────────────────────────────────
+    # Pin bind9 (10.10.10.8, this host) as the preferred DNS server. DHCP hands out
+    # a correctly-ordered list (bind9 first), but systemd-resolved doesn't reliably
+    # treat DHCP's order as a strict preference — it picked Quad9 in practice, which
+    # can't resolve internal-only hostnames like gitea.hughboi.cc. A netplan
+    # nameservers: override doesn't survive reboot (cloud-init regenerates
+    # 50-cloud-init.yaml every boot); a systemd-resolved drop-in does, since
+    # cloud-init doesn't touch that path.
+    - name: Create systemd-resolved drop-in directory
+      ansible.builtin.file:
+        path: /etc/systemd/resolved.conf.d
+        state: directory
+        mode: "0755"
+
+    - name: Pin bind9 as the preferred DNS resolver
+      ansible.builtin.copy:
+        dest: /etc/systemd/resolved.conf.d/dns.conf
+        mode: "0644"
+        content: |
+          [Resolve]
+          DNS=10.10.10.8
+          FallbackDNS=9.9.9.9
+      notify: Restart systemd-resolved
+
+    # ── Docker ────────────────────────────────────────────────────────────────
+
+    - name: Install Docker
+      ansible.builtin.shell: |
+        curl -fsSL https://get.docker.com | sh
+      args:
+        creates: /usr/bin/docker
+
+    - name: Install Docker Compose plugin
+      ansible.builtin.apt:
+        name: docker-compose-plugin
+        state: present
+
+    - name: Enable and start Docker
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Add ansible user to docker group
+      ansible.builtin.user:
+        name: "{{ ansible_user }}"
+        groups: docker
+        append: yes
+
+    # ── OpenTofu ──────────────────────────────────────────────────────────────
+
+    - name: Install OpenTofu
+      ansible.builtin.shell: |
+        curl -fsSL https://get.opentofu.org/install-opentofu.sh | sh -s -- --install-method deb
+      args:
+        creates: /usr/bin/tofu
+
+    # ── SOPS + age ────────────────────────────────────────────────────────────
+
+    - name: Install age
+      ansible.builtin.shell: |
+        curl -fsSL https://github.com/FiloSottile/age/releases/download/v{{ age_version }}/age-v{{ age_version }}-linux-amd64.tar.gz \
+          | tar -xz --strip-components=1 -C /usr/local/bin age/age age/age-keygen
+      args:
+        creates: /usr/local/bin/age
+
+    - name: Install SOPS
+      ansible.builtin.get_url:
+        url: "https://github.com/getsops/sops/releases/download/v{{ sops_version }}/sops-v{{ sops_version }}.linux.amd64"
+        dest: /usr/local/bin/sops
+        mode: "0755"
+
+    # ── Homelab repo ──────────────────────────────────────────────────────────
+
+    - name: Clone homelab repository
+      ansible.builtin.git:
+        repo: "{{ homelab_repo }}"
+        dest: "{{ homelab_dest }}"
+        version: main
+        update: yes
+
+    # ── Services ──────────────────────────────────────────────────────────────
+
+    - name: Start bind9
+      community.docker.docker_compose_v2:
+        project_src: "{{ homelab_dest }}/apps/docker/bind9"
+        state: present
+
+    - name: Start Gitea
+      community.docker.docker_compose_v2:
+        project_src: "{{ homelab_dest }}/apps/docker/gitea"
+        state: present
+
+    - name: Start Semaphore
+      community.docker.docker_compose_v2:
+        project_src: "{{ homelab_dest }}/apps/docker/semaphore"
+        state: present
+
+    # ── Post-install reminder ─────────────────────────────────────────────────
+
+    - name: Print next steps
+      ansible.builtin.debug:
+        msg:
+          - "Athena is up. Complete these steps manually:"
+          - "1. Run ./scripts/age-setup.sh on Athena to generate the AGE key and update .sops.yaml"
+          - "2. Push repo to Gitea: http://{{ ansible_host }}:3000 — configure GitHub push mirror"
+          - "3. Log into Semaphore: http://{{ ansible_host }}:3001 — add inventory and repo"
+          - "4. Enable TOTP on Gitea admin account"
+          - "5. Set SIGNUPS_ALLOWED=false in Vaultwarden after it's deployed"
+          - "6. Run terraform init -migrate-state once Gitea is confirmed running"
+
+  handlers:
+    - name: Restart systemd-resolved
+      ansible.builtin.service:
+        name: systemd-resolved
+        state: restarted

@@ -1,0 +1,17 @@
+# LAN clients reach AdGuard's DNS through its LoadBalancer IP (10.10.30.70). Depending on which node
+# announces the IP, Cilium sees them as "world" (client IP kept) or as the announcing node
+# ("remote-node"/"host", after SNAT). A Kubernetes NetworkPolicy ipBlock only matches "world", so
+# this is a CiliumNetworkPolicy with entities. DNS only: the web UI is reached through Traefik
+# (allowed by the default-deny component) with the Pocket ID login, never straight from the LAN.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-lan-clients
+spec:
+  endpointSelector: {}
+  ingress:
+    - fromEntities: [world, remote-node, host]
+      toPorts:
+        - ports:
+            - {port: "53", protocol: UDP}
+            - {port: "53", protocol: TCP}

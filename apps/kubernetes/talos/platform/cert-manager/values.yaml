@@ -1,0 +1,12 @@
+crds:
+  enabled: true
+# Split-horizon DNS: inside the LAN, BIND9 is authoritative for hughboi.cc and never sees the
+# _acme-challenge TXT records Cloudflare holds. Check DNS-01 propagation against public resolvers
+# only (same as the k3s values), or certificates hang in "propagation check failed". Quad9 only:
+# the firewall allows no other outside DNS (docs/1-networking/DNS-Design.md).
+extraArgs:
+  - --dns01-recursive-nameservers=9.9.9.9:53,149.112.112.112:53
+  - --dns01-recursive-nameservers-only
+prometheus:
+  servicemonitor:
+    enabled: true

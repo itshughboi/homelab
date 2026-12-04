@@ -1,0 +1,12 @@
+---
+# Shared by the plays of main.yaml. One entry per Proxmox installation, keyed by the host the play
+# runs on (pve-srv-2 stands for the mini-PC cluster: /etc/pve is shared).
+pbs_name: pbs.hughboi.cc
+pbs_addr: 10.10.10.6
+pbs_store: zfs-backups
+pbs_storage: pbs          # the storage's name on the Proxmox side
+pbs_token: pve
+pbs_role: DatastoreBackup # write new backups, read back its own; cannot delete or prune
+installations:
+  pve-srv-1: {label: pve-srv-1, pbs_user: pve-srv-1@pbs, ns: "", takeover: true}
+  pve-srv-2: {label: minipc, pbs_user: pve-minipc@pbs, ns: talos, takeover: false}

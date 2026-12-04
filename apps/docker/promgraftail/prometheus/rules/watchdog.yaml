@@ -1,0 +1,12 @@
+# The dead man's switch: always firing. Alertmanager forwards it to healthchecks.io every ~50 s; if
+# the pings stop (dock-prod, this stack, BIND/DNS, the internet or power is down), healthchecks.io
+# alerts you from outside. docs/Notifications.md.
+groups:
+  - name: watchdog
+    rules:
+      - alert: Watchdog
+        expr: vector(1)
+        labels:
+          severity: none
+        annotations:
+          summary: Central monitoring heartbeat (dead man's switch); always firing on purpose

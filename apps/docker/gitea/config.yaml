@@ -1,0 +1,61 @@
+log:
+  level: info
+
+runner:
+  file: .runner
+  capacity: 1
+  envs: {}
+  env_file: .env
+  timeout: 3h
+  shutdown_timeout: 0s
+  insecure: false
+  fetch_timeout: 5s
+  fetch_interval: 2s
+  fetch_interval_max: 60s
+  log_report_interval: 5s
+  log_report_max_latency: 3s
+  log_report_batch_size: 100
+  state_report_interval: 5s
+  github_mirror: ''
+  labels:
+    - "ubuntu-latest:docker://docker.gitea.com/runner-images:ubuntu-latest"
+    - "ubuntu-24.04:docker://docker.gitea.com/runner-images:ubuntu-24.04"
+    - "ubuntu-22.04:docker://docker.gitea.com/runner-images:ubuntu-22.04"
+
+cache:
+  enabled: true
+  dir: ""
+  host: ""
+  port: 0
+  external_server: ""
+
+container:
+  # Job containers join the network Gitea is on so they can reach http://gitea:3000. It must be the
+  # real Docker network name: Compose names it gitea_gitea (pinned in compose.yaml). "gitea" made
+  # every CI job fail with "network gitea not found".
+  network: "gitea_gitea"
+  privileged: false
+  # DNS for job containers: BIND9, then Quad9. Without this they inherit Athena's DHCP resolver
+  # list, which includes AdGuard -> Unbound; that intermittently SERVFAILs CDN names
+  # (release-assets.githubusercontent.com, Galaxy's S3 host) and failed tool downloads in CI.
+  # Remove once Athena resolves via BIND9 only (audit finding #8).
+  # BIND only (it now allows this network, acl athena-docker): no plain-text 9.9.9.9 fallback
+  options: "--dns 10.10.10.8"
+  workdir_parent:
+  valid_volumes: []
+  # "-": act_runner still uses the socket to start job containers, but does NOT mount it into
+  # them. No workflow needs Docker inside a job (compose-check only runs `docker compose config`),
+  # and a mounted socket would give any job root on Athena (security backlog #3).
+  docker_host: "-"
+  force_pull: false  # Use cached images for faster job startup
+  force_rebuild: false
+  require_docker: false
+  docker_timeout: 0s
+  bind_workdir: false
+
+host:
+  workdir_parent:
+
+metrics:
+  enabled: false
+  addr: "127.0.0.1:9101"

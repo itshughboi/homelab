@@ -1,0 +1,58 @@
+{
+  "pve-srv-1": {
+    "ssh": "root@10.10.10.1",
+    "jobs": [
+      {
+        "id": "backup-3ac2f4e0-0b5b",
+        "comment": "tailscale-gateway, weekly. Athena + dock-prod: daily-docker-hosts. Talos nodes: talos-nodes on the mini-PC cluster",
+        "enabled": 1,
+        "mode": "snapshot",
+        "node": "pve-srv-1",
+        "notes-template": "{{guestname}}",
+        "schedule": "sun 05:30",
+        "storage": "pbs",
+        "vmid": "1000"
+      },
+      {
+        "id": "backup-41605da9-bb21",
+        "enabled": 0,
+        "mode": "snapshot",
+        "node": "pve-srv-1",
+        "notes-template": "{{guestname}}",
+        "prune-backups": {
+          "keep-last": "24",
+          "keep-monthly": "4",
+          "keep-yearly": "1"
+        },
+        "schedule": "sun 06:00",
+        "storage": "synology-pbs",
+        "vmid": "110"
+      },
+      {
+        "id": "daily-docker-hosts",
+        "comment": "Athena + dock-prod daily (Docker data). Kept as PBS prune job keep-top says. See docs/Backup-Recovery.md",
+        "enabled": 1,
+        "mode": "snapshot",
+        "node": "pve-srv-1",
+        "schedule": "04:30",
+        "storage": "pbs",
+        "vmid": "108,110"
+      }
+    ]
+  },
+  "minipc": {
+    "ssh": "root@10.10.10.2",
+    "jobs": [
+      {
+        "id": "talos-nodes",
+        "comment": "All six Talos nodes, daily, whole VMs (the Longhorn disks too). Kept: 7 daily + 4 weekly (PBS prune job keep-talos). See docs/Backup-Recovery.md",
+        "enabled": 1,
+        "mode": "snapshot",
+        "notes-template": "{{guestname}}",
+        "schedule": "05:30",
+        "storage": "pbs",
+        "vmid": "901,902,903,904,905,906"
+      }
+    ]
+  }
+}

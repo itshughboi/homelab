@@ -1,0 +1,31 @@
+---
+# Install backup-report (ansible/files/backup-report) on the Docker hosts: the one helper every
+# backup job calls with its result. It writes node_exporter textfile metrics (alerts in
+# apps/docker/promgraftail/prometheus/rules/backups.yaml) and sends an urgent ntfy on failure.
+# The backup playbooks run this too, so it's only needed on its own for a new host.
+#
+#   ansible-playbook playbooks/ubuntu/backup-report/main.yaml
+- name: backup-report helper
+  hosts: docker
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Textfile collector folder (Ubuntu's prometheus-node-exporter reads it)
+      ansible.builtin.file:
+        path: /var/lib/prometheus/node-exporter
+        state: directory
+        mode: "0755"
+
+    - name: The helper
+      ansible.builtin.copy:
+        src: "{{ backup_report_src }}"
+        dest: /usr/local/sbin/backup-report
+        mode: "0755"
+
+    - name: ntfy server (each backup posts to its own app's topic, e.g. /vaultwarden)
+      ansible.builtin.copy:
+        dest: /etc/backup-report.conf
+        mode: "0644"
+        content: |
+          # Managed by Ansible (ubuntu/backup-report, vaultwarden/backup.yaml)
+          NTFY_BASE={{ ntfy_base_url }}

@@ -1,0 +1,49 @@
+# Two services on purpose:
+# - adguard-home: LoadBalancer for DNS only (port 53), pinned to 10.10.30.70 with Cilium LB IPAM,
+#   so the address clients use cannot move. The web UI is NOT on it: on the LoadBalancer the UI
+#   could be opened at http://10.10.30.70 without the Pocket ID login.
+# - adguard-web: ClusterIP for the web UI, reached only through Traefik (ingressroute.yaml, with the
+#   "sso" middleware) and by Homepage's status check. Break-glass when Pocket ID or oauth2-proxy is
+#   down: kubectl -n adguard port-forward svc/adguard-web 8080:80, then http://localhost:8080.
+#   Log in there as "breakglass" (AdGuard's own user, password in Vaultwarden "AdGuard Talos break-glass";
+#   only its bcrypt hash is in AdGuard's config on the volume, set 2026-12-02, docs/5-security/Secrets-Inventory.md).
+apiVersion: v1
+kind: Service
+metadata:
+  name: adguard-home
+  namespace: adguard
+  labels:
+    app: adguard-home
+  annotations:
+    lbipam.cilium.io/ips: "10.10.30.70"   # Talos: Cilium LB IPAM (the address it already had)
+spec:
+  selector:
+    app: adguard-home
+  ports:
+  - name: dns-udp
+    protocol: UDP
+    port: 53
+    targetPort: 53
+  - name: dns-tcp
+    protocol: TCP
+    port: 53
+    targetPort: 53
+  type: LoadBalancer
+  externalTrafficPolicy: Cluster   # Cilium L2 announces from a single node
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: adguard-web
+  namespace: adguard
+  labels:
+    app: adguard-home
+spec:
+  selector:
+    app: adguard-home
+  ports:
+  - name: http
+    protocol: TCP
+    port: 80
+    targetPort: 80
+  type: ClusterIP

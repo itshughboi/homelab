@@ -1,0 +1,426 @@
+---
+# Deploy BIND9 on Athena from git (apps/docker/bind9: named.conf*, compose.yaml), tested in a
+# sandbox first and rolled back automatically if the live server fails any check.
+#
+#   Semaphore: template "bind9 deploy" (this playbook, inventory hosts.ini, limit athena)
+#   CLI:       ansible-playbook playbooks/docker/bind9-deploy/main.yaml -l athena
+#     -e preflight_only=true   steps 1-3 only: changes nothing on the live server
+#     -e deployed_rev=<sha>    only if the host has no DEPLOYED_REV yet: the commit its config is from
+#
+# 1. Pull main. Refuse if the live config differs from the commit it was deployed from: someone
+#    edited it on the host, so that change belongs in git first.
+# 2. Baseline: the running server answers (zone, recursion, DNSSEC).
+# 3. Sandbox: the image compose.yaml asks for + the repo's files + a copy of the live zones, on
+#    port 5300, must pass named-checkconf -z and the same checks.
+# 4. Switch: back up, install the files, then recreate the container (image or flags changed) or
+#    `rndc reconfig` (config only: no downtime).
+# 5. Verify: zone records unchanged, recursion, DNSSEC, zone transfers only with TSIG, TSIG
+#    updates work, unsigned updates refused, exporter up. Any failure in 4-5 restores the previous
+#    files and image, checks that they serve again, and fails the run.
+#
+# Zone files are NOT deployed. The zones are dynamic (Terraform and ExternalDNS update them): the
+# live data is the zone file + journal on the host; config/zones/ in the repo is only the seed.
+
+- name: Deploy BIND9 with a sandbox test and automatic rollback
+  hosts: athena
+  gather_facts: false
+  become: true
+
+  vars:
+    repo_dir: /home/hughboi/homelab
+    src_dir: "{{ repo_dir }}/apps/docker/bind9"
+    cfg_dir: /home/hughboi/bind9/config
+    state_file: /home/hughboi/bind9/DEPLOYED_REV
+    # Gitea on this host directly: a DNS (or dock-prod Traefik) outage must not block a DNS fix.
+    git_url: http://10.10.10.8:3000/hughboi/homelab.git
+    conf_files: [named.conf, named.conf.local, named.conf.options]
+    dns_ip: 10.10.10.8
+    zone: hughboi.cc
+    preflight_only: false
+
+  tasks:
+    # ---------------------------------------------------------------- 1. pull + drift guard
+    - name: Read the revision the live config was deployed from
+      ansible.builtin.command: cat {{ state_file }}
+      register: marker
+      changed_when: false
+      failed_when: false
+
+    - name: Pull main
+      ansible.builtin.shell: |
+        set -euo pipefail
+        before=$(git rev-parse HEAD)
+        git pull -q --ff-only {{ git_url }} main
+        git fetch -q origin 2>/dev/null || true   # keep origin/main current when DNS is up
+        echo "$before $(git rev-parse HEAD)"
+      args:
+        chdir: "{{ repo_dir }}"
+        executable: /bin/bash
+      vars:
+        ansible_become: false   # the keyword `become: false` loses to the inventory's ansible_become=yes
+      register: pull
+      changed_when: pull.stdout.split()[0] != pull.stdout.split()[1]
+
+    - name: Work out what is deployed and what to deploy
+      ansible.builtin.set_fact:
+        from_rev: "{{ deployed_rev | default(marker.stdout | trim if marker.rc == 0 else pull.stdout.split()[0]) }}"
+        to_rev: "{{ pull.stdout.split()[1] }}"
+        backup_dir: "/home/hughboi/bind9/backups/{{ now(fmt='%Y%m%d-%H%M%S') }}"
+
+    - name: Compare the live config with git
+      ansible.builtin.shell: |
+        set -o pipefail
+        git show {{ from_rev }}:apps/docker/bind9/{{ item }} | cmp -s - {{ cfg_dir }}/{{ item }}
+      args:
+        chdir: "{{ repo_dir }}"
+        executable: /bin/bash
+      vars:
+        ansible_become: false   # the keyword `become: false` loses to the inventory's ansible_become=yes
+      loop: "{{ conf_files }}"
+      register: drift
+      changed_when: false
+      failed_when: false
+
+    - name: Refuse to overwrite changes made on the host
+      ansible.builtin.fail:
+        msg: >-
+          {{ drift.results | selectattr('rc', 'ne', 0) | map(attribute='item') | join(', ') }} in
+          {{ cfg_dir }} differ from {{ from_rev[:8] }}. Put the change in git (or pass
+          -e deployed_rev=<the commit the host config really came from>), then run again.
+      when: drift.results | selectattr('rc', 'ne', 0) | list | length > 0
+
+    # ---------------------------------------------------------------- 2. baseline
+    - name: Check the running server
+      ansible.builtin.include_tasks: checks.yaml
+      vars:
+        dns_port: 53
+        check_label: baseline
+        check_axfr: false
+
+    - name: Snapshot the zone records (AXFR with the TSIG key)
+      ansible.builtin.shell: &axfr |
+        set -o pipefail
+        dig -k {{ cfg_dir }}/named.conf.key +time=5 +tries=1 @{{ dns_ip }} {{ zone }} AXFR \
+          | awk '$3 == "IN" && $4 != "SOA"' | sort
+      args:
+        executable: /bin/bash
+      register: zone_before
+      changed_when: false
+      failed_when: zone_before.rc != 0 or zone_before.stdout_lines | length == 0
+
+    # ---------------------------------------------------------------- 3. sandbox
+    - name: Read the image and flags compose.yaml asks for
+      ansible.builtin.command: docker compose config --format json
+      args:
+        chdir: "{{ src_dir }}"
+      register: compose_cfg
+      changed_when: false
+
+    - name: Remember them
+      ansible.builtin.set_fact:
+        new_image: "{{ (compose_cfg.stdout | from_json).services.bind9.image }}"
+        new_command: "{{ (compose_cfg.stdout | from_json).services.bind9.command | default([]) }}"
+        exporter_image: "{{ (compose_cfg.stdout | from_json).services['bind-exporter'].image }}"
+        # Its flags, pointed at the sandbox's stats channel and a spare port
+        exporter_command: >-
+          {{ (compose_cfg.stdout | from_json).services['bind-exporter'].command
+             | map('regex_replace', '^--bind\.stats-url=.*', '--bind.stats-url=http://127.0.0.1:8054/')
+             | map('regex_replace', '^--web\.listen-address=.*', '--web.listen-address=127.0.0.1:9120') | list }}
+
+    - name: Read the running image
+      ansible.builtin.command: docker inspect bind9 --format {% raw %}'{{.Config.Image}}'{% endraw %}
+      register: running_image
+      changed_when: false
+
+    - name: Pull the images
+      ansible.builtin.command: docker compose pull -q bind9 bind-exporter unbound
+      args:
+        chdir: "{{ src_dir }}"
+      changed_when: false
+
+    - name: Remove a sandbox left over from an interrupted run
+      ansible.builtin.shell: docker rm -f bind9-sbx bind-exporter-sbx; docker volume rm bind9-sbx-cache
+      changed_when: false
+      failed_when: false
+
+    - name: Sandbox on port 5300 (new image, repo config, copy of the live zones)
+      block:
+        - name: Create the sandbox directory
+          ansible.builtin.tempfile:
+            state: directory
+            suffix: -bind9-sbx
+          register: sbx
+
+        - name: Copy the live config and zones into it
+          ansible.builtin.command: cp -a {{ cfg_dir }}/. {{ sbx.path }}/
+          changed_when: true
+
+        - name: Put the repo's config files on top
+          ansible.builtin.copy:
+            src: "{{ src_dir }}/{{ item }}"
+            dest: "{{ sbx.path }}/{{ item }}"
+            remote_src: true
+            mode: "0644"
+          loop: "{{ conf_files }}"
+
+        - name: Move the sandbox to port 5300, IPv4 only, no NOTIFYs, its own stats port
+          ansible.builtin.replace:
+            path: "{{ sbx.path }}/named.conf.options"
+            regexp: "{{ item.re }}"
+            replace: "{{ item.to }}"
+          loop:
+            - {re: 'listen-on \{ any; \};', to: 'listen-on port 5300 { {{ dns_ip }}; };'}
+            - {re: 'listen-on-v6 \{ any; \};', to: "listen-on-v6 { none; };\n    notify no;"}
+            - {re: 'inet 127\.0\.0\.1 port 8053', to: 'inet 127.0.0.1 port 8054'}
+
+        - name: No rndc channel in the sandbox
+          ansible.builtin.lineinfile:
+            path: "{{ sbx.path }}/named.conf.options"
+            line: "controls { };"
+
+        - name: Validate the config and load every zone with the new image (named-checkconf -z)
+          ansible.builtin.command:
+            argv: [docker, run, --rm, --user, root, -v, "{{ sbx.path }}:/etc/bind:ro",
+                   --entrypoint, /usr/bin/named-checkconf, "{{ new_image }}", -z, /etc/bind/named.conf]
+          changed_when: false
+
+        - name: Start the sandbox server
+          ansible.builtin.command:
+            argv: "{{ ['docker', 'run', '-d', '--name', 'bind9-sbx', '--network', 'host', '--user', 'root',
+                      '-v', sbx.path ~ ':/etc/bind', '-v', 'bind9-sbx-cache:/var/cache/bind', new_image] + new_command }}"
+          changed_when: true
+
+        - name: Check the sandbox
+          ansible.builtin.include_tasks: checks.yaml
+          vars:
+            dns_port: 5300
+            check_label: sandbox
+            check_axfr: true
+            check_encrypted: true
+
+        # The exporter, with compose.yaml's flags, against the sandbox's statistics channel: a new
+        # BIND can drop a statistics group (9.20 removed "tasks") and the exporter then fails.
+        - name: Start an exporter for the sandbox
+          ansible.builtin.command:
+            argv: "{{ ['docker', 'run', '-d', '--name', 'bind-exporter-sbx', '--network', 'host', exporter_image] + exporter_command }}"
+          changed_when: true
+
+        - name: The exporter reads the sandbox (bind_up 1)
+          ansible.builtin.shell: set -o pipefail; curl -fsS -m 3 http://127.0.0.1:9120/metrics | grep '^bind_up '
+          args:
+            executable: /bin/bash
+          register: sbx_up
+          changed_when: false
+          until: sbx_up.stdout == 'bind_up 1'
+          retries: 10
+          delay: 2
+
+      always:
+        - name: Remove the sandbox server and exporter
+          ansible.builtin.shell: docker rm -f bind9-sbx bind-exporter-sbx; docker volume rm bind9-sbx-cache
+          changed_when: true
+          failed_when: false
+
+        - name: Remove the sandbox directory
+          ansible.builtin.file:
+            path: "{{ sbx.path }}"
+            state: absent
+          when: sbx.path is defined
+
+    - name: Preflight result
+      ansible.builtin.debug:
+        msg: >-
+          {{ 'Preflight OK, nothing changed.' if preflight_only | bool else 'Preflight OK, switching.' }}
+          Config {{ from_rev[:8] }} -> {{ to_rev[:8] }}; image {{ running_image.stdout }} -> {{ new_image.split('@')[0] }}.
+
+    - name: Stop here in preflight mode
+      ansible.builtin.meta: end_host
+      when: preflight_only | bool
+
+    # ---------------------------------------------------------------- 4-5. switch + verify
+    - name: Create the backup directory
+      ansible.builtin.file:
+        path: "{{ backup_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Back up the live config files
+      ansible.builtin.copy:
+        src: "{{ cfg_dir }}/{{ item }}"
+        dest: "{{ backup_dir }}/{{ item }}"
+        remote_src: true
+        mode: preserve
+      loop: "{{ conf_files }}"
+
+    - name: Read the compose file the running server was deployed with
+      ansible.builtin.command: git show {{ from_rev }}:apps/docker/bind9/compose.yaml  # noqa: command-instead-of-module
+      args:
+        chdir: "{{ repo_dir }}"
+      vars:
+        ansible_become: false   # the keyword `become: false` loses to the inventory's ansible_become=yes
+      register: old_compose
+      changed_when: false
+
+    - name: Back it up
+      ansible.builtin.copy:
+        content: "{{ old_compose.stdout }}\n"
+        dest: "{{ backup_dir }}/compose.yaml"
+        mode: "0600"
+
+    - name: Switch (rolled back on any failure)
+      block:
+        - name: Install the config files from git
+          ansible.builtin.copy:
+            src: "{{ src_dir }}/{{ item }}"
+            dest: "{{ cfg_dir }}/{{ item }}"
+            remote_src: true
+            owner: root
+            group: root
+            mode: "0644"
+          loop: "{{ conf_files }}"
+
+        - name: Recreate what compose.yaml changed (Unbound sidecar, bind9 image/flags, exporter)
+          ansible.builtin.shell: |
+            set -euo pipefail
+            before=$(docker ps -aq --no-trunc -f name=^bind9$)
+            docker compose up -d unbound bind9 bind-exporter
+            [ "$before" = "$(docker ps -aq --no-trunc -f name=^bind9$)" ] && echo kept || echo recreated
+          args:
+            chdir: "{{ src_dir }}"
+            executable: /bin/bash
+          register: up
+          changed_when: up.stdout_lines[-1] == 'recreated'
+
+        - name: Otherwise load the new config in place (no downtime)
+          ansible.builtin.command: docker exec bind9 rndc reconfig
+          when: up is not changed
+          register: reconfig_new
+          until: reconfig_new.rc == 0
+          retries: 5
+          delay: 2
+          changed_when: true
+
+        # named reads `querylog` only at startup: reconfig applied everything else (2026-10-20 the
+        # forwarders went live, the query log stayed off). Apply the configured state explicitly.
+        - name: Apply the querylog setting
+          ansible.builtin.shell: |
+            set -euo pipefail
+            if grep -Eq '^[[:space:]]*querylog[[:space:]]+yes;' {{ cfg_dir }}/named.conf.options; then s=on; else s=off; fi
+            docker exec bind9 rndc querylog "$s"
+            docker exec bind9 rndc status | grep -i 'query logging'
+          args:
+            executable: /bin/bash
+          when: up is not changed
+          register: querylog_state
+          changed_when: true
+
+        - name: The Unbound sidecar answers over DNS-over-TLS
+          ansible.builtin.command: dig +short +time=3 +tries=1 -p 5335 @127.0.0.1 txt proto.on.quad9.net
+          register: sidecar
+          changed_when: false
+          until: sidecar.stdout == '"dot"'
+          retries: 15
+          delay: 2
+
+        - name: Check the live server
+          ansible.builtin.include_tasks: checks.yaml
+          vars:
+            dns_port: 53
+            check_label: live
+            check_axfr: true
+            check_encrypted: true
+
+        - name: Zone records survived (journal replayed, nothing lost)
+          ansible.builtin.shell: *axfr
+          args:
+            executable: /bin/bash
+          register: zone_after
+          changed_when: false
+          # ExternalDNS may change a record or two meanwhile; more than that is data loss.
+          failed_when: >-
+            zone_after.rc != 0 or zone_after.stdout_lines | length == 0 or
+            zone_before.stdout_lines | difference(zone_after.stdout_lines) | length > 2
+
+        - name: TSIG dynamic updates work (Terraform, ExternalDNS)
+          ansible.builtin.shell: |
+            set -euo pipefail
+            nsu() { printf 'server {{ dns_ip }}\nzone {{ zone }}\nupdate %s\nsend\n' "$1" | nsupdate -k {{ cfg_dir }}/named.conf.key; }
+            nsu 'add _deploy-check.{{ zone }}. 60 TXT "ok"'
+            test "$(dig +short @{{ dns_ip }} _deploy-check.{{ zone }} TXT)" = '"ok"'
+            nsu 'delete _deploy-check.{{ zone }}. TXT'
+            test -z "$(dig +short @{{ dns_ip }} _deploy-check.{{ zone }} TXT)"
+          args:
+            executable: /bin/bash
+          changed_when: false
+
+        - name: Unsigned updates are refused
+          ansible.builtin.shell: |
+            set -o pipefail
+            printf 'server {{ dns_ip }}\nzone {{ zone }}\nupdate add _deploy-unsigned.{{ zone }}. 60 TXT "x"\nsend\n' | nsupdate 2>&1
+          args:
+            executable: /bin/bash
+          register: unsigned
+          changed_when: false
+          failed_when: unsigned.stdout is not search('REFUSED|NOTAUTH')
+
+        - name: The exporter sees the server (bind_up 1)
+          ansible.builtin.shell: set -o pipefail; curl -fsS -m 3 http://{{ dns_ip }}:9119/metrics | grep '^bind_up '
+          args:
+            executable: /bin/bash
+          register: live_up
+          changed_when: false
+          until: live_up.stdout == 'bind_up 1'
+          retries: 15
+          delay: 2
+
+        - name: Record what is deployed
+          ansible.builtin.copy:
+            content: "{{ to_rev }}\n"
+            dest: "{{ state_file }}"
+            mode: "0644"
+
+      rescue:
+        - name: Roll back - remove the test record if it was left behind
+          ansible.builtin.shell: |
+            set -o pipefail
+            printf 'server {{ dns_ip }}\nzone {{ zone }}\nupdate delete _deploy-check.{{ zone }}. TXT\nsend\n' \
+              | nsupdate -k {{ cfg_dir }}/named.conf.key
+          args:
+            executable: /bin/bash
+          changed_when: true
+          failed_when: false
+
+        - name: Roll back - restore the previous config files
+          ansible.builtin.copy:
+            src: "{{ backup_dir }}/{{ item }}"
+            dest: "{{ cfg_dir }}/{{ item }}"
+            remote_src: true
+            mode: preserve
+          loop: "{{ conf_files }}"
+
+        - name: Roll back - previous image and flags
+          # --remove-orphans: services the previous compose.yaml didn't have (e.g. a new sidecar) go too
+          ansible.builtin.command: >-
+            docker compose -p bind9 --project-directory {{ src_dir }} -f {{ backup_dir }}/compose.yaml up -d --remove-orphans
+          changed_when: true
+
+        - name: Roll back - load the restored config
+          ansible.builtin.command: docker exec bind9 rndc reconfig
+          register: reconfig
+          until: reconfig.rc == 0
+          retries: 10
+          delay: 2
+          changed_when: true
+
+        - name: Roll back - check the previous server serves again
+          ansible.builtin.include_tasks: checks.yaml
+          vars:
+            dns_port: 53
+            check_label: rolled back
+            check_axfr: false
+
+        - name: Report the failed deploy
+          ansible.builtin.fail:
+            msg: >-
+              Deploy {{ to_rev[:8] }} failed at "{{ ansible_failed_task.name }}" and was rolled back
+              to {{ from_rev[:8] }} (serving and healthy). Backup of the previous files: {{ backup_dir }}

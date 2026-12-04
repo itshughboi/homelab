@@ -1,0 +1,18 @@
+# AdGuard web UI, behind the Pocket ID login (sso-middleware.yaml). DNS itself is served on the
+# adguard-home LoadBalancer (10.10.30.70, port 53), not through Traefik.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: adguard
+  namespace: adguard
+spec:
+  entryPoints: [websecure]
+  routes:
+    - match: Host(`adguard.talos.hughboi.cc`)
+      kind: Rule
+      middlewares:
+        - name: sso   # Pocket ID login
+      services:
+        - name: adguard-web
+          port: 80
+  tls: {}

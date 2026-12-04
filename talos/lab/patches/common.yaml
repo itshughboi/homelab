@@ -1,0 +1,77 @@
+# Applied to every node (control planes and workers).
+
+# Install to the VM's virtio-scsi disk using the Image Factory installer that
+# bakes in the extensions from proxmox/schematic.yaml.
+apiVersion: v1alpha1
+kind: UnattendedInstallConfig
+installer:
+  image: factory.talos.dev/metal-installer/53513e54bb39202f35694412577a6bc53d484744d35a126e5d42ef34785c0d83:v1.14.4
+provisioning:
+  diskSelector:
+    match: disk.dev_path == "/dev/sda"
+  wipe: true
+---
+# Internal DNS: BIND9 only (authoritative for hughboi.cc, recursive from the root servers for
+# trusted networks). AdGuard is for the Home network only - never for servers.
+# Single resolver until a second BIND9 exists (docs/1-networking/Unifi/Networks/DNS.md).
+apiVersion: v1alpha1
+kind: ResolverConfig
+nameservers:
+  - address: 10.10.10.8
+---
+# Pin kubelet to the node subnet so it never picks the VIP or a pod IP.
+apiVersion: v1alpha1
+kind: KubeNodeConfig
+nodeIP:
+  validSubnets:
+    - 10.10.30.0/24
+---
+# Kubelet requests a CA-signed serving cert (approved by
+# kubelet-serving-cert-approver) so metrics-server can verify TLS.
+apiVersion: v1alpha1
+kind: KubeletConfig
+config:
+  serverTLSBootstrap: true
+---
+# ---- Host firewall (runbook 5.7) -------------------------------------------------------------
+# Connections to a node's own services are dropped unless a rule allows them. Not affected:
+# pod-to-pod traffic (NetworkPolicies cover that), traffic to LoadBalancer IPs (Cilium handles it
+# in eBPF first), loopback, replies to connections the node opened, ICMP (rate-limited).
+# Sources: 10.10.30.0/24 = the nodes' network (VLAN 30); 10.10.10.0/24 = management (central
+# Prometheus on dock-prod, Tailscale arrives as 10.10.80.10 via the gateway); 10.244.0.0/16 = pods (Prometheus, Hubble Relay
+# and CoreDNS reach node services from their pod IPs: Cilium doesn't masquerade pod-to-node).
+# Change these with `talosctl apply-config --mode=try` first: a mistake can lock you out.
+apiVersion: v1alpha1
+kind: NetworkDefaultActionConfig
+ingress: block
+---
+# Cilium health (4240), Hubble (4244), node-exporter (9100), kubelet (10250)
+apiVersion: v1alpha1
+kind: NetworkRuleConfig
+name: node-services
+portSelector:
+  ports: [4240, 4244, 9100, 10250]
+  protocol: tcp
+ingress:
+  - subnet: 10.10.30.0/24
+  - subnet: 10.10.10.0/24
+  - subnet: 10.244.0.0/16
+---
+# Talos host DNS (169.254.116.108): CoreDNS forwards external names to it
+apiVersion: v1alpha1
+kind: NetworkRuleConfig
+name: host-dns-udp
+portSelector:
+  ports: [53]
+  protocol: udp
+ingress:
+  - subnet: 10.244.0.0/16
+---
+apiVersion: v1alpha1
+kind: NetworkRuleConfig
+name: host-dns-tcp
+portSelector:
+  ports: [53]
+  protocol: tcp
+ingress:
+  - subnet: 10.244.0.0/16

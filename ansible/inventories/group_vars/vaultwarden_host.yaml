@@ -1,0 +1,10 @@
+# Reports of the Vaultwarden maintenance playbooks (db-vacuum) go to the app's own topic. Its own
+# variable on purpose: as `ntfy_url` it would override the topic for EVERY playbook on dock-prod.
+# (Was the n8n topic until the n8n backup flows were retired, 2026-10-25.)
+vaultwarden_ntfy_url: https://ntfy.hughboi.cc/vaultwarden
+
+# Loki's localhost port on dock-prod, where this playbook runs: loki.hughboi.cc only admits
+# Athena and the Talos nodes (allow list on its Traefik route).
+loki_url: http://127.0.0.1:3100/loki/api/v1/push
+loki_host: dock-prod
+loki_job: vaultwarden-backup

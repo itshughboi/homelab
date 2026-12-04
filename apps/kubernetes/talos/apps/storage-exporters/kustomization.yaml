@@ -1,0 +1,19 @@
+# Storage observability: exporters for Proxmox Backup Server, the Synology (SNMP) and TrueNAS
+# (Graphite push), scraped by kube-prometheus-stack. Longhorn reports its own metrics (platform
+# longhorn values). Dashboards: apps/docker/promgraftail/grafana/dashboards/Storage/ (one copy, both Grafanas).
+# Credentials (optional until made): storage-secrets.sh. Runbook: docs/9-talos/10-Observability.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: storage-exporters
+resources:
+  - namespace.yaml
+  - pbs-exporter.yaml
+  - snmp-exporter.yaml
+  - truenas-graphite.yaml
+configMapGenerator:
+  - name: truenas-graphite-mapping
+    files: [truenas-graphite-mapping.conf]
+components:
+  - ../../components/default-deny-ingress
+generators:
+  - ksops.yaml

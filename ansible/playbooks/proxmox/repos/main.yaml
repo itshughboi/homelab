@@ -1,0 +1,127 @@
+---
+# Proxmox package repos + upgrade on the Proxmox hosts (Proxmox VE 9 on Debian trixie).
+#
+# What it does, one host at a time:
+#   1. Refuses anything that isn't Proxmox VE on trixie (the old proxmox-node-setup wrote PVE 8
+#      "bookworm" repos; mixing the two breaks upgrades).
+#   2. Turns OFF the enterprise repos (pve-enterprise.sources, ceph.sources): they need a paid
+#      subscription and make `apt update` fail with 401. A fresh install's files have no
+#      `Enabled:` line, so it is added (a sed on an existing line does nothing there).
+#   3. Writes the no-subscription repo (deb822: /etc/apt/sources.list.d/proxmox.sources).
+#   4. apt update + full-upgrade (skip with -e pve_upgrade=false).
+#   5. Reboots only if asked (-e pve_reboot=true) AND a newer kernel was installed. Never
+#      reboots pve-srv-1 unless also -e pve_allow_srv1_reboot=true: every VM runs there.
+#
+# Run it from Athena (or Semaphore), one new node at a time:
+#   cd ~/homelab/ansible
+#   ansible-playbook playbooks/proxmox/repos/main.yaml -l pve-srv-4 --check --diff
+#   ansible-playbook playbooks/proxmox/repos/main.yaml -l pve-srv-4 -e pve_reboot=true
+#
+# Replaces the manual step 2 of docs/BUILD.md Phase 3 (and the retired proxmox-node-setup).
+
+- name: Proxmox no-subscription repos and full upgrade
+  hosts: proxmox
+  gather_facts: true
+  serial: 1
+  vars:
+    pve_upgrade: true
+    pve_reboot: false
+    pve_allow_srv1_reboot: false
+    pve_enterprise_sources:
+      - /etc/apt/sources.list.d/pve-enterprise.sources
+      - /etc/apt/sources.list.d/ceph.sources
+
+  tasks:
+    - name: Check this is a Proxmox VE host
+      ansible.builtin.stat:
+        path: /usr/bin/pveversion
+      register: pveversion_bin
+
+    - name: Refuse anything that isn't Proxmox VE on Debian trixie
+      ansible.builtin.assert:
+        that:
+          - pveversion_bin.stat.exists
+          - ansible_facts['distribution_release'] == 'trixie'
+        fail_msg: >-
+          {{ inventory_hostname }}: expected Proxmox VE 9 on trixie, found
+          {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_release'] }}
+          (pveversion {{ 'present' if pveversion_bin.stat.exists else 'missing' }}). Not touching it.
+
+    - name: Find the enterprise repo files
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: "{{ pve_enterprise_sources }}"
+      register: enterprise_files
+
+    - name: Turn off the enterprise repos (Enabled no; adds the line if it's missing)
+      ansible.builtin.lineinfile:
+        path: "{{ item.item }}"
+        regexp: '^Enabled:'
+        line: "Enabled: no"
+      loop: "{{ enterprise_files.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.stat.exists
+
+    - name: No-subscription repo (deb822)
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/proxmox.sources
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by ansible/playbooks/proxmox/repos. Proxmox VE no-subscription repo.
+          Types: deb
+          URIs: http://download.proxmox.com/debian/pve
+          Suites: trixie
+          Components: pve-no-subscription
+          Signed-By: /usr/share/keyrings/proxmox-archive-keyring.gpg
+          Enabled: yes
+
+    - name: The Proxmox archive keyring is there (Signed-By above points at it)
+      ansible.builtin.stat:
+        path: /usr/share/keyrings/proxmox-archive-keyring.gpg
+      register: pve_keyring
+      failed_when: not pve_keyring.stat.exists
+
+    - name: apt update (fails here if a repo still answers 401)
+      ansible.builtin.apt:
+        update_cache: true
+      changed_when: false
+
+    - name: Full upgrade
+      ansible.builtin.apt:
+        upgrade: dist
+      register: pve_upgrade_result
+      when: pve_upgrade | bool
+
+    - name: Newest installed kernel vs the running one
+      ansible.builtin.shell: |
+        set -o pipefail
+        ls -1v /boot/vmlinuz-* | tail -n1 | sed 's|/boot/vmlinuz-||'
+      args:
+        executable: /bin/bash
+      register: newest_kernel
+      changed_when: false
+      check_mode: false
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }}: running {{ ansible_facts['kernel'] }}, newest installed
+          {{ newest_kernel.stdout }}{{ ' -> reboot needed' if newest_kernel.stdout != ansible_facts['kernel'] else '' }}.
+
+    - name: Never reboot pve-srv-1 by accident
+      ansible.builtin.assert:
+        that: inventory_hostname != 'pve-srv-1' or (pve_allow_srv1_reboot | bool)
+        fail_msg: "pve-srv-1 runs every VM: add -e pve_allow_srv1_reboot=true if you really mean it."
+      when:
+        - pve_reboot | bool
+        - newest_kernel.stdout != ansible_facts['kernel']
+
+    - name: Reboot onto the new kernel
+      ansible.builtin.reboot:
+        reboot_timeout: 900
+      when:
+        - pve_reboot | bool
+        - newest_kernel.stdout != ansible_facts['kernel']

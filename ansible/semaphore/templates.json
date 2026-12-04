@@ -1,0 +1,402 @@
+[
+  {
+    "name": "athena-stop-container",
+    "description": "",
+    "playbook": "ansible/playbooks/docker/compose-control/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [
+      "athena"
+    ],
+    "allow_override_limit": false,
+    "survey_vars": [
+      {
+        "name": "service",
+        "required": true,
+        "description": ""
+      },
+      {
+        "name": "action",
+        "required": true,
+        "description": ""
+      }
+    ]
+  },
+  {
+    "name": "audit-listening-ports",
+    "description": "Monthly (scheduled.yaml): every port listening beyond localhost, across all hosts.",
+    "playbook": "ansible/playbooks/ubuntu/audit-listening-ports/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "audit-users",
+    "description": "Monthly (scheduled.yaml): user and privilege audit across all hosts.",
+    "playbook": "ansible/playbooks/ubuntu/audit-users/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "bind9-deploy",
+    "description": "BIND9 on Athena: sandbox test on :5300, switch, verify, auto-rollback. Started by the deploy-docker workflow on merges to apps/docker/bind9/.",
+    "playbook": "ansible/playbooks/docker/bind9-deploy/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [
+      "--limit",
+      "athena"
+    ],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "check-ssh-config",
+    "description": "Monthly (scheduled.yaml): SSH configuration audit across all hosts.",
+    "playbook": "ansible/playbooks/ubuntu/check-ssh-config/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "disk-health",
+    "description": "Weekly (scheduled.yaml): SMART health of the physical disks; ntfy if one is failing. Limited to the Proxmox hosts: a VM has no real disks to read.",
+    "playbook": "ansible/playbooks/ubuntu/disk-health/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [
+      "proxmox"
+    ],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "docker-image-prune",
+    "description": "Weekly (scheduled.yaml): remove unused Docker images on dock-prod. Athena has its own cleanup timer (ci-cleanup).",
+    "playbook": "ansible/playbooks/docker/image-prune/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [
+      "dock-prod"
+    ],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "host-inventory",
+    "description": "Monthly (scheduled.yaml): snapshot of every host (OS, kernel, CPU, RAM, disks, addresses). Read-only.",
+    "playbook": "ansible/playbooks/ubuntu/host-inventory/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "lynis-scan",
+    "description": "Monthly (scheduled.yaml): Lynis hardening audit with a score per host. Read-only.",
+    "playbook": "ansible/playbooks/ubuntu/lynis-scan/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "postgres-maintenance",
+    "description": "Monthly (scheduled.yaml): VACUUM ANALYZE in every Postgres container on the Docker hosts.",
+    "playbook": "ansible/playbooks/docker/postgres-maintenance/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "snapshot-prune",
+    "description": "Weekly (scheduled.yaml): deletes old pre-maintenance VM snapshots (ansible-*) on the Proxmox hosts.",
+    "playbook": "ansible/playbooks/proxmox/snapshot-prune/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "sops-deploy",
+    "description": "",
+    "playbook": "ansible/playbooks/docker/sops-deploy/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": [
+      {
+        "name": "service",
+        "required": true,
+        "description": ""
+      },
+      {
+        "name": "allow_no_secrets",
+        "required": false,
+        "description": "true = the service has no .env.sops / *.sops (deploy anyway)"
+      }
+    ]
+  },
+  {
+    "name": "ssh-baseline",
+    "description": "Weekly (scheduled.yaml): re-applies the SSH settings (keys only) on every Linux host, so a host that drifted is put back.",
+    "playbook": "ansible/playbooks/ubuntu/ssh-baseline/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "tailscale-apply",
+    "description": "Applies the Tailscale policy or DNS file from main (started by CI after a merge)",
+    "playbook": "ansible/playbooks/ubuntu/tailscale-apply/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": [
+      {
+        "name": "what",
+        "required": true,
+        "description": "policy or dns"
+      },
+      {
+        "name": "sha",
+        "required": false,
+        "description": "merged commit (optional)"
+      }
+    ]
+  },
+  {
+    "name": "unifi-apply",
+    "description": "Applies a UniFi file from main (network/unifi/: networks, dhcp, wifi, firewall, clients), then checks the controller matches (started by CI after a merge)",
+    "playbook": "ansible/playbooks/ubuntu/unifi-apply/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": [
+      {
+        "name": "what",
+        "required": true,
+        "description": "networks, dhcp, wifi, firewall or clients"
+      },
+      {
+        "name": "sha",
+        "required": false,
+        "description": "merged commit (optional)"
+      }
+    ]
+  },
+  {
+    "name": "proxmox-jobs",
+    "description": "Applies proxmox/backup-jobs.json or proxmox/pbs-jobs.json from main on the hosts, then checks the live jobs match (started by CI after a merge)",
+    "playbook": "ansible/playbooks/proxmox/jobs-apply/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": [
+      {
+        "name": "what",
+        "required": true,
+        "description": "backup-jobs or pbs-jobs"
+      }
+    ]
+  },
+  {
+    "name": "vm-inventory",
+    "description": "Monthly (scheduled.yaml): every VM on the Proxmox hosts with its size and state. Read-only.",
+    "playbook": "ansible/playbooks/proxmox/vm-inventory/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "proxmox-notifications",
+    "description": "Baseline: Proxmox notifications on both installations (everything to ntfy, errors also to Discord). Run after changing files/notifications.cfg or rebuilding a host.",
+    "playbook": "ansible/playbooks/proxmox/notifications/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "proxmox-automation-key",
+    "description": "Baseline: pins Semaphore's own SSH key on the Proxmox hosts and PBS to Athena's address. Run from the Mac the first time (see the playbook).",
+    "playbook": "ansible/playbooks/proxmox/automation-key/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "proxmox-certificates",
+    "description": "Let's Encrypt certificates for every Proxmox host's web UI: ACME account, Cloudflare DNS plugin (token from SOPS), an order where a host has none valid for 20 more days.",
+    "playbook": "ansible/playbooks/proxmox/certificates/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "proxmox-sso",
+    "description": "Pocket ID login on both Proxmox installations: OIDC client, realm (new secret only when needed, on both), users and roles. API key from SOPS. Quarterly with rotate=true (scheduled.yaml): secret rotation.",
+    "playbook": "ansible/playbooks/proxmox/sso/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": [
+      {
+        "name": "rotate",
+        "required": false,
+        "description": "true to make a new client secret"
+      }
+    ]
+  },
+  {
+    "name": "proxmox-pbs-storage",
+    "description": "Each Proxmox installation's own backup-only PBS login and its storage \"pbs\" (a new token only where needed, or rotate=true). Quarterly with rotate=true (scheduled.yaml): secret rotation.",
+    "playbook": "ansible/playbooks/proxmox/pbs-storage/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": [
+      {
+        "name": "rotate",
+        "required": false,
+        "description": "true to make new tokens on both installations"
+      }
+    ]
+  },
+  {
+    "name": "proxmox-ui-port-443",
+    "description": "Baseline: the web interface of every Proxmox host and of PBS also answers on port 443 (a forward on the host itself; :8006 / :8007 keep working).",
+    "playbook": "ansible/playbooks/proxmox/ui-port-443/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "pbs-certificate",
+    "description": "Baseline: PBS orders its own Let's Encrypt certificate for pbs.hughboi.cc, and the Proxmox storages reach PBS by that name. Safe to run again: each step only happens if it is still missing.",
+    "playbook": "ansible/playbooks/backup/pbs-certificate/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "pbs-sso",
+    "description": "Pocket ID login on PBS: OIDC client, realm Pocket (new secret only when it is missing, or rotate=true), the admin user. API key from SOPS. Quarterly with rotate=true (scheduled.yaml): secret rotation.",
+    "playbook": "ansible/playbooks/backup/pbs-sso/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": [
+      {
+        "name": "rotate",
+        "required": false,
+        "description": "true to make a new client secret"
+      }
+    ]
+  },
+  {
+    "name": "dns-records",
+    "description": "The static DNS records of hughboi.cc from git (network/dns/hughboi.cc.tsv): shows how the live zone differs; with apply=true makes the zone match main.",
+    "playbook": "ansible/playbooks/docker/dns-records/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": [
+      {
+        "name": "apply",
+        "required": false,
+        "description": "true to change the zone; empty to only look"
+      },
+      {
+        "name": "sha",
+        "required": false,
+        "description": "merged commit (optional)"
+      }
+    ]
+  }
+]

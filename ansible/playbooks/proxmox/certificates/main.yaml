@@ -1,0 +1,145 @@
+---
+# Let's Encrypt certificates for the web interface of every Proxmox host (pve-srv-N.hughboi.cc).
+# Proxmox orders and renews the certificate itself (ACME, DNS-01 through Cloudflare), so no host
+# has to be reachable from the internet and the UI does not depend on a VM. Replaces
+# scripts/pve-acme.sh (2026-12-01).
+#
+# What it does, each step only where it is missing or different:
+#   1. Once per Proxmox installation (pve-srv-1; pve-srv-2 for the mini-PC cluster, whose /etc/pve
+#      is shared): the ACME account, and the DNS plugin "cloudflare" with the token from
+#      ansible/playbooks/proxmox/baseline-secrets.sops.yaml (Proxmox's own token, not Traefik's).
+#      A plugin whose token differs from SOPS is updated, so replacing the token is: SOPS, merge,
+#      run this.
+#   2. Per host, one at a time: its domain on the node and, if it has no valid certificate for its
+#      name with more than 20 days left, an order (the host's web UI restarts for a few seconds).
+#      Renewal afterwards is Proxmox's own daily timer.
+#
+#   cd ansible
+#   ansible-playbook playbooks/proxmox/certificates/main.yaml --check   # what it would do
+#   ansible-playbook playbooks/proxmox/certificates/main.yaml -l pve-srv-1:pve-srv-2:pve-srv-4
+# Port 443 without typing :8006 is ansible/playbooks/proxmox/ui-port-443.
+
+- name: ACME account and DNS plugin, once per installation
+  hosts: pve-srv-1:pve-srv-2
+  gather_facts: false
+  vars:
+    acme_account: default
+    acme_plugin: cloudflare
+    acme_contact: letsencrypt@hughboi.cc
+    acme_directory: https://acme-v02.api.letsencrypt.org/directory
+    baseline_secrets: "{{ playbook_dir }}/../baseline-secrets.sops.yaml"
+  tasks:
+    - name: The Cloudflare token (SOPS, on the controller)
+      ansible.builtin.command: sops -d --extract '["cloudflare_acme_token"]' {{ baseline_secrets | quote }}
+      delegate_to: localhost
+      register: cf_token
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    # An installation that already has an account keeps it (whatever its name); one without gets
+    # "default".
+    - name: ACME accounts of this installation
+      ansible.builtin.command: pvesh get /cluster/acme/account --output-format json
+      register: accounts
+      changed_when: false
+      check_mode: false
+
+    - name: The account to use
+      ansible.builtin.set_fact:
+        acme_account_name: "{{ (accounts.stdout | from_json | map(attribute='name') | list + [acme_account]) | first }}"
+
+    - name: Register the account with Let's Encrypt
+      when: accounts.stdout | from_json | length == 0
+      block:
+        - name: Let's Encrypt's terms of service (their address)
+          ansible.builtin.uri:
+            url: "{{ acme_directory }}"
+            return_content: true
+          register: le_directory
+
+        - name: Register
+          ansible.builtin.command: >-
+            pvesh create /cluster/acme/account --name {{ acme_account }} --contact {{ acme_contact }}
+            --directory {{ acme_directory }} --tos_url {{ le_directory.json.meta.termsOfService }}
+          changed_when: true
+
+    - name: The DNS plugins as they are
+      ansible.builtin.shell: cat /etc/pve/priv/acme/plugins.cfg 2>/dev/null || true
+      register: plugins
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    # Proxmox stores the plugin data as URL-safe base64 without padding; the API takes plain base64.
+    - name: What the plugin holds now
+      ansible.builtin.set_fact:
+        live_plugin_data: >-
+          {% set raw = (plugins.stdout | regex_findall('dns: ' ~ acme_plugin ~ '\n(?:[ \t]+[^\n]*\n?)*?[ \t]+data[ \t]+(\S+)') + ['']) | first %}
+          {%- if raw -%}{{ ((raw | replace('-', '+') | replace('_', '/')) ~ ('=' * ((4 - (raw | length) % 4) % 4))) | b64decode }}{%- endif -%}
+        want_plugin_data: "CF_Token={{ cf_token.stdout | trim }}"
+      no_log: true
+
+    - name: Add the DNS plugin
+      ansible.builtin.command: >-
+        pvesh create /cluster/acme/plugins --id {{ acme_plugin }} --type dns --api cf
+        --data {{ want_plugin_data | b64encode }}
+      changed_when: true
+      no_log: true
+      when: "('dns: ' ~ acme_plugin) not in plugins.stdout"
+
+    - name: Update the DNS plugin's token (it differs from SOPS)
+      ansible.builtin.command: pvesh set /cluster/acme/plugins/{{ acme_plugin }} --data {{ want_plugin_data | b64encode }}
+      changed_when: true
+      no_log: true
+      when: "('dns: ' ~ acme_plugin) in plugins.stdout and (live_plugin_data | trim) != want_plugin_data"
+
+- name: Certificate per host
+  hosts: pve
+  gather_facts: false
+  serial: 1
+  vars:
+    acme_plugin: cloudflare
+    domain: "{{ inventory_hostname }}.hughboi.cc"
+    # The installation's account, from the play above (pve-srv-1 alone; pve-srv-2 for the cluster).
+    acme_account: "{{ hostvars['pve-srv-1' if inventory_hostname == 'pve-srv-1' else 'pve-srv-2'].acme_account_name }}"
+  tasks:
+    - name: Is there a valid certificate for the host's name (more than 20 days left)?
+      ansible.builtin.shell: >-
+        f=/etc/pve/local/pveproxy-ssl.pem;
+        [ -s $f ] && openssl x509 -in $f -noout -checkend 1728000 >/dev/null &&
+        openssl x509 -in $f -noout -text | grep -q 'DNS:{{ domain }}'
+      register: cert_ok
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: The node's ACME settings
+      ansible.builtin.command: pvenode config get
+      register: node_cfg
+      changed_when: false
+      check_mode: false
+
+    - name: Set the account and the domain on the node
+      ansible.builtin.command: >-
+        pvenode config set --acme account={{ acme_account }}
+        --acmedomain0 {{ domain }},plugin={{ acme_plugin }}
+      changed_when: true
+      when: >-
+        ('account=' ~ acme_account) not in node_cfg.stdout
+        or (domain ~ ',plugin=' ~ acme_plugin) not in node_cfg.stdout
+
+    - name: Order the certificate (a minute or two; the web UI restarts at the end)
+      ansible.builtin.command: pvenode acme cert order --force 1
+      changed_when: true
+      when: cert_ok.rc != 0
+
+    - name: The certificate now
+      ansible.builtin.shell: openssl x509 -in /etc/pve/local/pveproxy-ssl.pem -noout -subject -issuer -enddate
+      register: cert_now
+      changed_when: false
+      check_mode: false
+
+    - name: Show it
+      ansible.builtin.debug:
+        msg: "{{ cert_now.stdout_lines }}"

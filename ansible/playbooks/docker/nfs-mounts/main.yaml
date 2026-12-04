@@ -1,0 +1,182 @@
+---
+# NFS mounts on the Docker hosts, from one list in git (mounts.yaml next to this file).
+#
+#   ansible-playbook playbooks/docker/nfs-mounts/main.yaml -l dock-prod            # apply
+#   ansible-playbook playbooks/docker/nfs-mounts/main.yaml -l dock-prod --check    # show what would change
+#
+# What it does, per host:
+#   1. Writes the mounts as one marked block in /etc/fstab (a backup copy is kept next to it) and
+#      removes the hand-written lines for the same folders, plus old commented-out nfs/cifs lines.
+#   2. Mounts what is listed and not mounted. Unmounts what is marked "state: absent".
+#   3. Never remounts a mount that is in use: when the options in the list differ from the live
+#      mount it only says so (the new options apply at the next reboot or manual remount).
+#   4. Checks and reports: listed but not mounted, mounted but not listed, folders under
+#      /mnt/truenas that are not mounts at all, and mounts no service uses.
+#
+# Not here: the Synology SMB share (playbooks/docker/synology-mount, it needs a credentials file).
+
+- name: NFS mounts from git
+  hosts: docker
+  gather_facts: false
+  become: true
+  vars_files:
+    - mounts.yaml
+  vars:
+    mounts: "{{ nfs_mounts[inventory_hostname] | default([]) }}"
+    wanted: "{{ mounts | rejectattr('state', 'defined') | list + (mounts | selectattr('state', 'defined') | rejectattr('state', 'equalto', 'absent') | list) }}"
+    retired: "{{ mounts | selectattr('state', 'defined') | selectattr('state', 'equalto', 'absent') | list }}"
+    base: /mnt/truenas
+    fstab_space: '\040'   # how fstab writes a space in a path
+  tasks:
+    - name: Mount folders exist
+      # mkdir only when missing. No "mode:" on purpose: on a mounted folder that would chmod the
+      # top of the NAS dataset itself.
+      ansible.builtin.command:
+        cmd: mkdir -p "{{ base }}/{{ item.name }}"
+        creates: "{{ base }}/{{ item.name }}"
+      loop: "{{ wanted }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Is this the first run on this host (no managed block in fstab yet)?
+      ansible.builtin.command:
+        argv: [grep, -c, "NFS mounts. managed by ansible", /etc/fstab]
+      register: adopted
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    # First run only: afterwards the same pattern would match the lines inside the managed block.
+    - name: Adoption - hand-written fstab lines for managed folders are removed (the block replaces them)
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        regexp: '^\s*#?\s*\S+\s+{{ (base + "/" + item.name) | regex_escape }}\s+(nfs|nfs4|cifs)\s'
+        state: absent
+        backup: true
+      loop: "{{ mounts }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when: adopted.stdout | int == 0
+
+    - name: Adoption - the comments that explained the hand-written lines are removed
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        regexp: '^# (retired 2026-10-21 \(issue #68\)|DO NOT PUT QUOTES IN THE PATH|mount restic container)'
+        state: absent
+      when: adopted.stdout | int == 0
+
+    - name: Old commented-out nfs/cifs lines are removed
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        regexp: '^\s*#.*\s(nfs|nfs4|cifs)\s'
+        state: absent
+
+    - name: The managed block in fstab
+      ansible.builtin.blockinfile:
+        path: /etc/fstab
+        marker: "# {mark} NFS mounts: managed by ansible/playbooks/docker/nfs-mounts (edit mounts.yaml in git, not here)"
+        block: |
+          {% for m in wanted %}
+          {{ nfs_server }}:{{ (nfs_pool + '/' + m.share) | replace(' ', fstab_space) }} {{ base }}/{{ m.name }} nfs {{ m.opts }} 0 0
+          {% endfor %}
+        state: "{{ 'present' if wanted | length > 0 else 'absent' }}"
+        backup: true
+      register: fstab_block
+
+    - name: fstab still parses
+      ansible.builtin.command: findmnt --verify --fstab
+      register: verify
+      changed_when: false
+      failed_when: false
+
+    - name: Show what findmnt says when it is not happy (the backup copy is /etc/fstab.<number>.<date>~)
+      ansible.builtin.debug:
+        msg: "{{ verify.stdout_lines + verify.stderr_lines }}"
+      when: verify.rc != 0
+
+    - name: systemd picks up the new fstab
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: fstab_block is changed
+
+    - name: Listed mounts that are not mounted get mounted
+      ansible.builtin.shell:
+        cmd: |
+          if findmnt -n "{{ base }}/{{ item.name }}" >/dev/null; then echo already; else mount "{{ base }}/{{ item.name }}" && echo mounted; fi
+        executable: /bin/bash
+      loop: "{{ wanted }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: do_mount
+      changed_when: "'mounted' in do_mount.stdout"
+
+    - name: Retired mounts are unmounted (fails when something still uses the folder, on purpose)
+      ansible.builtin.shell:
+        cmd: |
+          p="{{ base }}/{{ item.name }}"
+          if findmnt -n "$p" >/dev/null; then umount "$p" && echo unmounted; fi
+          if [ -d "$p" ] && [ -z "$(ls -A "$p")" ]; then rmdir "$p"; fi
+        executable: /bin/bash
+      loop: "{{ retired }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: do_umount
+      changed_when: "'unmounted' in do_umount.stdout"
+
+    - name: Report
+      ansible.builtin.shell:
+        cmd: |
+          set -u
+          problems=0
+          echo "MOUNTS on {{ inventory_hostname }}"
+          {% for m in wanted %}
+          p="{{ base }}/{{ m.name }}"
+          live=$(findmnt -rn -o FSTYPE,OPTIONS "$p" | head -1)
+          if [ -z "$live" ]; then echo "  MISSING   $p is listed but not mounted"; problems=1
+          else
+            note=""
+            {% if 'ro' in m.opts.split(',') %}
+            case ",${live#* }," in *,ro,*) ;; *) note="  (list says ro, live mount is rw: applies after a remount)";; esac
+            {% endif %}
+            {% for o in m.opts.split(',') if o.startswith('vers=') %}
+            case "$live" in *{{ o }}*) ;; *) note="$note  (list says {{ o }}, live differs: applies after a remount)";; esac
+            {% endfor %}
+            echo "  ok        $p  [{{ m.used_by | join(', ') if m.used_by else 'NOT USED by any service' }}]$note"
+          fi
+          {% endfor %}
+          {% for m in retired %}
+          if findmnt -n "{{ base }}/{{ m.name }}" >/dev/null; then
+            echo "  RETIRE    {{ base }}/{{ m.name }} is still mounted{{ ' (a real run unmounts it)' if ansible_check_mode else ': the unmount did not happen' }}"
+            {% if not ansible_check_mode %}problems=1{% endif %}
+
+          else echo "  retired   {{ base }}/{{ m.name }} (remove its line from mounts.yaml)"; fi
+          {% endfor %}
+          known=" {% for m in retired %}{{ base }}/{{ m.name }} {% endfor %}{% for m in wanted %}{{ base }}/{{ m.name }} {% endfor %}{% for o in nfs_other_owners[inventory_hostname] | default([]) %}{{ o }} {% endfor %}"
+          for t in $(findmnt -rn -t nfs,nfs4,cifs,smb3 -o TARGET); do
+            case "$known" in *" $t "*) ;; *) echo "  UNMANAGED $t is mounted but not in mounts.yaml"; problems=1;; esac
+          done
+          okdirs=" {% for d in nfs_local_ok[inventory_hostname] | default([]) %}{{ d }} {% endfor %}"
+          if [ -d "{{ base }}" ]; then
+            for d in "{{ base }}"/*/; do
+              d=${d%/}; [ -d "$d" ] || continue
+              findmnt -n "$d" >/dev/null && continue
+              case "$okdirs" in *" $d "*) continue;; esac
+              echo "  LOCAL     $d is a plain folder on this host's disk, not a mount ($(du -sh "$d" 2>/dev/null | cut -f1))"; problems=1
+            done
+          fi
+          exit $problems
+        executable: /bin/bash
+      register: report
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: "{{ report.stdout_lines }}"
+
+    - name: Fail when the report found a problem
+      ansible.builtin.assert:
+        that: report.rc == 0
+        fail_msg: "See the MISSING / UNMANAGED / LOCAL lines above."
+        success_msg: "All listed mounts are mounted; nothing unmanaged."

@@ -1,0 +1,42 @@
+---
+services:
+  pinchflat:
+    container_name: pinchflat
+    # Upstream publishes no version tag for the v2025.9.26 build (the one with Deno, which yt-dlp
+    # needs for YouTube): it only exists as :latest. v2025.6.6 is the newest version tag.
+    image: ghcr.io/kieraneglin/pinchflat:latest
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        tag: "{{.Name}}"
+        labels: "com.docker.compose.project,com.docker.compose.service"
+    environment:
+      - TZ=America/Denver
+    volumes:
+      # SQLite database: keep on local disk, not on the NFS share
+      - /home/hughboi/data/pinchflat/config:/config
+      - /mnt/truenas/yt-archive/pinchflat:/downloads
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.pinchflat.entrypoints=http"
+      - "traefik.http.routers.pinchflat.rule=Host(`pinchflat.hughboi.cc`)"
+      - "traefik.http.middlewares.pinchflat-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.pinchflat.middlewares=pinchflat-https-redirect"
+      - "traefik.http.routers.pinchflat-secure.entrypoints=https"
+      - "traefik.http.routers.pinchflat-secure.rule=Host(`pinchflat.hughboi.cc`)"
+      - "traefik.http.routers.pinchflat-secure.tls=true"
+      - "traefik.http.routers.pinchflat-secure.service=pinchflat"
+      - "traefik.http.services.pinchflat.loadbalancer.server.port=8945"
+      - "traefik.docker.network=proxy"
+    networks:
+      - proxy
+
+
+networks:
+  proxy:
+    external: true

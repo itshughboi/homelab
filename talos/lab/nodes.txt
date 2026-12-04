@@ -1,0 +1,9 @@
+# Mini-PC Talos cluster on VLAN 30 (TEST build with the scripts, 2026-10-25; to be rebuilt with
+# Terraform). VLAN 30 used to be k3s. VIP 10.10.30.50, LoadBalancer pool 10.10.30.70-79.
+# name  role          ip           mac                vmid  pve_host
+cp1     controlplane  10.10.30.51  bc:24:11:00:09:01  901   10.10.10.2
+cp2     controlplane  10.10.30.52  bc:24:11:00:09:02  902   10.10.10.3
+cp3     controlplane  10.10.30.53  bc:24:11:00:09:03  903   10.10.10.4
+w1      worker        10.10.30.61  bc:24:11:00:09:04  904   10.10.10.2
+w2      worker        10.10.30.62  bc:24:11:00:09:05  905   10.10.10.3
+w3      worker        10.10.30.63  bc:24:11:00:09:06  906   10.10.10.4

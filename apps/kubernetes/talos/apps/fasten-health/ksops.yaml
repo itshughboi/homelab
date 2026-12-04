@@ -1,0 +1,11 @@
+# Decrypts the SOPS files below at build time (Argo CD repo-server has ksops + the cluster key).
+apiVersion: viaduct.ai/v1
+kind: ksops
+metadata:
+  name: secrets
+  annotations:
+    config.kubernetes.io/function: |
+      exec:
+        path: ksops
+files:
+  - ./fasten-health-env.sops.yaml

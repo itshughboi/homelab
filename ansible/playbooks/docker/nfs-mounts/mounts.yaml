@@ -1,0 +1,35 @@
+---
+# The NFS mounts of each Docker host. /etc/fstab is generated from this file by main.yaml: to add,
+# change or retire a mount, edit here, merge, run the playbook. README.md explains each field.
+#
+# Adopted on 2026-11-14 from what was in /etc/fstab on dock-prod, options unchanged.
+nfs_server: 10.10.10.5          # TrueNAS
+nfs_pool: /mnt/The Archive       # every "share" below is a path under this pool
+
+nfs_mounts:
+  dock-prod:
+    - {name: immich, share: Epoch-2/Pictures, opts: "defaults,_netdev,nofail,hard", used_by: [immich]}
+    - {name: liyah, share: Liyah, opts: "defaults,_netdev,nofail,hard", used_by: [immich-eros]}
+    - {name: restic, share: Restic, opts: "defaults,_netdev,nofail,hard", used_by: [restic]}
+    - {name: jellyfin, share: Jellyfin, opts: "defaults,vers=3,_netdev,nofail,hard", used_by: [jellyfin]}
+    - {name: yt-audios, share: YT-Audios, opts: "defaults,_netdev,nofail,hard", used_by: [tube-archivist]}
+    - {name: romm, share: Gaming/Romm, opts: "defaults,_netdev,nofail,hard", used_by: [romm]}
+    - {name: homelab, share: Homelab, opts: "ro,vers=4.2,_netdev,nofail", used_by: [filebrowser-quantum]}
+    - {name: isos, share: ISOs, opts: "ro,vers=4.2,_netdev,nofail", used_by: [filebrowser-quantum]}
+  athena: []
+
+# Folders under /mnt/truenas that are deliberately NOT mounts (plain folders on the host's own disk).
+# The check reports any other folder there that is not a mount, because a container writing to it
+# fills the root disk while looking like it writes to the NAS.
+nfs_local_ok:
+  dock-prod:
+    # TODO: Pinchflat's downloads are on dock-prod's own disk for now (trying it out). When the pool
+    # and datasets are redone: create the share, add a mount entry above, move the files, remove this.
+    - /mnt/truenas/yt-archive
+  athena: []
+
+# Network mounts owned by something else (not reported as "unmanaged").
+nfs_other_owners:
+  dock-prod:
+    - /mnt/jellyfin   # Synology SMB share: playbooks/docker/synology-mount
+  athena: []

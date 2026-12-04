@@ -1,0 +1,50 @@
+# Proxmox guests, hosts and storage, from pve-exporter on dock-prod (job "pve", dashboard
+# "Proxmox VMs"). Added 2026-11-27. Details: apps/docker/promgraftail/pve-exporter/README.md.
+# instance is the installation: pve-srv-1.hughboi.cc, or pve-minipc for pve-srv-2/3/4.
+groups:
+  - name: proxmox
+    rules:
+      - alert: ProxmoxMetricsDown
+        expr: up{job="pve"} == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The Proxmox exporter gets no answer from {{ $labels.instance }}'
+          description: 'No VM, host or storage numbers from there, and the Proxmox alerts cannot fire. Look at: docker logs pve-exporter (a 401 means the token: scripts/pve-monitor-token.sh --rotate), and whether the host it asks is up.'
+      - alert: ProxmoxHostOffline
+        expr: max by (id, instance) (pve_up{job="pve", id=~"node/.*"}) == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Proxmox reports {{ $labels.id }} as offline'
+          description: 'The other members of {{ $labels.instance }} cannot see it. Its VMs are down unless they were moved.'
+      # Only guests that are set to start at boot: one that is stopped on purpose stays quiet.
+      - alert: ProxmoxGuestStopped
+        expr: |
+          (
+            (max by (id, instance) (pve_up{job="pve", id=~"(qemu|lxc)/.*"}) == 0)
+            * on (id, instance) group_left (name, node)
+              max by (id, instance, name, node) (pve_guest_info{job="pve", template="0"})
+          )
+          and on (id, instance) (max by (id, instance) (pve_onboot_status{job="pve"}) == 1)
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.name }} ({{ $labels.id }}) on {{ $labels.node }} is stopped'
+          description: 'It is set to start at boot but has not been running for 10 minutes. If that is on purpose, turn off "Start at boot" or silence this alert.'
+      # Left out: synology-pbs. It is full (99.5% on 2026-11-27) and stays that way on purpose:
+      # nothing more goes there, and it moves to TrueNAS once the new storage is in. Take the
+      # id!~ part out again when that storage entry is gone.
+      - alert: ProxmoxStorageAlmostFull
+        expr: |
+          max by (id, instance) (pve_disk_usage_bytes{job="pve", id=~"storage/.*", id!~"storage/.*/synology-pbs"})
+            / (max by (id, instance) (pve_disk_size_bytes{job="pve", id=~"storage/.*"}) > 0) * 100 > 85
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.id }} is {{ $value | printf "%.0f" }}% full'
+          description: 'The id reads storage/<host>/<name>. A full VM storage stops every VM that tries to write to it.'

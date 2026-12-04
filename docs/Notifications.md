@@ -1,0 +1,180 @@
+# Notifications: what reaches you, and how
+
+Set up 2026-10-22. One rule everywhere: **ntfy first, Discord as the second channel.**
+
+| Channel | Role | Reaches you when |
+|---|---|---|
+| **ntfy** (`ntfy.hughboi.cc`, Docker on dock-prod) | primary: everything, with title, text and tags | your phone can reach the LAN (home Wi-Fi or Tailscale) |
+| **Discord** (one webhook) | second channel: anything **warning or worse** | always (Discord is on the internet) |
+| **healthchecks.io** | dead man's switch: alerts *you* when the lab stops checking in | the lab, its power or its internet is down |
+
+You'll often get the same alert in ntfy **and** Discord. That's intended: Discord is what still works
+off the network or when ntfy/dock-prod is down. Mailrise (email → push) is retired: nothing needed
+email any more.
+
+```
+Central Prometheus (dock-prod) ─ rules ─┐
+Talos Prometheus ── its alerts ──────────┤
+                                         ▼
+               Central Alertmanager (dock-prod) ─┬── everything ─────────────▶ ntfy (topics below)
+                                                 ├── warning / critical ─────▶ Discord
+                                                 └── Watchdog every 50 s ────▶ healthchecks.io ── silence ─▶ you
+
+Proxmox VE (both installations) ─ everything (incl. backup jobs) ─▶ ntfy /proxmox
+                         └─ severity error ────────────────▶ Discord
+
+Ansible / Semaphore (Docker hosts) ────────────────────────▶ ntfy /homelab
+Ansible (Proxmox hosts: network-setup, cluster-update, …) ─▶ ntfy /homelab-provisioning
+CI (Gitea Actions) ─────── a failed run, deploy, apply or scheduled job ─▶ ntfy /ci, high (tap opens the run)
+                        └─ a deploy or config apply is live ────────▶ ntfy /ci (tap opens the PR)
+PBS ─────────────────────── everything but successful prunes ─▶ ntfy /pbs
+                         └─ severity error ────────────────▶ Discord
+Backups (backup-report) ── failure, instantly ─────────────▶ ntfy /<app> (vaultwarden, paperless, gitea, …)
+                        └─ failed / stale / missing ──────▶ Alertmanager → ntfy /<app> (urgent) + Discord,
+                                                           repeated every 6 h until fixed
+```
+
+## Topics to subscribe to
+
+**ci, homelab, homelab-provisioning, pbs, proxmox, talos-alerts, backups** and one per backed-up
+app: **vaultwarden, pocket-id, restic, home-assistant, paperless, romm, grimmory, ezbookkeeping,
+unifi, mealie, hoarder, gitea, semaphore, bind9**. Nothing sends to alertmanager, apprise,
+change-detection, diun, mailrise, test, uptime-kuma or watchtower any more.
+
+**Every device at once:** sign in to the ntfy web app (`https://ntfy.hughboi.cc`, Account) and
+your subscriptions are stored on the server and follow you to any browser. One-time setup:
+`docker exec -it ntfy ntfy user add --role=admin hughboi` on dock-prod (password in Vaultwarden).
+Publishing stays anonymous, so no sender needs changing. The iPhone app keeps its own list.
+
+## Backups: one standard
+
+Every backup job calls `backup-report <name> ok|fail <max_age_seconds>`
+(`ansible/files/backup-report`), which:
+
+1. writes `homelab_backup_*{backup="<name>"}` metrics for node_exporter's textfile collector, and
+2. on failure, sends an urgent ntfy to the app's topic straight away.
+
+The central Prometheus (`apps/docker/promgraftail/prometheus/rules/backups.yaml`) turns those into
+`BackupFailed`, `BackupStale` (no success within max_age) and `BackupNeverReported` (metrics
+gone). All are critical and go to the app's ntfy topic (urgent) and Discord, **repeating every
+6 hours until resolved**. Adding a backup: call backup-report, add a route in `alertmanager.yaml`
+if it needs its own topic, and add its name to `BackupNeverReported`.
+
+## Senders
+
+### Central Alertmanager (all metric alerts), on dock-prod
+Since 2026-10-22 the alerting brain sits **outside the cluster** (`apps/docker/promgraftail`):
+`alertmanager/alertmanager.yaml`, rules in `prometheus/rules/` (heartbeat, hosts incl. the Talos nodes, uptime checks and certificate expiry, "cluster stopped sending metrics", backups, containers, Proxmox, log shipping, config drift). The Talos cluster's Prometheus still evaluates its
+own Kubernetes rules but sends the alerts here, and pushes all its metrics here (remote write).
+
+**HA pair since 2026-11-07:** the cluster runs a second Alertmanager again, with the **same**
+`alertmanager.yaml` (Secret `alertmanager-config`, built from that file). Both Prometheuses send to
+both Alertmanagers (dock-prod's `alertmanager:9093` + the cluster's `10.10.30.74:9093`), and the two
+gossip on port 9094 (silences, notification log): one notification while both are up, still one
+when either is down. With dock-prod down, ntfy (it runs there) is unreachable, so Discord and
+healthchecks.io are what reach you. Check the pair: Alertmanager UI → *Status* → *Cluster* shows 2
+peers, or `curl -s https://alertmanager.hughboi.cc/api/v2/status | jq .cluster`.
+Gotchas from setting it up: Talos -> dock-prod needs 9094 **TCP and UDP** in UniFi (a timeout on
+join = firewall); and both sides need the same `--cluster.label` (the Prometheus Operator sets
+`monitoring/kube-prometheus-stack-alertmanager` on the Talos side; without it on dock-prod, each
+side drops the other: `EOF` / `connection reset by peer` on join). Receivers:
+
+| Receiver | Gets | Goes to |
+|---|---|---|
+| `ntfy` | info and anything unmatched | ntfy `talos-alerts`, title `[firing] AlertName`, one line per alert, tag ⚠️ |
+| `ntfy-and-discord` | `severity` warning or critical | ntfy `talos-alerts` (priority high, 🚨) **and** Discord |
+| `deadmanswitch` | the always-firing `Watchdog` | healthchecks.io ping (URL in the SOPS secret `alertmanager-receivers`) |
+| `null` | `InfoInhibitor` | nowhere (it only mutes info alerts) |
+
+Watchdog: the central heartbeat goes to healthchecks.io; the cluster's own Watchdog is dropped
+(`cluster="talos"` → null). If the cluster dies, `TalosMetricsMissing`, `HostDown` for its nodes and
+the "Talos platform" uptime checks fire **from outside it**. Every uptime check (`EndpointDown`,
+critical) includes ntfy itself, so "ntfy is down" reaches you on Discord.
+Check routing without sending anything:
+```bash
+amtool config routes test --config.file=<rendered config> severity=warning alertname=X   # -> ntfy-and-discord
+```
+
+History: the first Docker Alertmanager sent everything three times (Mailrise → Discord + ntfy, plus
+ntfy as raw JSON) and was retired (`apps/docker/_sunset/promgraftail-alertmanager/`); for a day the
+Talos Alertmanager did all routing. Then the routing moved back out of the cluster, rebuilt on the
+policy above: alerting shouldn't depend on the thing it watches.
+
+### Proxmox VE and PBS: in git
+*Datacenter → Notifications*, the same on pve-srv-1 and on the mini-PC cluster since 2026-11-30. The settings are a file in git, `ansible/playbooks/proxmox/notifications/files/notifications.cfg`, written to `/etc/pve/notifications.cfg` by the playbook `ansible/playbooks/proxmox/notifications` (Semaphore template `proxmox-notifications`); it also turns the built-in mail to root off. The one secret, the Discord webhook's id and token, is not in git: pve-srv-1 holds it in `/etc/pve/priv/notifications.cfg` and the playbook copies it to the cluster and to PBS. (Backup of the version before 2026-10-22 on pve-srv-1: `/root/notifications.cfg.bak-2026-10-22`.)
+
+| Item | Setting |
+|---|---|
+| Target `Ntfy` (webhook) | POST `https://ntfy.hughboi.cc/proxmox`; header `Title: {{ title }}`, `Tags: proxmox,{{ severity }}`; body `{{ message }}` |
+| Target `Discord` (webhook) | POST `https://discord.com/api/webhooks/{{ secrets.id }}/{{ secrets.token }}`, JSON embed (title + message); `id`/`token` are Proxmox secrets |
+| Matcher `default-matcher` | everything → `Ntfy` |
+| Matcher `errors-to-discord` | severity `error` → `Discord` |
+| Backup jobs | notification mode **notification system** (all three jobs), so their results use the matchers above |
+
+Before 2026-10-22: the ntfy webhook had **no body** (empty notifications), every event also went
+through Mailrise to Discord + ntfy (three copies), and the backup jobs used the old email mode with no
+mail relay: their reports sat in postfix's queue and were **never delivered**.
+
+**Rebuild:** run the playbook (`cd ansible && ansible-playbook playbooks/proxmox/notifications/main.yaml`). After a rebuild of pve-srv-1 itself, first add the Discord target with its two secrets once in the UI (step 2 below), because the playbook reads them from there. The steps by hand, for reference (Datacenter → Notifications → Notification Targets → Add → Webhook):
+1. `Ntfy`: Method POST, URL `https://ntfy.hughboi.cc/proxmox`, Headers `Title` = `{{ title }}`,
+   `Tags` = `proxmox,{{ severity }}`, Body `{{ message }}`. *Test* → it shows up in ntfy with text.
+2. `Discord`: Method POST, URL `https://discord.com/api/webhooks/{{ secrets.id }}/{{ secrets.token }}`,
+   Secrets `id` and `token` (the two parts of the Discord webhook URL after `/webhooks/`), Header
+   `Content-Type` = `application/json`, Body
+   `{"username":"Proxmox","embeds":[{"title":{{ json title }},"description":{{ json message }},"color":15158332}]}`.
+3. Matchers: `default-matcher` → target `Ntfy`; new `errors-to-discord`: match severity `error`,
+   target `Discord`.
+4. Each backup job → *Edit → Notification mode: Notification system* (no email address).
+
+**PBS** gets the same from the last play of that playbook (`files/pbs-notifications.cfg`, since 2026-11-30): everything except successful prune jobs goes to ntfy `/pbs` with its real title and text, errors also to Discord. For Discord only, the same works for **TrueNAS** by hand (Alert Services → Slack, URL = the Discord webhook URL + `/slack`).
+
+### Everything else
+- **Ansible playbooks** (run by Semaphore): `curl` to `ntfy.hughboi.cc/homelab` (`ntfy_url` var);
+  playbooks on the Proxmox hosts use `/homelab-provisioning` (`group_vars/proxmox.yaml`).
+- **CI:** the *Notify on Failure* job posts to `/ci` with a *Click* link to the run
+  (`https://gitea.hughboi.cc/...`; it used to be `http://gitea:3000`, which only the runner can open). A failed deploy, a failed apply of the Tailscale or DNS files and a failed scheduled job (`.gitea/workflows/scheduled.yaml`) post to `/ci` the same way.
+- **Deploys:** every merge that deploys something (Docker services, the docs site, or the Tailscale, DNS, UniFi and Proxmox job files) ends with a notice on `/ci` naming the PR and who merged it, Renovate's automerges included (`scripts/ci/notify-deploy.sh`). Successes come at normal priority, failures at high, so one topic holds everything CI does. Merges that deploy nothing send nothing: playbooks are run by hand from Semaphore, never on merge.
+- **Backups:** `backup-report` posts failures to the app's own topic (see "Backups: one standard").
+- **healthchecks.io:** the Watchdog ping and the Pocket ID snapshot ping. Its own notification
+  settings (which channels it uses when a check goes silent) live in the healthchecks.io account;
+  make sure Discord **and** email are both on there, since it's the one that speaks when nothing
+  else can.
+
+## ntfy
+
+`apps/docker/ntfy/server.yaml`:
+- **Message cache on disk** (`cache-file`, 48 h): missed messages are still there after a restart.
+  See them in the app's topic list or at `https://ntfy.hughboi.cc/<topic>` in a browser (on the LAN
+  or Tailscale). Before, messages lived only in memory.
+- **`upstream-base-url: https://ntfy.sh`**: iOS can't keep a connection to a self-hosted server, so
+  ntfy asks ntfy.sh to wake the phone; the app then fetches the message from `ntfy.hughboi.cc`.
+
+### Why some notifications arrive empty
+That fetch is the catch: `ntfy.hughboi.cc` only exists on the LAN/Tailscale (no public DNS). When the
+phone gets the wake-up but can't reach the server at that moment (off Wi-Fi with Tailscale
+disconnected), iOS shows the notification **without its text**. The messages themselves are fine
+(checked 2026-10-22: every cached message had a title/body).
+
+Ways to fix it, from least to most change:
+1. **Tailscale on the phone with VPN On Demand** (Tailscale app → Settings → VPN On Demand →
+   always), so the fetch works anywhere. Nothing changes in the lab.
+2. **Rely on Discord off the network** (already true for warnings and worse). Empty ntfy pings then
+   only mean "something info-level happened; look later" and the cache keeps it 48 h.
+3. **Publish ntfy on the internet** (Cloudflare Tunnel or Tailscale Funnel) with ntfy auth turned on
+   (`auth-default-access: deny-all`, a user/token for the phone and for each publisher). Fixes it
+   completely, but puts a login-protected service on the internet. Not done; decide first.
+
+## Topics
+
+| Topic | From |
+|---|---|
+| `talos-alerts` | Central Alertmanager (non-backup alerts) |
+| `proxmox` | Proxmox VE, both installations (incl. backup jobs) + alerts for the Proxmox host-config backups (`pve-config-*`) |
+| `homelab` | Ansible playbooks |
+| `ci` | Everything CI does: failures (high priority) of CI checks on PRs and merges, deploys, config applies and scheduled jobs, and a notice when a deploy or config apply is live |
+| `homelab-provisioning` | Ansible playbooks on the Proxmox hosts |
+| `pbs` | PBS (its own notifications) + PBS freshness alerts |
+| `<app>` (vaultwarden, paperless, gitea, …) | That app's backup failures, instantly and from Alertmanager |
+| `backups` | Backups without their own topic (e.g. the SQLite sweep) |
+
+Publishing is anonymous on the LAN/Tailscale (nothing public reaches ntfy).

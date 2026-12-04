@@ -1,0 +1,46 @@
+---
+services:
+  ntfy:
+    container_name: ntfy
+    image: binwiederhier/ntfy:v2.23
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - serve
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        tag: "{{.Name}}"
+        labels: "com.docker.compose.project,com.docker.compose.service"
+    environment:
+      - TZ=America/Denver
+    volumes:
+      - cache:/var/cache/ntfy
+      # accounts (user.db): under /home/hughboi/data so restic backs it up
+      - /home/hughboi/data/ntfy:/var/lib/ntfy
+      - ./server.yaml:/etc/ntfy/server.yml:ro   # server.yaml in git; ntfy reads /etc/ntfy/server.yml
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.ntfy.entrypoints=http"
+      - "traefik.http.routers.ntfy.rule=Host(`ntfy.hughboi.cc`)"
+      - "traefik.http.middlewares.ntfy-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.ntfy.middlewares=ntfy-https-redirect"
+      - "traefik.http.routers.ntfy-secure.entrypoints=https"
+      - "traefik.http.routers.ntfy-secure.rule=Host(`ntfy.hughboi.cc`)"
+      - "traefik.http.routers.ntfy-secure.tls=true"
+      - "traefik.http.services.ntfy.loadbalancer.server.port=80"
+      - "traefik.docker.network=proxy"
+    networks:
+      - proxy
+
+
+volumes:
+  cache:
+    name: ntfy_cache
+
+networks:
+  proxy:
+    external: true

@@ -1,0 +1,18 @@
+# The only Application applied by hand (deploy.sh): it syncs argocd/apps/, which defines
+# everything else. Repo by direct IP, not gitea.hughboi.cc: no dependency on Traefik or DNS.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: talos-root
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: http://10.10.10.8:3000/hughboi/homelab.git
+    targetRevision: main
+    path: apps/kubernetes/talos/argocd/apps
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}

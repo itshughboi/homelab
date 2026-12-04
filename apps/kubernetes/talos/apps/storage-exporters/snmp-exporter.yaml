@@ -1,0 +1,69 @@
+# Synology (10.10.10.15) -> Prometheus over SNMP v3 (read-only): system/disk status + temperatures,
+# SMART, RAID volume total/free, volume I/O, plus interface traffic (if_mib). The image's built-in
+# snmp.yml has the "synology" module; the v3 credentials ("synology_v3") come from a second config
+# file in the snmp-auth Secret (snmp-auth.sops.yaml, storage-secrets.sh synology). Optional so the
+# app deploys before it exists (the scrape then fails with "unknown auth").
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: snmp-exporter
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: snmp-exporter}}
+  template:
+    metadata:
+      labels: {app: snmp-exporter}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 65534, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: snmp-exporter
+          image: prom/snmp-exporter:v0.30.1
+          args:
+            - --config.file=/etc/snmp_exporter/snmp.yml
+            - --config.file=/auth/*.yml
+          ports: [{name: http, containerPort: 9116}]
+          volumeMounts: [{name: auth, mountPath: /auth, readOnly: true}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+      volumes:
+        - name: auth
+          secret: {secretName: snmp-auth, optional: true}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: snmp-exporter
+  labels: {app: snmp-exporter}
+spec:
+  selector: {app: snmp-exporter}
+  ports: [{name: http, port: 9116, targetPort: http}]
+---
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: ScrapeConfig
+metadata:
+  name: synology
+spec:
+  metricsPath: /snmp
+  scrapeInterval: 60s
+  scrapeTimeout: 45s
+  params:
+    module: [synology, if_mib]
+    auth: [synology_v3]
+  staticConfigs:
+    - targets: [10.10.10.15]
+      labels: {device: synology}
+  relabelings:
+    - action: replace
+      sourceLabels: [__address__]
+      targetLabel: __param_target
+    - action: replace
+      sourceLabels: [__param_target]
+      targetLabel: instance
+    - action: replace
+      targetLabel: __address__
+      replacement: snmp-exporter.storage-exporters.svc.cluster.local:9116
+    # The operator names the job "scrapeConfig/<ns>/<name>"; the Synology dashboard and Homepage
+    # query job="synology".
+    - action: replace
+      targetLabel: job
+      replacement: synology

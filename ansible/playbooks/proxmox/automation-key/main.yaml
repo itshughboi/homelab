@@ -1,0 +1,73 @@
+---
+# Semaphore's SSH key on the Proxmox hosts and PBS only works from Athena.
+#
+# Semaphore (on Athena) logs in to these hosts as root with the key "homelab-athena": that is how
+# it runs disk-health, snapshot-prune, the inventories and the baseline playbooks there. Root on a
+# hypervisor is the most powerful login in the lab, so the key is pinned to where Semaphore lives:
+# its line in root's authorized_keys gets from="<Athena>", and sshd refuses that key from any other
+# address. A stolen copy of the key is then useless without also being on Athena.
+#
+# The key itself is not a secret (it is the public half; it is also in bootstrap/answers/*.toml).
+# Other keys in the file (the Mac's, the cluster nodes' own) are not touched.
+#
+# Run it from the Mac the first time, so a mistake cannot lock out the login that fixes it:
+#   cd ansible
+#   ansible-playbook playbooks/proxmox/automation-key/main.yaml -e ansible_ssh_private_key_file=~/.ssh/homelab-mac_id_ed25519
+# Then prove Semaphore still gets in: run its template "disk-health".
+#
+# On Proxmox, root's authorized_keys is a link into /etc/pve (shared by the whole cluster), where
+# files cannot be chmod-ed; so the file is rewritten in place with the shell, not with a module.
+- name: Pin Semaphore's SSH key to Athena
+  hosts: proxmox:backup_servers
+  gather_facts: false
+  become: false
+  vars:
+    ansible_become: false
+    automation_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIERM6kSim3ldDx26t/s3nJg3j4ALFPVFJuGjRymu7U1g homelab-athena"
+    automation_key_body: "{{ automation_key.split(' ')[1] }}"
+    automation_from: "{{ hostvars['athena'].ansible_host }}"
+    automation_line: 'from="{{ automation_from }}" {{ automation_key }}'
+
+  tasks:
+    - name: The key's line as it is now
+      ansible.builtin.shell: |
+        set -o pipefail
+        f=$(readlink -f /root/.ssh/authorized_keys)
+        echo "$f"
+        grep -F {{ automation_key_body | quote }} "$f" || true
+      args:
+        executable: /bin/bash
+      register: key_now
+      changed_when: false
+      check_mode: false
+
+    - name: Another login key stays in the file (or a mistake here would lock root out)
+      ansible.builtin.shell: >-
+        set -o pipefail; grep -E '^(ssh-|ecdsa-|sk-)' {{ key_now.stdout_lines[0] | quote }}
+        | grep -vcF {{ automation_key_body | quote }}
+      args:
+        executable: /bin/bash
+      register: others
+      changed_when: false
+      failed_when: others.rc > 1 or (others.stdout | int) < 1
+      check_mode: false
+
+    # Same file, rewritten in one go: every line except this key's, then the pinned line.
+    - name: Pin the key
+      ansible.builtin.shell: |
+        set -euo pipefail
+        f={{ key_now.stdout_lines[0] | quote }}
+        new=$(grep -vF {{ automation_key_body | quote }} "$f"; echo {{ automation_line | quote }})
+        printf '%s\n' "$new" > "$f"
+      args:
+        executable: /bin/bash
+      changed_when: true
+      when: key_now.stdout_lines[1:] != [automation_line]
+
+    - name: The line as it is now
+      ansible.builtin.command: grep -F {{ automation_key_body | quote }} {{ key_now.stdout_lines[0] | quote }}
+      register: after
+      changed_when: false
+      failed_when: after.stdout_lines != [automation_line]
+      check_mode: false
+      when: not ansible_check_mode

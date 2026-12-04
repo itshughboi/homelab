@@ -1,0 +1,59 @@
+# Loki single-binary (filesystem on Longhorn), 7-day retention. Grafana datasource: kube-prometheus-stack values.
+loki:
+  auth_enabled: false
+  commonConfig:
+    replication_factor: 1
+  storage:
+    type: filesystem
+  schemaConfig:
+    configs:
+    - from: '2024-01-01'
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+  limits_config:
+    ingestion_rate_mb: 20
+    ingestion_rate_strategy: global
+    max_entries_limit_per_query: 5000
+    max_query_length: 7d
+    retention_period: 168h
+  ruler:
+    alertmanager_url: http://kube-prometheus-stack-alertmanager.monitoring.svc.cluster.local:9093
+  compactor:
+    retention_enabled: true
+    delete_request_store: filesystem
+deploymentMode: SingleBinary
+singleBinary:
+  replicas: 1
+  persistence:
+    enabled: true
+    storageClass: longhorn
+    size: 5Gi
+read:
+  replicas: 0
+write:
+  replicas: 0
+backend:
+  replicas: 0
+gateway:
+  enabled: true
+monitoring:
+  selfMonitoring:
+    enabled: false
+    grafanaAgent:
+      installOperator: false
+  lokiCanary:
+    enabled: false
+# Chart 7.x defaults are sized for big clusters (chunks cache = 8 GB memcached). A single-binary
+# lab Loki doesn't need the caches, the canary DaemonSet or the Helm test.
+chunksCache:
+  enabled: false
+resultsCache:
+  enabled: false
+lokiCanary:
+  enabled: false
+test:
+  enabled: false

@@ -1,0 +1,44 @@
+---
+apiVersion: 1
+
+# Prometheus and Loki, provisioned as code (2026-11-24; until then they were made by hand in the
+# UI and lived only in grafana.db). Names and UIDs are the ones the hand-made data sources had, so
+# Grafana takes them over in place and the dashboards that reference those UIDs keep working.
+#   - "Unifi Poller" is the same Prometheus under a second name: the UniFi dashboards point at its
+#     UID (368 panels). Folding it into "prometheus" means rewriting those dashboards first.
+#   - "loki-secure" (https://loki.hughboi.cc, through Traefik) is deleted: "loki" reaches the same
+#     Loki directly over the promgraftail network, and doesn't break when the public route gets a
+#     login. The dashboards pick a Loki through their DS_LOKI variable, so one Loki is all they need.
+deleteDatasources:
+  - name: loki-secure
+    orgId: 1
+
+datasources:
+  - name: prometheus
+    uid: be3h9i5t3zoxsd
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    orgId: 1
+    isDefault: true
+    editable: false
+
+  - name: Unifi Poller
+    uid: ceqqef5jkpddse
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    orgId: 1
+    isDefault: false
+    editable: false
+
+  - name: loki
+    uid: feq5ypvk39gqoe
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    orgId: 1
+    isDefault: false
+    editable: false
+    jsonData:
+      maxLines: 1000

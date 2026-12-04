@@ -1,0 +1,54 @@
+---
+# FileBrowser Quantum: web file browser for selected TrueNAS folders, sign-in with Pocket ID.
+# Pilot next to the old File Browser (apps/docker/file-browser, maintenance-only upstream since 2025);
+# that one is retired once this is accepted. Settings: config.yaml. Setup + checks: README.md.
+services:
+  filebrowser-quantum:
+    container_name: filebrowser-quantum
+    image: gtstef/filebrowser:1.3.3-stable
+    restart: unless-stopped
+    user: "1000:1000"
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        tag: "{{.Name}}"
+        labels: "com.docker.compose.project,com.docker.compose.service"
+    env_file: .env
+    environment:
+      - FILEBROWSER_CONFIG=/config/config.yaml
+    volumes:
+      - ./config.yaml:/config/config.yaml:ro
+      # Database (users, settings, search index state) + cache. Not the files themselves.
+      - /home/hughboi/data/filebrowser-quantum:/home/filebrowser/data
+      # The NAS folders, READ-ONLY at the mount: nothing in the app can write to them, whatever
+      # its own permission settings say. Each must be an NFS mount on dock-prod (README "Mounts").
+      - /mnt/truenas/homelab:/srv/Homelab:ro
+      - /mnt/truenas/isos:/srv/ISOs:ro
+    # The image's own health check probes port 80; the app listens on 8080 here (config.yaml).
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.files.entrypoints=http"
+      - "traefik.http.routers.files.rule=Host(`files.hughboi.cc`)"
+      - "traefik.http.middlewares.files-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.files.middlewares=files-https-redirect"
+      - "traefik.http.routers.files-secure.entrypoints=https"
+      - "traefik.http.routers.files-secure.rule=Host(`files.hughboi.cc`)"
+      - "traefik.http.routers.files-secure.tls=true"
+      - "traefik.http.services.files.loadbalancer.server.port=8080"
+      - "traefik.docker.network=proxy"
+    networks:
+      - proxy
+
+networks:
+  proxy:
+    external: true

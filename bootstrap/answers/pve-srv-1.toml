@@ -1,0 +1,28 @@
+# pve-srv-1: kept ready for a future reinstall, but NOT served by the answer server (its MAC is
+# commented out in bootstrap/answer-server/answer_server.py). This host runs everything
+# else, so it should never auto-wipe just because it booted the install stick.
+[global]
+keyboard = "en-us"
+country = "us"
+fqdn = "pve-srv-1.hughboi.cc"
+mailto = "root@hughboi.cc"
+timezone = "America/Denver"
+root-password-hashed = "@ROOT_PASSWORD_HASH@"   # filled in at install time from root-password-hash.age (README "Secrets")
+root-ssh-keys = [
+  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOiFbiQZyO8eVxHFGGxSi6WldRYXHZCmP7wdGQ8N/Fd3 homelab-mac",
+  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIERM6kSim3ldDx26t/s3nJg3j4ALFPVFJuGjRymu7U1g homelab-athena"
+]
+
+[network]
+source = "from-answer"
+cidr = "10.10.10.1/24"
+dns = "10.10.10.8"                 # BIND on Athena
+gateway = "10.10.10.254"
+# The 2.5 GbE on-board port that carries the management trunk (vmbr1, docs/2-proxmox/pve/Virtual Interfaces.md)
+filter.ID_NET_NAME = "enp42s0"
+
+[disk-setup]
+filesystem = "ext4"
+# The NVMe (Samsung 980 PRO 1 TB) only. The 2x 8 TB HDDs and 2x 4 TB SSDs hold PBS backups and
+# data and must never be touched by the installer.
+disk-list = ["nvme0n1"]

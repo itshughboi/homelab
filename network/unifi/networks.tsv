@@ -1,0 +1,14 @@
+# Networks. Applied by scripts/unifi-networks.sh. Addressing rule: VLAN n is 10.10.n.0/24, gateway .254.
+# Columns (spaces or tabs): name, VLAN ("-" = untagged), gateway address/prefix, mDNS, IGMP snooping, isolated network
+# DHCP and DNS per network are in dhcp.tsv. Each network sits alone in a firewall zone of the same name (firewall.yaml).
+Management    -   10.10.10.254/24  true   true   false
+OOB           20  10.10.20.254/24  false  false  true
+Talos         30  10.10.30.254/24  true   true   false
+Storage       40  10.10.40.254/24  false  false  false
+IoT           50  10.10.50.254/24  true   true   false
+Home          60  10.10.60.254/24  true   false  true
+Guest         70  10.10.70.254/24  false  false  true
+Tailscale     80  10.10.80.254/24  false  false  false
+WireGuard     81  10.10.81.254/24  false  false  false
+Torrent       90  10.10.90.254/24  false  false  false
+Provisioning  99  10.10.99.254/24  false  false  false

@@ -1,0 +1,85 @@
+---
+# Applies a Proxmox jobs file from main: the backup jobs (proxmox/backup-jobs.json) or what PBS
+# does on its own schedule (proxmox/pbs-jobs.json: prune, verify, garbage collection). Run by
+# Semaphore (template "proxmox-jobs") when a merge to main changes one of those files
+# (.gitea/workflows/ci.yaml, job apply-tailscale, via scripts/apply-on-merge.sh). By hand:
+#
+#   cd ansible
+#   ansible-playbook playbooks/proxmox/jobs-apply/main.yaml -e what=backup-jobs
+#   ansible-playbook playbooks/proxmox/jobs-apply/main.yaml -e what=pbs-jobs
+#
+# It copies the script and the file from this checkout of main onto the host and runs the
+# script there (LOCAL=1: pvesh or proxmox-backup-manager on the host itself, no SSH between
+# hosts, no stored token), once per Proxmox installation for the backup jobs (pve-srv-1, and
+# pve-srv-2 for the mini-PC cluster). Then it runs the script again without --apply and fails
+# unless the live jobs match the file. The same scripts still run from the Mac over SSH.
+
+- name: Proxmox backup jobs from main
+  hosts: "{{ 'pve-srv-1:pve-srv-2' if (what | default('')) == 'backup-jobs' else 'none' }}"
+  gather_facts: false
+  vars:
+    installation:
+      pve-srv-1: pve-srv-1
+      pve-srv-2: minipc
+    dir: /usr/local/lib/homelab
+  tasks: &apply
+    - name: what is backup-jobs or pbs-jobs
+      ansible.builtin.assert:
+        that: what in ['backup-jobs', 'pbs-jobs']
+        fail_msg: "run with -e what=backup-jobs or -e what=pbs-jobs"
+        quiet: true
+
+    - name: jq
+      ansible.builtin.apt:
+        name: [jq]
+        state: present
+
+    - name: Folders
+      ansible.builtin.file:
+        path: "{{ dir }}/{{ item }}"
+        state: directory
+        mode: "0755"
+      loop: [scripts, proxmox]
+
+    - name: Script and file from main
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ dir }}/{{ item.dest }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {src: "{{ playbook_dir }}/../../../../scripts/{{ 'pve-backup-jobs' if what == 'backup-jobs' else 'pbs-jobs' }}.sh", dest: "scripts/{{ 'pve-backup-jobs' if what == 'backup-jobs' else 'pbs-jobs' }}.sh", mode: "0755"}
+        - {src: "{{ playbook_dir }}/../../../../proxmox/{{ what }}.json", dest: "proxmox/{{ what }}.json", mode: "0644"}
+      loop_control:
+        label: "{{ item.dest }}"
+
+    - name: Apply
+      ansible.builtin.command: "{{ dir }}/scripts/{{ 'pve-backup-jobs' if what == 'backup-jobs' else 'pbs-jobs' }}.sh --apply"
+      environment:
+        LOCAL: "1"
+        ONLY: "{{ installation[inventory_hostname] | default('') }}"
+      register: out
+      changed_when: out.stdout is search('done')
+
+    - name: What the script did
+      ansible.builtin.debug:
+        msg: "{{ out.stdout_lines }}"
+
+    - name: The live jobs match the file
+      ansible.builtin.command: "{{ dir }}/scripts/{{ 'pve-backup-jobs' if what == 'backup-jobs' else 'pbs-jobs' }}.sh"
+      environment:
+        LOCAL: "1"
+        ONLY: "{{ installation[inventory_hostname] | default('') }}"
+      register: check
+      changed_when: false
+
+    - name: Check result
+      ansible.builtin.debug:
+        msg: "{{ check.stdout_lines[-5:] }}"
+
+- name: PBS jobs from main
+  hosts: "{{ 'backup_servers' if (what | default('')) == 'pbs-jobs' else 'none' }}"
+  gather_facts: false
+  vars:
+    installation: {}
+    dir: /usr/local/lib/homelab
+  tasks: *apply

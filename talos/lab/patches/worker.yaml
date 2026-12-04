@@ -1,0 +1,50 @@
+# Applied to worker nodes only.
+
+# Dedicated data disk (scsi1, added by proxmox/talos-lab.sh) for Longhorn replicas,
+# kept separate from the OS disk. Talos partitions/formats it and mounts it at
+# /var/mnt/longhorn. "!system_disk" = any disk Talos isn't installed on.
+apiVersion: v1alpha1
+kind: UserVolumeConfig
+name: longhorn
+provisioning:
+  diskSelector:
+    match: '!system_disk'
+  minSize: 10GiB
+  grow: true
+---
+# ---- Host firewall: workers (default + shared rules in common.yaml) ----------------------------
+# Talos API from inside the cluster only: talosctl reaches workers through a control plane
+# endpoint (which proxies), so admin access needs no direct route.
+apiVersion: v1alpha1
+kind: NetworkRuleConfig
+name: apid
+portSelector:
+  ports: [50000]
+  protocol: tcp
+ingress:
+  - subnet: 10.10.30.0/24
+  - subnet: 10.10.10.0/24
+  - subnet: 10.244.0.0/16
+---
+# Home Assistant runs with hostNetwork (device discovery): its UI via Traefik (a pod), and
+# discovery replies (mDNS, SSDP) from the LAN. Whichever worker it lands on.
+apiVersion: v1alpha1
+kind: NetworkRuleConfig
+name: home-assistant
+portSelector:
+  ports: [8123]
+  protocol: tcp
+ingress:
+  - subnet: 10.244.0.0/16
+  - subnet: 10.10.30.0/24
+  - subnet: 10.10.10.0/24
+---
+apiVersion: v1alpha1
+kind: NetworkRuleConfig
+name: home-assistant-discovery
+portSelector:
+  ports: [1900, 5353]
+  protocol: udp
+ingress:
+  - subnet: 10.10.30.0/24
+  - subnet: 10.10.10.0/24

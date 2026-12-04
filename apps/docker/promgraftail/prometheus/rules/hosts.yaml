@@ -1,0 +1,168 @@
+# Every machine's node exporter, scraped from here: the Docker hosts and Proxmox (job "node") and
+# the Talos nodes (job "talos-nodes", directly, not through the cluster). Replaces the Talos copies
+# of these for the Docker hosts (2026-10-22), so a dead cluster can't hide a full disk on dock-prod.
+groups:
+  - name: hosts
+    rules:
+      - alert: HostDown
+        expr: up{job=~"node|talos-nodes"} == 0
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $labels.instance }} is unreachable'
+          description: 'Its node exporter has not answered for 3 minutes ({{ $labels.job }}).'
+      - alert: HostDiskAlmostFull
+        expr: |
+          (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|nfs.*|cifs|fuse.*|ramfs|devtmpfs"}
+             / node_filesystem_size_bytes) * 100 > 85
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.instance }}: {{ $labels.mountpoint }} is {{ $value | printf "%.0f" }}% full'
+      - alert: HostDiskFull
+        expr: |
+          (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|nfs.*|cifs|fuse.*|ramfs|devtmpfs"}
+             / node_filesystem_size_bytes) * 100 > 95
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $labels.instance }}: {{ $labels.mountpoint }} is {{ $value | printf "%.0f" }}% full'
+      - alert: HostDiskFillingUp
+        expr: |
+          predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|nfs.*|cifs|fuse.*|ramfs|devtmpfs"}[6h], 24 * 3600) < 0
+          and node_filesystem_avail_bytes / node_filesystem_size_bytes < 0.25
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.instance }}: {{ $labels.mountpoint }} will be full within a day at this rate'
+      - alert: HostMemoryLow
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes * 100 < 5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.instance }}: only {{ $value | printf "%.1f" }}% memory available'
+      - alert: HostSystemdUnitFailed
+        expr: node_systemd_unit_state{state="failed"} == 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.instance }}: systemd unit {{ $labels.name }} failed'
+      # A timer that stopped firing fails silently: nothing is "failed", the job just never runs.
+      # One rule per cadence, timers named: only the timers our playbooks install, not the distro's
+      # (apt-daily, fstrim, ...). A new timer goes into the matching list; scripts/schedules.sh
+      # says so when one is missing here. A job that runs and fails is HostSystemdUnitFailed above.
+      # "> 0": a timer that has never fired yet reports 0 as its last run, which read as "not fired
+      # for 57 years" the moment a new timer was installed (2026-11-30). A timer that never fires at
+      # all is caught by what it should have produced (BackupNeverReported, the drift check's own
+      # stale alert).
+      - alert: HostTimerOverdue
+        expr: |
+          time() - node_systemd_timer_last_trigger_seconds{name=~"(homelab-repo-sync|pocket-id-snapshot)\\.timer"} > 3600
+          and node_systemd_timer_last_trigger_seconds{name=~"(homelab-repo-sync|pocket-id-snapshot)\\.timer"} > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.instance }}: {{ $labels.name }} has not fired for {{ $value | humanizeDuration }}'
+          description: 'The timer should have run by now. On the host: systemctl status {{ $labels.name }}; systemctl list-timers.'
+      - alert: HostTimerOverdue
+        expr: |
+          time() - node_systemd_timer_last_trigger_seconds{name=~"(config-drift|pbs-freshness|disk-usage-report)\\.timer"} > 3 * 3600
+          and node_systemd_timer_last_trigger_seconds{name=~"(config-drift|pbs-freshness|disk-usage-report)\\.timer"} > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.instance }}: {{ $labels.name }} has not fired for {{ $value | humanizeDuration }}'
+          description: 'The timer should have run by now. On the host: systemctl status {{ $labels.name }}; systemctl list-timers.'
+      - alert: HostTimerOverdue
+        expr: |
+          time() - node_systemd_timer_last_trigger_seconds{name=~"(dock-prod-dumps|athena-dumps|vaultwarden-backup|pocket-id-snapshot-check|pve-config-backup)\\.timer"} > 26 * 3600
+          and node_systemd_timer_last_trigger_seconds{name=~"(dock-prod-dumps|athena-dumps|vaultwarden-backup|pocket-id-snapshot-check|pve-config-backup)\\.timer"} > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.instance }}: {{ $labels.name }} has not fired for {{ $value | humanizeDuration }}'
+          description: 'The timer should have run by now. On the host: systemctl status {{ $labels.name }}; systemctl list-timers.'
+      - alert: HostTimerOverdue
+        expr: |
+          time() - node_systemd_timer_last_trigger_seconds{name=~"(docker-ci-cleanup|pbs-restore-drill)\\.timer"} > 8 * 86400
+          and node_systemd_timer_last_trigger_seconds{name=~"(docker-ci-cleanup|pbs-restore-drill)\\.timer"} > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.instance }}: {{ $labels.name }} has not fired for {{ $value | humanizeDuration }}'
+          description: 'The timer should have run by now. On the host: systemctl status {{ $labels.name }}; systemctl list-timers.'
+      - alert: HostClockSkew
+        expr: abs(node_timex_offset_seconds) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.instance }}: clock is off by {{ $value | humanizeDuration }}'
+
+  # Temperatures from the node exporter's hwmon collector (on by default; it reads /sys/class/hwmon,
+  # lm-sensors is only the CLI for looking by hand). Only bare-metal hosts have real sensors, so in
+  # practice these cover pve-srv-1..4. Added 2026-11-07 after pve-srv-3 hung twice under load with
+  # nothing in its logs: Tctl 81 °C and the NVMe controller at 84 °C right after a reboot.
+  - name: temperatures
+    rules:
+      - alert: HostCpuHot
+        expr: |
+          max by (instance) (
+            node_hwmon_temp_celsius
+            * on (instance, chip) group_left (chip_name)
+            node_hwmon_chip_names{chip_name=~"k10temp|coretemp|zenpower"}
+          ) > 85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.instance }}: CPU at {{ $value | printf "%.0f" }} °C'
+          description: 'Check the fan and airflow. Above ~95 °C the CPU throttles hard; a mini PC with a failing fan can freeze outright.'
+      - alert: HostCpuCritical
+        expr: |
+          max by (instance) (
+            node_hwmon_temp_celsius
+            * on (instance, chip) group_left (chip_name)
+            node_hwmon_chip_names{chip_name=~"k10temp|coretemp|zenpower"}
+          ) > 95
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $labels.instance }}: CPU at {{ $value | printf "%.0f" }} °C, about to throttle or hang'
+      # NVMe "Composite" (temp1) is what the drive throttles on; it reports its own warning/critical
+      # limits, so the critical rule follows each drive's crit value instead of a fixed number.
+      - alert: HostNvmeHot
+        expr: |
+          node_hwmon_temp_celsius{sensor="temp1"}
+          * on (instance, chip) group_left (chip_name)
+          node_hwmon_chip_names{chip_name="nvme"}
+          > 75
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.instance }}: NVMe {{ $labels.chip }} at {{ $value | printf "%.0f" }} °C'
+          description: 'An overheating NVMe throttles, then can drop off the bus: the host freezes with nothing in its logs (the journal is on that disk). Heatsink or airflow.'
+      - alert: HostNvmeCritical
+        expr: |
+          (
+            node_hwmon_temp_celsius{sensor="temp1"}
+            >= on (instance, chip, sensor) (node_hwmon_temp_crit_celsius{sensor="temp1"} - 5)
+          )
+          and on (instance, chip) node_hwmon_chip_names{chip_name="nvme"}
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $labels.instance }}: NVMe {{ $labels.chip }} at {{ $value | printf "%.0f" }} °C, within 5 °C of its critical limit'

@@ -1,0 +1,71 @@
+# Backups. Every backup job reports through backup-report (ansible/files/backup-report), which
+# writes these metrics on its host for node_exporter's textfile collector:
+#   homelab_backup_last_success_timestamp_seconds / _last_run_timestamp_seconds /
+#   _last_run_ok / _max_age_seconds   {backup="<name>"}
+# All three alerts are critical with category="backup": Alertmanager sends them to ntfy (urgent)
+# and Discord and REPEATS them every 6 hours until they're fixed (alertmanager.yaml).
+# Adding a backup: call backup-report from the job, and add its name to BackupNeverReported.
+groups:
+  - name: backups
+    rules:
+      - alert: BackupFailed
+        expr: homelab_backup_last_run_ok == 0
+        labels:
+          severity: critical
+          category: backup
+        annotations:
+          summary: 'Backup {{ $labels.backup }} FAILED on {{ $labels.instance }}'
+          description: 'Its last run failed. Check: journalctl on {{ $labels.instance }}.'
+      - alert: BackupStale
+        expr: |
+          time() - homelab_backup_last_success_timestamp_seconds
+            > on (instance, backup) homelab_backup_max_age_seconds
+        labels:
+          severity: critical
+          category: backup
+        annotations:
+          summary: 'Backup {{ $labels.backup }} on {{ $labels.instance }}: no success for {{ $value | humanizeDuration }}'
+          description: 'Its job may not be running at all (timer, container, host).'
+      # A backup whose metrics vanished (job uninstalled, host rebuilt, file deleted) can't go
+      # stale, so the expected ones are listed here by name.
+      - alert: BackupNeverReported
+        expr: |
+          absent(homelab_backup_last_success_timestamp_seconds{backup="vaultwarden"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="pocket-id"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="pocket-id-check"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="restic-dock-prod"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="restic-check-dock-prod"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="paperless"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="immich-home"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="immich-eros"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="romm"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="grimmory"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="ezbookkeeping"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="unifi"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="mealie"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="hoarder"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="sqlite-dock-prod"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="gitea"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="semaphore"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="bind9"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="pve-config-pve-srv-1"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="pve-config-pve-srv-2"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="pve-config-pve-srv-3"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="pve-config-pve-srv-4"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="restore-drill-pbs"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="pbs-athena"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="pbs-dock-prod"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="pbs-tailscale-gateway"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="pbs-talos-cp1"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="pbs-talos-cp2"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="pbs-talos-cp3"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="pbs-talos-w1"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="pbs-talos-w2"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="pbs-talos-w3"})
+        for: 1h
+        labels:
+          severity: critical
+          category: backup
+        annotations:
+          summary: 'Backup {{ $labels.backup }} is not reporting at all'
+          description: 'No metrics for an expected backup for 1 hour: its job or its host is gone.'

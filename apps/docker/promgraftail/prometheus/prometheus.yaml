@@ -1,0 +1,209 @@
+# my global config
+### GLOBAL PARAMETERS
+global:
+  scrape_interval: 60s
+  evaluation_interval: 60s
+  body_size_limit: 100MB
+  sample_limit: 2000
+  target_limit: 75
+  label_limit: 75
+  label_name_length_limit: 300
+  label_value_length_limit: 300
+
+
+### ALERTS: this is the central Prometheus (2026-10-22). Rules in rules/*.yaml, sent to the central
+### Alertmanager next to it, which routes everything (docs/Notifications.md).
+alerting:
+  alertmanagers:
+    # Both halves of the HA pair: Prometheus must send every alert to every Alertmanager (they
+    # deduplicate between themselves). 10.10.30.74 = the Talos one (Service alertmanager-peer).
+    - static_configs:
+        - targets: ['alertmanager:9093', '10.10.30.74:9093']
+rule_files:
+  - /etc/prometheus/rules/*.yaml
+
+
+### TARGETS TO SCRAPE
+scrape_configs:
+
+
+  # Immich "eros" instance — telemetry enabled (IMMICH_TELEMETRY_INCLUDE=all),
+  # API metrics on host :8091 -> container :8081. Immich emits >2000 series, so
+  # raise sample_limit above the global 2000 or the whole scrape is rejected
+  # ("sample limit exceeded" — the real reason this was previously "down", not
+  # unreachability).
+  - job_name: immich_api
+    scrape_interval: 30s
+    sample_limit: 15000
+    static_configs:
+      - targets: ['10.10.10.10:8091']
+        labels:
+          instance: eros
+
+
+  # Traefik on dock-prod: request rate, errors and latency per router/service
+  # (apps/docker/traefik/data/traefik.yml, entrypoint "metrics"). Reached over the Docker
+  # `proxy` network; port 8082 isn't published. Router/service labels x status codes x
+  # histogram buckets is several thousand series, so it gets its own sample_limit.
+  - job_name: traefik
+    scrape_interval: 30s
+    sample_limit: 20000
+    static_configs:
+      - targets: ['traefik:8082']
+        labels:
+          instance: dock-prod
+
+  # unifi-poller has no host port any more (it's on the promgraftail network); the old
+  # 10.10.10.10:9130 target was refused, so UniFi dashboards were empty until 2026-10-22.
+  # Uptime checks from outside the cluster: every target in uptime-targets.yaml is probed by the
+  # blackbox exporter with the module in its "module" label. Re-read every 5 minutes.
+  - job_name: uptime
+    scrape_interval: 30s
+    scrape_timeout: 15s
+    metrics_path: /probe
+    file_sd_configs:
+      - files: [/etc/prometheus/uptime-targets.yaml]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [module]
+        target_label: __param_module
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115
+
+  # The Talos nodes' node exporters, scraped directly (not through the cluster), so "is the
+  # machine up / disk full" doesn't depend on the cluster working.
+  - job_name: talos-nodes
+    scrape_interval: 30s
+    sample_limit: 10000
+    static_configs:
+      # The mini-PC cluster on VLAN 30 (pve-srv-2/3), since 2026-10-25
+      - targets: ['10.10.30.51:9100']
+        labels: {instance: cp1}
+      - targets: ['10.10.30.52:9100']
+        labels: {instance: cp2}
+      - targets: ['10.10.30.53:9100']
+        labels: {instance: cp3}
+      - targets: ['10.10.30.61:9100']
+        labels: {instance: w1}
+      - targets: ['10.10.30.62:9100']
+        labels: {instance: w2}
+      - targets: ['10.10.30.63:9100']
+        labels: {instance: w3}
+
+  - job_name: alertmanager
+    static_configs:
+      - targets: ['alertmanager:9093']
+
+  - job_name: blackbox
+    static_configs:
+      - targets: ['blackbox:9115']
+
+  - job_name: 'unifipoller'
+    # 15 s: the Homepage tiles show live WAN throughput and refresh every 15 s. In Prometheus mode
+    # the poller asks the controller on every scrape, so this is also the polling interval.
+    scrape_interval: 15s
+    static_configs:
+    - targets: ['unifi-poller:9130']
+
+
+  # unbound_exporter sidecar in the adguard stack — reached container-to-container
+  # over the shared promgraftail network (no host port published).
+  - job_name: unbound
+    static_configs:
+      - targets: ['unbound-exporter:9167']
+
+  # Host metrics from the prometheus-node-exporter systemd service on dock-prod.
+  # node_exporter emits ~6000+ series, well over the global sample_limit: 2000,
+  # so raise it for this job only.
+  - job_name: node
+    scrape_interval: 30s
+    sample_limit: 10000
+    static_configs:
+      - targets: ['10.10.10.10:9100']
+        labels:
+          instance: dock-prod
+      - targets: ['10.10.10.8:9100']
+        labels:
+          instance: athena
+      # Proxmox hosts (ansible/playbooks/proxmox/node-exporter).
+      - targets: ['10.10.10.1:9100']
+        labels:
+          instance: pve-srv-1
+      - targets: ['10.10.10.2:9100']
+        labels:
+          instance: pve-srv-2
+      - targets: ['10.10.10.3:9100']
+        labels:
+          instance: pve-srv-3
+      - targets: ['10.10.10.4:9100']
+        labels:
+          instance: pve-srv-4
+
+  # Intel Arc A380 GPU — home-built exporter (apps/docker/intel-gpu-exporter),
+  # reached container-to-container over the shared promgraftail network.
+  - job_name: intel_gpu
+    scrape_interval: 15s
+    static_configs:
+      - targets: ['intel-gpu-exporter:8080']
+
+  # Jellyfin playback/transcode stats: home-built exporter (apps/docker/jellyfin/jellyfin-exporter),
+  # running since its JELLYFIN_API_KEY went into apps/docker/jellyfin/.env.sops (2026-10-21, #54).
+  - job_name: jellyfin
+    scrape_interval: 15s
+    static_configs:
+      - targets: ['jellyfin-exporter:8080']
+
+  # Loki's own internal metrics (ingestion rate, chunks, etc.) — used by the
+  # LokiHighIngestionRate alert. Loki emits ~3000 series, over the global cap.
+  - job_name: loki
+    scrape_interval: 30s
+    sample_limit: 10000
+    static_configs:
+      - targets: ['loki:3100']
+
+  # Per-container CPU, memory, network and disk on both Docker hosts (dashboard "Docker
+  # containers"). Athena's cAdvisor is in apps/docker/alloy-athena and publishes its port on
+  # 10.10.10.8 for this.
+  # About 66 containers x a few dozen metrics is well over the global sample_limit of 2000:
+  # without its own limit the whole scrape is rejected and the target shows as down.
+  - job_name: cadvisor
+    scrape_interval: 30s
+    sample_limit: 20000
+    static_configs:
+      - targets: ['cadvisor:8080']
+        labels: {host: dock-prod}
+      - targets: ['10.10.10.8:18080']
+        labels: {host: athena}
+
+  # The two log shippers. Their own metrics say whether logs are delivered or dropped
+  # (rules/logs.yaml). Athena's Alloy publishes its port on 10.10.10.8 for this.
+  - job_name: alloy
+    scrape_interval: 30s
+    static_configs:
+      - targets: ['alloy:12345']
+        labels: {host: dock-prod}
+      - targets: ['10.10.10.8:12345']
+        labels: {host: athena}
+
+  # Proxmox VMs, hosts and storage through pve-exporter (dashboard "Proxmox VMs"). The exporter
+  # asks the Proxmox API on each scrape: __param_module picks the token in pve.yaml, the target is
+  # the host to ask. One member answers for its whole cluster. instance is set by hand so it stays
+  # the same if the address changes (pve-srv-1 keeps the name it had under the Talos exporter, so
+  # its history continues).
+  - job_name: pve
+    scrape_interval: 60s   # the Proxmox API is slow: no need to ask more often
+    scrape_timeout: 30s
+    metrics_path: /pve
+    static_configs:
+      - targets: ['10.10.10.4']
+        labels: {__param_module: minipc, instance: pve-minipc}
+      - targets: ['10.10.10.1']
+        labels: {__param_module: default, instance: pve-srv-1.hughboi.cc}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - target_label: __address__
+        replacement: pve-exporter:9221

@@ -1,0 +1,26 @@
+# Throwaway Proxmox Backup Server VM (VM 107 on pve-srv-1), built by terraform/pbs. Served by the
+# answer server, matched by the MAC that terraform/pbs/variables.tf gives the VM's first card.
+[global]
+keyboard = "en-us"
+country = "us"
+fqdn = "pbs-test.hughboi.cc"
+mailto = "root@hughboi.cc"
+timezone = "America/Denver"
+root-password-hashed = "@ROOT_PASSWORD_HASH@"   # filled in at install time from root-password-hash.age
+root-ssh-keys = [
+  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOiFbiQZyO8eVxHFGGxSi6WldRYXHZCmP7wdGQ8N/Fd3 homelab-mac",
+  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIERM6kSim3ldDx26t/s3nJg3j4ALFPVFJuGjRymu7U1g homelab-athena"
+]
+
+[network]
+source = "from-answer"
+cidr = "10.10.10.7/24"
+dns = "10.10.10.8"
+gateway = "10.10.10.254"
+# The management card (the VM's first one). Required with source = "from-answer".
+filter.ID_NET_NAME_MAC = "*bc2411504207"
+
+[disk-setup]
+filesystem = "ext4"
+# The VM's only disk at install time (25 GB, scsi0). Data disks are attached after the install.
+disk-list = ["sda"]

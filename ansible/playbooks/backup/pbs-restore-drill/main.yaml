@@ -1,0 +1,99 @@
+---
+# PBS restore drill: once a week pve-srv-1 restores the newest PBS backup of one VM to a scratch
+# VM, boots it with its network unplugged, waits for the guest agent, and deletes it again
+# (script: files/pbs-restore-drill). A backup that verifies but does not restore and boot is
+# found within a week. Reports as "restore-drill-pbs" through backup-report: a failure is an
+# urgent ntfy on "pbs", no success in 8 days a critical alert (BackupStale / BackupNeverReported).
+#
+# Which VM: drill_vmid (Athena by default: it has the guest agent and is small enough for
+# local-lvm). The scratch VM ID 9900 must stay free.
+#
+#   ansible-playbook playbooks/backup/pbs-restore-drill/main.yaml        # install + one run now
+#   ansible-playbook playbooks/backup/pbs-restore-drill/main.yaml -e run_now=false
+- name: PBS restore drill (pve-srv-1)
+  hosts: pve-srv-1
+  gather_facts: false
+  become: true
+  vars:
+    drill_vmid: 108
+    scratch_vmid: 9900
+    run_now: true
+  tasks:
+    - name: Tools
+      ansible.builtin.apt:
+        name: [jq]
+        state: present
+
+    - name: backup-report helper
+      ansible.builtin.copy:
+        src: "{{ backup_report_src }}"
+        dest: /usr/local/sbin/backup-report
+        mode: "0755"
+
+    - name: ntfy server for backup-report
+      ansible.builtin.copy:
+        dest: /etc/backup-report.conf
+        mode: "0644"
+        content: |
+          # Managed by Ansible (ubuntu/backup-report and the backup playbooks)
+          NTFY_BASE={{ ntfy_base_url }}
+
+    - name: Settings
+      ansible.builtin.copy:
+        dest: /etc/pbs-restore-drill.conf
+        mode: "0644"
+        content: |
+          # Managed by ansible/playbooks/backup/pbs-restore-drill
+          DRILL_VMID={{ drill_vmid }}
+          SCRATCH_VMID={{ scratch_vmid }}
+
+    - name: Script
+      ansible.builtin.copy:
+        src: files/pbs-restore-drill
+        dest: /usr/local/sbin/pbs-restore-drill
+        mode: "0755"
+
+    - name: Units
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        mode: "0644"
+        content: "{{ item.content }}"
+      loop:
+        - name: pbs-restore-drill.service
+          content: |
+            # Managed by ansible/playbooks/backup/pbs-restore-drill
+            [Unit]
+            Description=PBS restore drill: restore, boot and delete one VM backup
+            [Service]
+            Type=oneshot
+            Nice=10
+            IOSchedulingClass=idle
+            TimeoutStartSec=2h
+            ExecStart=/usr/local/sbin/pbs-restore-drill
+        - name: pbs-restore-drill.timer
+          content: |
+            # Managed by ansible/playbooks/backup/pbs-restore-drill
+            # Wednesday midday: away from the backups (04:30-05:30), verify (07:00) and GC (09:00).
+            [Unit]
+            Description=Weekly PBS restore drill
+            [Timer]
+            OnCalendar=Wed *-*-* 12:00:00 America/Denver
+            Persistent=true
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Enable the timer
+      ansible.builtin.systemd:
+        name: pbs-restore-drill.timer
+        enabled: true
+        state: started
+        daemon_reload: true
+      when: not ansible_check_mode
+
+    - name: Run once now (fails the play if the drill fails)
+      ansible.builtin.systemd:
+        name: pbs-restore-drill.service
+        state: started
+      when: run_now | bool and not ansible_check_mode

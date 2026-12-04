@@ -1,0 +1,82 @@
+# Traefik for the Talos lab: same as k3s/networking/traefik/helm/traefik/values.yaml
+# (current chart schema) except where marked "Talos:".
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+additionalArguments:
+  - "--serversTransport.insecureSkipVerify=true"
+  # Talos: no CrowdSec here, so no bouncer plugin / entrypoint middlewares
+log:
+  level: INFO
+accessLog:
+  enabled: true
+deployment:
+  replicas: 3                   # one per worker: externalTrafficPolicy Local needs Traefik on whichever worker holds the LB IP
+# One replica per node, and never drain both at once. Without this, a drain put both replicas
+# on the same worker (one node failure = all ingress down). nodeTaintsPolicy: Honor is needed:
+# otherwise the tainted control planes count as empty domains and the second replica can never
+# schedule. During a drain both replicas may share a node; the descheduler spreads them again.
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: DoNotSchedule
+    nodeTaintsPolicy: Honor
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: traefik
+        app.kubernetes.io/instance: traefik-traefik
+# Talos: no worker=true nodeSelector (control planes are tainted anyway)
+ports:
+  web:
+    http:
+      redirections:
+        entryPoint:
+          to: websecure
+          scheme: https
+          permanent: true
+  websecure:
+    http:
+      tls:
+        enabled: true
+ingressRoute:
+  dashboard:
+    enabled: false
+providers:
+  kubernetesCRD:
+    enabled: true
+    # No ingressClass (same as k3s): Traefik serves IngressRoutes with no
+    # kubernetes.io/ingress.class annotation. Routes must NOT carry traefik-external.
+    allowExternalNameServices: true
+  kubernetesIngress:
+    enabled: true
+    allowExternalNameServices: true
+    publishedService:
+      enabled: false
+rbac:
+  enabled: true
+service:
+  enabled: true
+  type: LoadBalancer
+  annotations:
+    lbipam.cilium.io/ips: "10.10.30.71"                              # Talos: Cilium LB IPAM, not MetalLB
+    # Talos: wildcard A record in BIND9. ExternalDNS >= 0.20 uses the external-dns.kubernetes.io/
+    # prefix (the old external-dns.alpha.kubernetes.io/ annotations are ignored by default).
+    external-dns.kubernetes.io/hostname: "*.talos.hughboi.cc"
+  spec:
+    # Local (2026-10-25): keeps the real client IP. With Cluster, Cilium forwarded about half the
+    # requests to the other Traefik and rewrote the source to a node IP (measured: X-Real-Ip
+    # 10.10.30.61 instead of the caller), which made IP allow-lists meaningless. Safe because
+    # Traefik runs on every worker (replicas 3, spread one per node) and Cilium only announces the
+    # LB IP from workers. During a drain the draining worker has no Traefik for a moment.
+    externalTrafficPolicy: Local
+tlsStore:
+  default:
+    defaultCertificate:
+      secretName: talos-wildcard-tls    # Talos: lab CA wildcard (cert-manager)
+metrics:
+  prometheus:
+    serviceMonitor:
+      enabled: true

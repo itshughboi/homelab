@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Pocket ID snapshot (dock-prod, every 15 min, pocket-id-snapshot.timer). Managed by
+# ansible/playbooks/docker/pocket-id-backup.
+# 1. SQLite online backup of pocket-id.db (consistent while Pocket ID keeps running; includes
+#    whatever is still in the WAL), then PRAGMA integrity_check on the copy
+# 2. + uploads/ (logos, profile pictures) -> pocket-id-<UTC time>.tar.gz
+# 3. rsync to Athena with a key that can only write into /home/hughboi/backups/pocket-id (rrsync)
+# 4. report through backup-report (metrics + urgent ntfy to /pocket-id on failure; critical alert,
+#    repeated every 6 h, if it fails or goes stale for an hour). Optional healthchecks.io ping too.
+# The ENCRYPTION_KEY that the database needs lives in git (apps/docker/pocket-id/.env.sops).
+set -euo pipefail
+SRC=/home/hughboi/data/pocket_id/data
+KEY=$HOME/.ssh/pocket-id-backup   # runs as hughboi (owns the data); see the .service
+ATHENA=hughboi@10.10.10.8
+PING_FILE=/etc/pocket-id-snapshot.ping
+
+ping_hc() { [ -s "$PING_FILE" ] && curl -fsS -m 10 --retry 3 -o /dev/null "$(cat "$PING_FILE")$1" || true; }
+MAX_AGE=3600   # every 15 min: stale after an hour
+trap 'ping_hc /fail; backup-report pocket-id fail "$MAX_AGE" "line $LINENO: $BASH_COMMAND"' ERR
+
+stamp=$(date -u +%Y%m%dT%H%MZ)
+name=pocket-id-$stamp
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/$name"
+
+python3 - "$SRC/pocket-id.db" "$work/$name/pocket-id.db" <<'PY'
+import sqlite3, sys
+src = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True, timeout=30)   # read-only, WAL-safe
+dst = sqlite3.connect(sys.argv[2])
+src.backup(dst)
+ok = dst.execute("PRAGMA integrity_check").fetchone()[0]
+users = dst.execute("SELECT count(*) FROM users").fetchone()[0]
+dst.close(); src.close()
+if ok != "ok" or users < 1:
+    sys.exit(f"snapshot check failed: integrity={ok} users={users}")
+print(f"snapshot ok: {users} user(s)")
+PY
+cp -a "$SRC/uploads" "$work/$name/" 2>/dev/null || true
+tar -C "$work" -czf "$work/$name.tar.gz" "$name"
+rsync -t -e "ssh -i $KEY -o BatchMode=yes -o IdentitiesOnly=yes" "$work/$name.tar.gz" "$ATHENA:/"
+echo "shipped $name.tar.gz ($(stat -c %s "$work/$name.tar.gz") bytes) to Athena"
+ping_hc ""
+backup-report pocket-id ok "$MAX_AGE" >/dev/null

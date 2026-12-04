@@ -1,0 +1,14 @@
+---
+# Network-setup vars for pve-srv-2 (preserved from the old network-setup
+# inventory). srv-2/3/4 share a hardware profile that differs from srv-1:
+# NIC is enp4s0 (not enp42s0), bridge vmbr0 (not vmbr1), no storage VLAN.
+# NIC verified on the live node 2026-10-24 (enp4s0 = the cabled 2.5 GbE port, MAC ...:80:7d).
+# Used by proxmox/network-setup/.
+pve_mgmt_nic: enp4s0
+pve_mgmt_bridge: vmbr0
+pve_mgmt_ip: 10.10.10.2
+pve_has_storage_vlan: false
+# Corosync runs on the management IP (one cabled NIC). For a dedicated VLAN 20 link later
+# (docs/2-proxmox/pve/Corosync.md):
+# pve_corosync_vlan: true
+# pve_corosync_ip: 10.10.20.2

@@ -1,0 +1,93 @@
+---
+services:
+  bind9:
+    container_name: bind9
+    depends_on:
+      - unbound
+    # BIND 9.20 (current extended-support release) on Ubuntu 26.04 LTS, pinned by digest (multi-arch:
+    # the same image runs on arm64). It is an Ubuntu "rock": Pebble starts named, there is no shell
+    # and no docker-entrypoint.sh (so no BIND9_USER).
+    image: ubuntu/bind9:9.20-26.04_stable@sha256:84bbcf553e8da7d418b986f573bd88ae6a74a0692a2ce04c19e2af33218702ed
+    # --verbose: Pebble forwards named's log to stdout (-> Loki). --args replaces named's default
+    # flags: -g foreground, -4 IPv4 only. This host has no IPv6 route; without -4, BIND 9.20's
+    # smaller per-lookup query budget (max-recursion-queries 32) is spent on unreachable IPv6
+    # servers and some cold-cache lookups (cloudflare.com) SERVFAIL.
+    command: ["--verbose", "--args", "dns-server", "-g", "-4", ";"]
+    restart: unless-stopped
+    # Pebble runs named as the container user. Binding :53 with host networking needs root, and the
+    # config + zone journals on the host are root-owned (see README "Permissions").
+    user: root
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        tag: "{{.Name}}"
+        labels: "com.docker.compose.project,com.docker.compose.service"
+    environment:
+      - TZ=America/Denver
+    volumes:
+      - /home/hughboi/bind9/config:/etc/bind:rw
+      - cache:/var/cache/bind
+    network_mode: "host"
+
+
+  # Prometheus metrics for bind9 (queries, cache hits, SERVFAILs, per view), scraped by the Talos
+  # cluster's Prometheus at 10.10.10.8:9119. Reads bind9's loopback statistics channel (8053).
+  bind-exporter:
+    container_name: bind-exporter
+    image: prometheuscommunity/bind-exporter:v0.8.0
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    user: "65534:65534"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - --bind.stats-url=http://127.0.0.1:8053/
+      # No "tasks": BIND 9.20 removed that statistics group (/json/v1/tasks is a 404), and a group
+      # that fails makes the exporter report bind_up 0 for everything.
+      - --bind.stats-groups=server,view
+      - --web.listen-address=10.10.10.8:9119
+    depends_on:
+      - bind9
+    network_mode: "host"
+
+
+  # Unbound sidecar (unbound.conf): BIND9 forwards outside names to 127.0.0.1:5335; Unbound sends
+  # them to Quad9 over DNS-over-TLS on a reused connection and validates DNSSEC. Loopback only.
+  unbound:
+    container_name: bind9-unbound
+    image: mvance/unbound:1.22.0
+    restart: unless-stopped
+    network_mode: "host"
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        tag: "{{.Name}}"
+        labels: "com.docker.compose.project,com.docker.compose.service"
+    volumes:
+      - ./unbound.conf:/opt/unbound/etc/unbound/unbound.conf:ro
+      # root.key (DNSSEC trust anchor, created and kept current by the image) + control socket
+      - unbound-var:/opt/unbound/etc/unbound/var
+    healthcheck:
+      test: ["CMD", "drill", "@127.0.0.1", "-p", "5335", "cloudflare.com"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  cache:
+    name: bind9_cache
+  unbound-var:
+    name: bind9_unbound-var

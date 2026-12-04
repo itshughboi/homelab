@@ -1,0 +1,28 @@
+apiVersion: v1alpha1
+kind: HostnameConfig
+$patch: delete
+---
+apiVersion: v1alpha1
+kind: HostnameConfig
+hostname: cp3
+---
+# Stable interface name, keyed on MAC (same pattern as bare metal inventory).
+apiVersion: v1alpha1
+kind: LinkAliasConfig
+name: net0
+selector:
+  match: mac(link.permanent_addr) == "bc:24:11:00:09:03"
+---
+apiVersion: v1alpha1
+kind: LinkConfig
+name: net0
+addresses:
+  - address: 10.10.30.53/24
+routes:
+  - gateway: 10.10.30.254
+---
+# Kubernetes API VIP, held by one control plane at a time.
+apiVersion: v1alpha1
+kind: Layer2VIPConfig
+name: 10.10.30.50
+link: net0

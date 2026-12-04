@@ -1,0 +1,114 @@
+---
+# The web interface of every Proxmox host and of PBS also answers on the normal HTTPS port, so
+# https://pve-srv-2.hughboi.cc and https://pbs.hughboi.cc work as typed.
+#
+# Proxmox only listens on 8006 and PBS on 8007, and neither can be told to use 443. So each host
+# forwards its own port 443 to that port with one firewall rule of its own. Nothing else is
+# involved (no reverse proxy, no other machine): when the host is up, the forward is up, and the
+# original address with :8006 / :8007 keeps working whatever happens to the forward.
+#
+# How: a table of its own in nftables (inet ui_port_443), loaded by a small systemd unit at boot.
+# It does not touch nftables.service or /etc/nftables.conf (those replace the whole ruleset, which
+# would wipe Proxmox's own firewall rules), and the rule only matches packets addressed to the
+# host itself ("fib daddr type local"), never traffic of the VMs passing through its bridges.
+#
+#   cd ansible
+#   ansible-playbook playbooks/proxmox/ui-port-443/main.yaml -l pbs      # one host first
+#   ansible-playbook playbooks/proxmox/ui-port-443/main.yaml
+# Undo on a host: systemctl disable --now ui-port-443.service
+- name: Web interface on port 443 as well
+  hosts: proxmox:backup_servers
+  gather_facts: false
+  become: false
+  vars:
+    ansible_become: false
+    ui_port: "{{ 8007 if 'backup_servers' in group_names else 8006 }}"
+
+  tasks:
+    - name: The nft command is there
+      ansible.builtin.apt:
+        name: nftables
+        state: present
+        update_cache: true
+        cache_valid_time: 86400
+
+    - name: The rule
+      ansible.builtin.copy:
+        dest: /etc/ui-port-443.nft
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by ansible/playbooks/proxmox/ui-port-443. Loaded by ui-port-443.service.
+          # The first two lines make loading it twice harmless: create the table if it is not
+          # there, delete it, then define it fresh.
+          table inet ui_port_443
+          delete table inet ui_port_443
+          table inet ui_port_443 {
+            chain prerouting {
+              type nat hook prerouting priority dstnat; policy accept;
+              fib daddr type local tcp dport 443 redirect to :{{ ui_port }}
+            }
+          }
+        validate: /usr/sbin/nft -c -f %s
+      register: rule
+
+    - name: The unit that loads it at boot
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/ui-port-443.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by ansible/playbooks/proxmox/ui-port-443
+          [Unit]
+          Description=Forward port 443 to the web interface on {{ ui_port }}
+          After=network.target
+
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/usr/sbin/nft -f /etc/ui-port-443.nft
+          ExecReload=/usr/sbin/nft -f /etc/ui-port-443.nft
+          ExecStop=/usr/sbin/nft delete table inet ui_port_443
+
+          [Install]
+          WantedBy=multi-user.target
+      register: unit
+
+    - name: Enabled and loaded
+      ansible.builtin.systemd:
+        name: ui-port-443.service
+        enabled: true
+        state: "{{ 'restarted' if (rule is changed or unit is changed) else 'started' }}"
+        daemon_reload: true
+      when: not ansible_check_mode
+
+    # Asked from where Ansible runs, the way a browser would: through the network, on 443.
+    - name: The interface answers on 443
+      ansible.builtin.uri:
+        url: "https://{{ ansible_host }}/"
+        validate_certs: false
+        status_code: 200
+        timeout: 10
+      delegate_to: localhost
+      become: false
+      vars:
+        ansible_become: false
+      register: answer
+      retries: 3
+      delay: 2
+      until: answer.status == 200
+      when: not ansible_check_mode
+
+    - name: And still on its own port
+      ansible.builtin.uri:
+        url: "https://{{ ansible_host }}:{{ ui_port }}/"
+        validate_certs: false
+        status_code: 200
+        timeout: 10
+      delegate_to: localhost
+      become: false
+      vars:
+        ansible_become: false
+      when: not ansible_check_mode

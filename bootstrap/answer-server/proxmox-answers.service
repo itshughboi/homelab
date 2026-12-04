@@ -1,0 +1,43 @@
+# Proxmox answer server, run ON pve-srv-1 only while installing nodes (README.md, "Run it on
+# pve-srv-1"). Needs nothing but pve-srv-1 itself: python3 ships with Proxmox, and the answer
+# files are read from the repo checkout on its disk. No Docker, no other VM, no DNS.
+#
+# On demand only: there is deliberately no [Install] section, so `systemctl enable` refuses it
+# and it can never start on boot. It serves root password hashes and SSH keys, so it should only
+# be up during an install session.
+#
+#   systemctl link /root/homelab/bootstrap/answer-server/proxmox-answers.service   # once
+#   systemctl start proxmox-answers   /   systemctl stop proxmox-answers
+#   journalctl -fu proxmox-answers    # every request, the MACs it saw, which node it matched
+
+[Unit]
+Description=Proxmox auto-install answer server (on demand, during node installs)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=ANSWERS_DIR=/root/homelab/bootstrap/answers
+# The management IP only, matching the URL baked into the install stick
+Environment=LISTEN_ADDR=10.10.10.1
+Environment=LISTEN_PORT=8000
+# Decrypts answers/root-password-hash.age (made with bootstrap/set-root-password.sh)
+Environment=AGE_KEY_FILE=/root/.config/age/bootstrap.key
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -I -B /root/homelab/bootstrap/answer-server/answer_server.py
+Restart=on-failure
+
+# It only reads files and answers HTTP: take away everything else.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes

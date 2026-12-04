@@ -1,0 +1,41 @@
+# Where each Docker service runs, and how a merge to main deploys it.
+# Read by scripts/deploy-on-merge.sh (the deploy-docker workflow). Every service directory under
+# apps/docker/ (except _sunset/) must have a line here, or the workflow fails and says so.
+#
+# mode:
+#   sops    Semaphore template sops-deploy, Limit = host (decrypts .env.sops / *.sops)
+#   plain   sops-deploy with allow_no_secrets=true (the service has no secrets at all)
+#   bind9   Semaphore template bind9-deploy (sandbox test, verify, auto-rollback)
+#   manual  never deployed automatically; the workflow prints why and what to run instead
+#
+# service          host       mode    note (shown for manual)
+adguard            dock-prod  manual  DNS for the whole LAN (AdGuard + Unbound): needs a checked rollout like bind9-deploy, not yet written. Pull + docker compose up -d on dock-prod, then check dig @10.10.10.10 and proto.on.quad9.net
+alloy-athena       athena     plain
+bind9              athena     bind9
+docs               dock-prod  plain
+ezbookkeeping      dock-prod  sops
+fasten-health      dock-prod  sops
+filebrowser-quantum dock-prod sops
+freshrss           dock-prod  plain
+gitea              athena     manual  the Gitea runner is part of this stack: CI would stop itself mid-deploy. Run sops-deploy (Limit athena) from Semaphore
+grimmory           dock-prod  sops
+hoarder            dock-prod  sops
+homepage           dock-prod  sops
+immich/eros        dock-prod  sops
+immich/home        dock-prod  sops
+jellyfin           dock-prod  sops
+mealie             dock-prod  sops
+ntfy               dock-prod  plain
+paperless-ngx      dock-prod  sops
+pinchflat          dock-prod  plain
+pocket-id          dock-prod  sops
+promgraftail       dock-prod  sops
+restic             dock-prod  sops
+romm               dock-prod  sops
+searxng            dock-prod  sops
+semaphore          athena     manual  Semaphore would restart under its own deploy task. Pull + scripts/sops-run.sh semaphore up -d on Athena
+syncthing          dock-prod  plain
+traefik            dock-prod  sops
+tube-archivist     dock-prod  sops
+unifi              dock-prod  sops
+vaultwarden        dock-prod  sops

@@ -1,0 +1,48 @@
+# mealie on Talos: the manifests in this folder plus the patches below.
+# Plain kustomize (Argo CD compatible). Build: kubectl kustomize .
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: mealie            # = the folder name = Argo CD's destination namespace
+resources:
+  - deployment.yaml
+  - ingressroute.yaml
+  - namespace.yaml
+  - pvc.yaml
+  - service.yaml
+patches:
+  # App URLs point at the lab hostname
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: mealie
+        namespace: mealie
+      spec:
+        template:
+          spec:
+            containers:
+              - name: mealie
+                env:
+                  - name: BASE_URL
+                    value: https://mealie.talos.hughboi.cc
+  # Live Docker hostname under .talos.hughboi.cc; Traefik's default (lab CA) cert
+  - target: {kind: IngressRoute, name: mealie}
+    patch: |-
+      - op: replace
+        path: /spec/routes/0/match
+        value: Host(`mealie.talos.hughboi.cc`)
+      - op: replace
+        path: /spec/tls
+        value: {}
+  # Default for every workload: no legacy service-link env vars (FOO_PORT=tcp://...). Apps here
+  # reach each other by DNS, and several read <APP>_PORT as their own setting and crash.
+  - target: {kind: Deployment}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/enableServiceLinks
+        value: false
+generators:
+  - ksops.yaml
+# Default-deny ingress + the allows every app needs (traefik, monitoring, homepage, own namespace)
+components:
+  - ../../components/default-deny-ingress

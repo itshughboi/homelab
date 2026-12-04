@@ -1,0 +1,24 @@
+---
+# Writes today's date for one secret into /var/lib/homelab/rotated.tsv on Athena. The hourly drift
+# check (scripts/config-drift.sh, via scripts/secret-rotation.sh) takes the later of that date and
+# the one in docs/5-security/rotation.tsv, so a secret a playbook replaced by itself counts as
+# replaced without a commit, and Athena needs no right to push to git.
+# Included by the playbooks that replace a secret on their own (proxmox/pbs-storage, proxmox/sso,
+# backup/pbs-sso), in a last play on the group mgmt, after every other play went through.
+#   vars: rotation_secret  the name in rotation.tsv
+#         rotation_done    true when the secret was replaced everywhere in this run
+- name: The folder for the dates
+  ansible.builtin.file:
+    path: /var/lib/homelab
+    state: directory
+    mode: "0755"
+  when: rotation_done | bool
+
+- name: Today's date for {{ rotation_secret }}
+  ansible.builtin.lineinfile:
+    path: /var/lib/homelab/rotated.tsv
+    create: true
+    mode: "0644"
+    regexp: '^{{ rotation_secret | regex_escape }}\t'
+    line: "{{ rotation_secret }}\t{{ now(utc=true).strftime('%Y-%m-%d') }}"
+  when: rotation_done | bool

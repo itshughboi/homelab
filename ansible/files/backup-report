@@ -1,0 +1,60 @@
+#!/bin/sh
+# backup-report: the one way every backup job reports its result. Managed by Ansible
+# (ansible/files/backup-report, installed by ansible/playbooks/ubuntu/backup-report).
+#
+#   backup-report <name> ok   <max_age_seconds> [detail]
+#   backup-report <name> fail <max_age_seconds> [detail]
+#
+# 1. Writes Prometheus metrics for node_exporter's textfile collector, so the central Prometheus
+#    (apps/docker/promgraftail, rules/backups.yaml) alerts if the backup fails, goes stale (no
+#    success within max_age) or stops reporting at all. Those alerts are critical and repeat
+#    every 6 hours until fixed (ntfy + Discord).
+#      homelab_backup_last_success_timestamp_seconds{backup="<name>"}
+#      homelab_backup_last_run_timestamp_seconds{backup="<name>"}
+#      homelab_backup_last_run_ok{backup="<name>"}           1 or 0
+#      homelab_backup_max_age_seconds{backup="<name>"}
+# 2. On "fail", also sends an urgent ntfy right away (doesn't wait for Prometheus), to the app's
+#    own topic: https://ntfy.hughboi.cc/<name>, or <NTFY_TOPIC> if set (e.g. NTFY_TOPIC=restic
+#    for restic-dock-prod). Never the shared "homelab" topic.
+#
+# The metrics file must be writable by the job's user: the playbook that installs a job creates
+# /var/lib/prometheus/node-exporter/backup_<name>.prom owned by that user.
+set -u
+name=$1 status=$2 max_age=$3 detail=${4:-}
+dir=/var/lib/prometheus/node-exporter
+f=$dir/backup_$name.prom
+now=$(date +%s)
+conf=/etc/backup-report.conf   # NTFY_BASE=https://ntfy.hughboi.cc
+NTFY_BASE=
+[ -r "$conf" ] && . "$conf"
+topic=${NTFY_TOPIC:-$name}
+
+prev=$(awk '/^homelab_backup_last_success_timestamp_seconds/ {print $2}' "$f" 2>/dev/null)
+if [ "$status" = ok ]; then last=$now ok=1; else last=${prev:-0} ok=0; fi
+
+# Written in place (not via a temp file + rename): the job user owns the file, not the folder.
+cat > "$f" <<PROM
+# HELP homelab_backup_last_success_timestamp_seconds Unix time of the last successful run.
+# TYPE homelab_backup_last_success_timestamp_seconds gauge
+homelab_backup_last_success_timestamp_seconds{backup="$name"} $last
+# HELP homelab_backup_last_run_timestamp_seconds Unix time of the last run, successful or not.
+# TYPE homelab_backup_last_run_timestamp_seconds gauge
+homelab_backup_last_run_timestamp_seconds{backup="$name"} $now
+# HELP homelab_backup_last_run_ok 1 if the last run succeeded, 0 if it failed.
+# TYPE homelab_backup_last_run_ok gauge
+homelab_backup_last_run_ok{backup="$name"} $ok
+# HELP homelab_backup_max_age_seconds Alert when the last success is older than this.
+# TYPE homelab_backup_max_age_seconds gauge
+homelab_backup_max_age_seconds{backup="$name"} $max_age
+PROM
+# node_exporter (its own user) must read it, whatever the job's umask was
+chmod 0644 "$f" 2>/dev/null || true
+
+if [ "$status" != ok ] && [ -n "$NTFY_BASE" ]; then
+  curl -fsS -m 15 --retry 3 -o /dev/null \
+    -H "Title: BACKUP FAILED: $name on $(hostname)" \
+    -H "Priority: urgent" -H "Tags: rotating_light,floppy_disk" \
+    -d "${detail:-see journalctl on $(hostname)}" "$NTFY_BASE/$topic" \
+    || echo "backup-report: ntfy failed" >&2
+fi
+echo "backup-report: $name $status"

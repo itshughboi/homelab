@@ -1,0 +1,40 @@
+# Descheduler: Kubernetes never moves a running pod on its own (placement is decided once, at
+# creation). After a drain/maintenance the returning node stays empty. The descheduler runs
+# periodically, evicts pods that policy says belong elsewhere (respecting PDBs), and the
+# scheduler places them again. Each move restarts the pod, so it is deliberately conservative.
+kind: CronJob
+schedule: "*/15 * * * *"
+
+deschedulerPolicy:
+  maxNoOfPodsToEvictPerNode: 5          # at most 5 moves per node per run
+  metricsProviders:
+    - source: KubernetesMetrics         # metrics-server: balance on real usage, not requests
+  profiles:
+    - name: default
+      pluginConfig:
+        - name: DefaultEvictor
+          args:
+            # The chart default also protects "PodsWithPVC". That protects node-local volumes;
+            # Longhorn volumes are network-attached and reattach on any node, so PVC pods may move.
+            podProtections:
+              defaultDisabled:
+                - PodsWithLocalStorage
+            nodeFit: true                # only evict if the pod fits somewhere else
+        - name: RemoveDuplicates
+        - name: RemovePodsViolatingTopologySpreadConstraint
+        - name: LowNodeUtilization
+          args:
+            metricsUtilization:
+              source: KubernetesMetrics
+            thresholds:                  # under-utilised below these (% of allocatable)
+              cpu: 20
+              memory: 40
+            targetThresholds:            # over-utilised above these
+              cpu: 60
+              memory: 70
+      plugins:
+        balance:
+          enabled:
+            - RemoveDuplicates
+            - RemovePodsViolatingTopologySpreadConstraint
+            - LowNodeUtilization

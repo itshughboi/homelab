@@ -1,0 +1,13 @@
+# Grafana Alloy: pod logs (via the Kubernetes API) + Kubernetes events -> Loki.
+# Config lives in config.alloy, shipped as the alloy-config ConfigMap by platform/kustomization.yaml
+# (Alloy's config-reloader picks up changes; no Helm --set-file needed under GitOps).
+alloy:
+  configMap:
+    create: false
+    name: alloy-config
+    key: config.alloy
+controller:
+  type: deployment   # single instance: log collection via the Kubernetes API needs no per-node agent
+  replicas: 1
+serviceMonitor:
+  enabled: true

@@ -1,0 +1,211 @@
+---
+# Tailscale on every Proxmox host, so each one is reachable over the tailnet on its own
+# (break-glass access if the subnet-router VM, tailscale-gateway, or the LAN routing is down).
+# The hosts only JOIN the tailnet: they don't advertise or accept routes, and they don't take
+# Tailscale's DNS. A LAN host that accepts the gateway's 10.10.x.x routes sends its own LAN
+# traffic into the tunnel, so --accept-routes stays off.
+#
+# Also fixes the package repo: pve-srv-1's old tailscale.list was a commented-out bullseye line,
+# so Tailscale there never updated. This writes the trixie repo as a deb822 file.
+#
+#   cd ansible
+#   ansible-playbook playbooks/proxmox/tailscale/main.yaml --check --diff
+#   ansible-playbook playbooks/proxmox/tailscale/main.yaml -l pve-srv-2,pve-srv-3
+#
+# Joining (hosts not logged in yet) needs no human: the playbook decrypts the Tailscale OAuth
+# client secret from tailscale-oauth.sops.yaml (next to this file, homelab + Mac age keys) on the
+# controller and uses it as the auth key with --advertise-tags=tag:proxmox. Tailscale then mints
+# a one-time key itself. Tagged devices never hit key expiry (no more silently dropped hosts).
+# Setup once: docs/5-security/Tailscale.md ("Joining without a person") (tagOwners entry + OAuth client, scope auth_keys).
+# A host that is on the tailnet under a person's login (joined by hand, no tag) is left alone
+# unless you ask: -e ts_retag=true logs it out and joins it again with the OAuth client, tagged.
+# It gets a new tailnet address, and the playbook stops between the two steps so the old device
+# entry can be removed in the admin console (otherwise the new one is named <host>-1). One host
+# at a time:
+#   ansible-playbook playbooks/proxmox/tailscale/main.yaml -l pve-srv-4 -e ts_retag=true
+# Fallback without the OAuth file: TS_AUTHKEY=tskey-auth-... ansible-playbook ... (env var, so
+# it isn't in shell history as an argument and Semaphore can run the playbook unattended).
+# On the node the key goes to a root-only file for `tailscale up`, deleted straight after.
+- name: Tailscale on the Proxmox hosts
+  hosts: proxmox
+  gather_facts: true
+  vars:
+    tailscale_authkey: "{{ lookup('ansible.builtin.env', 'TS_AUTHKEY') }}"
+    ts_tag: tag:proxmox
+    ts_oauth_file: "{{ playbook_dir }}/tailscale-oauth.sops.yaml"
+    ts_retag: false   # true: re-join a host that is on the tailnet without the tag (see the top)
+
+  tasks:
+    - name: Repo signing key
+      ansible.builtin.get_url:
+        url: "https://pkgs.tailscale.com/stable/debian/{{ ansible_facts.distribution_release }}.noarmor.gpg"
+        dest: /usr/share/keyrings/tailscale-archive-keyring.gpg
+        mode: "0644"
+
+    - name: Remove the old one-line repo file
+      ansible.builtin.file:
+        path: /etc/apt/sources.list.d/tailscale.list
+        state: absent
+
+    - name: Repo (deb822)
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/tailscale.sources
+        mode: "0644"
+        content: |
+          Types: deb
+          URIs: https://pkgs.tailscale.com/stable/debian
+          Suites: {{ ansible_facts.distribution_release }}
+          Components: main
+          Signed-By: /usr/share/keyrings/tailscale-archive-keyring.gpg
+
+    - name: Install (or update) Tailscale
+      ansible.builtin.apt:
+        name: tailscale
+        state: latest  # noqa package-latest  # stay current with the tailnet
+        update_cache: true
+      # In --check the repo isn't really added, so a host without Tailscale can't find it yet.
+      ignore_errors: "{{ ansible_check_mode }}"
+
+    - name: tailscaled running and enabled at boot
+      ansible.builtin.service:
+        name: tailscaled
+        state: started
+        enabled: true
+
+    - name: Logged in?
+      ansible.builtin.command: tailscale status --json
+      register: ts_status
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Work out the login state
+      ansible.builtin.set_fact:
+        ts_running: "{{ (ts_status.stdout | default('{}') | from_json).BackendState | default('') == 'Running' }}"
+        ts_tagged: "{{ ts_tag in (((ts_status.stdout | default('{}') | from_json).Self | default({})).Tags | default([], true)) }}"
+
+    # Join when the host is not on the tailnet, or (only with ts_retag=true) when it is on it
+    # without the tag.
+    - name: Does this host need to join?
+      ansible.builtin.set_fact:
+        ts_rejoin: "{{ (ts_retag | bool) and (ts_running | bool) and not (ts_tagged | bool) }}"
+
+    - name: Does this host need to join? (result)
+      ansible.builtin.set_fact:
+        ts_needs_join: "{{ not (ts_running | bool) or (ts_rejoin | bool) }}"
+
+    - name: On the tailnet without the tag
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} is on the tailnet without {{ ts_tag }} (joined by hand). Left as it is; -e ts_retag=true re-joins it tagged."
+      when: (ts_running | bool) and not (ts_tagged | bool) and not (ts_retag | bool)
+
+    - name: Is the OAuth client file there?
+      ansible.builtin.stat:
+        path: "{{ ts_oauth_file }}"
+      delegate_to: localhost
+      become: false
+      register: ts_oauth_stat
+
+    # Only for a host that needs to join, and no key came in through TS_AUTHKEY. Decrypted on the
+    # controller (Athena/Semaphore or the Mac, which have the age keys), never logged. Per host, not
+    # run_once (ansible-lint production profile); hosts already on the tailnet skip it.
+    - name: OAuth client secret (sops, controller only)
+      ansible.builtin.command: sops -d --extract '["tailscale_oauth_client_secret"]' {{ ts_oauth_file | quote }}
+      delegate_to: localhost
+      become: false
+      register: ts_oauth
+      no_log: true
+      changed_when: false
+      check_mode: false
+      when:
+        - tailscale_authkey | length == 0
+        - ts_oauth_stat.stat.exists
+        - ts_needs_join | bool
+
+    # An OAuth client secret works as an auth key when the device advertises a tag the client
+    # owns; ephemeral=false keeps the node after it goes offline, preauthorized skips approval.
+    - name: Pick the join key
+      ansible.builtin.set_fact:
+        ts_join_key: >-
+          {{ tailscale_authkey if tailscale_authkey | length > 0
+             else (ts_oauth.stdout ~ '?ephemeral=false&preauthorized=true') if (ts_oauth.stdout | default('')) | length > 0
+             else '' }}
+        ts_join_tags: "{{ '' if tailscale_authkey | length > 0 else '--advertise-tags=' ~ ts_tag }}"
+      no_log: true
+
+    - name: Not logged in and no way to join
+      ansible.builtin.fail:
+        msg: >-
+          {{ inventory_hostname }} isn't on the tailnet and there's no join key: add
+          {{ ts_oauth_file | basename }} (docs/5-security/Tailscale.md) or run with TS_AUTHKEY=...
+      when: ts_needs_join and ts_join_key | length == 0 and not ansible_check_mode
+
+    # Checked before anything is logged out: a re-join must end up tagged.
+    - name: Re-tagging needs the OAuth client
+      ansible.builtin.fail:
+        msg: "ts_retag=true joins with the OAuth client file (it is what gives the tag). Run without TS_AUTHKEY."
+      when: ts_rejoin and ts_join_tags | length == 0
+
+    - name: Join the tailnet
+      when: ts_needs_join and ts_join_key | length > 0
+      block:
+        - name: Log out of the personal login (re-tag only)
+          ansible.builtin.command: tailscale logout
+          changed_when: true
+          when: ts_rejoin
+
+        - name: Remove the old device entry (re-tag only)
+          ansible.builtin.pause:
+            prompt: >-
+              {{ inventory_hostname }} is logged out. In the Tailscale admin console -> Machines,
+              remove the old "{{ inventory_hostname }}" entry now (… -> Remove), then press Enter
+              to join it again as {{ ts_tag }}
+          when: ts_rejoin and not ansible_check_mode
+
+        - name: Auth key to a root-only file (so it's not on the command line)
+          ansible.builtin.copy:
+            dest: /root/.tailscale-authkey
+            content: "{{ ts_join_key }}"
+            mode: "0600"
+          no_log: true
+
+        - name: tailscale up
+          ansible.builtin.command: >-
+            tailscale up --auth-key=file:/root/.tailscale-authkey {{ ts_join_tags }}
+            --hostname={{ inventory_hostname }} --accept-routes=false --accept-dns=false
+          changed_when: true
+      always:
+        - name: Delete the auth key file
+          ansible.builtin.file:
+            path: /root/.tailscale-authkey
+            state: absent
+
+    - name: No routes, no Tailscale DNS (also on hosts that joined by hand)
+      ansible.builtin.command: tailscale set --accept-routes=false --accept-dns=false
+      changed_when: false
+      when: ts_running or ts_join_key | length > 0
+
+    - name: Tags after the run
+      ansible.builtin.command: tailscale status --json
+      register: ts_after
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: A host that joined through the OAuth client must carry the tag
+      ansible.builtin.assert:
+        that: ts_tag in (((ts_after.stdout | default('{}') | from_json).Self | default({})).Tags | default([], true))
+        fail_msg: "{{ inventory_hostname }} joined but does not show {{ ts_tag }}: look at it in the admin console"
+        quiet: true
+      when: ts_needs_join and ts_join_tags | length > 0 and not ansible_check_mode
+
+    - name: Tailnet address
+      ansible.builtin.command: tailscale ip -4
+      register: ts_ip
+      changed_when: false
+      check_mode: false
+      failed_when: false
+
+    - name: Show it
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }}: {{ ts_ip.stdout | default('not on the tailnet yet') }}"

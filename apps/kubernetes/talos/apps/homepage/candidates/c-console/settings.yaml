@@ -1,0 +1,64 @@
+# Talos lab dashboard settings. The look (background, node tiles, hover bubbles, one dot per card)
+# is in custom.css; this file holds Homepage's own options and the group layout.
+title: Talos Lab
+
+# No background image: a full-screen 4K photo plus a blur filter was the slowest thing on the page
+# to paint. custom.css draws a gradient instead.
+theme: dark
+color: slate
+headerStyle: clean
+hideVersion: true
+useEqualHeights: true
+# statusStyle: default = response time as text (Console variant)
+# true = render every card's CPU/memory; custom.css hides them and shows them as a hover bubble
+showStats: true
+hideErrors: true
+# Opening a service replaces nothing: new tab
+target: _blank
+
+# Type anywhere on the page to search services (names and descriptions); Enter on no match
+# searches SearXNG
+quicklaunch:
+  searchDescriptions: true
+  provider: custom
+  url: https://search.talos.hughboi.cc/search?q=
+  target: _blank
+
+# The Longhorn info widget (widgets.yaml) reads its URL from here, not from the widget itself
+providers:
+  longhorn:
+    url: http://longhorn-frontend.longhorn-system.svc.cluster.local
+
+# Wide screen:
+#   Proxmox row (4 hosts) / Storage row (Longhorn, TrueNAS, Synology, PBS)
+#   Kubernetes | Infrastructure | Monitoring | Personal
+#   Media | Home & Automation
+layout:
+  # Hardware first, as full-width rows (4 tiles side by side, stats always visible), then the
+  # app groups as columns.
+  Proxmox:
+    style: row
+    columns: 4
+    icon: mdi-server
+  Storage:
+    style: row
+    columns: 4
+    icon: mdi-database-outline
+  Kubernetes:
+    style: column
+    icon: mdi-kubernetes
+  Infrastructure:
+    style: column
+    icon: mdi-lan
+  Monitoring:
+    style: column
+    icon: mdi-chart-line
+  Personal:
+    style: column
+    icon: mdi-account-outline
+  Media:
+    style: column
+    icon: mdi-play-box-multiple-outline
+  Home & Automation:
+    style: column
+    icon: mdi-home-automation

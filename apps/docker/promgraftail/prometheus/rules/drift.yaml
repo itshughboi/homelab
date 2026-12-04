@@ -1,0 +1,41 @@
+# Live configuration vs git. scripts/config-drift.sh runs hourly on Athena
+# (ansible/playbooks/ubuntu/config-drift) and reports, per check, whether the live UniFi, Tailscale,
+# DNS records, Proxmox backup jobs and PBS jobs still match the files in git.
+# homelab_config_drift: 0 in sync, 1 drift, 2 the check could not run.
+groups:
+  - name: drift
+    rules:
+      # Two hours: a change applied from a branch is drift until its PR is merged.
+      - alert: ConfigDrift
+        expr: homelab_config_drift == 1
+        for: 2h
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Live {{ $labels.check }} no longer matches git'
+          description: 'Someone changed it outside git, or a change in git was never applied. On Athena: cd ~/homelab && scripts/config-drift.sh shows the difference. Then apply git, or take the live change into git with a PR (ansible/playbooks/ubuntu/config-drift/README.md).'
+      - alert: ConfigDriftCheckFailing
+        expr: homelab_config_drift == 2
+        for: 3h
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The drift check for {{ $labels.check }} cannot run'
+          description: 'Its read-only login failed or the service it asks is unreachable, so drift there would go unnoticed. On Athena: journalctl -u config-drift.service -n 40.'
+      - alert: ConfigDriftCheckStale
+        expr: time() - homelab_config_drift_last_run_timestamp_seconds > 3 * 3600
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The config drift check on {{ $labels.instance }} has not run for {{ $value | humanizeDuration }}'
+          description: 'The hourly timer stopped: systemctl status config-drift.timer on Athena.'
+      # Secrets on a schedule (docs/5-security/rotation.tsv), read by the same hourly run.
+      - alert: SecretRotationDue
+        expr: homelab_secret_rotation_days_left < 14
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Secret {{ $labels.secret }}: replace it within {{ $value }} days (negative = overdue)'
+          description: 'How: the line for it in docs/5-security/rotation.tsv. After replacing it: scripts/secret-rotation.sh done {{ $labels.secret }}, commit, merge.'

@@ -1,0 +1,202 @@
+---
+# Log in to PBS with Pocket ID (realm "Pocket"), the same as on Proxmox VE.
+#
+# What it does, each step only if it is still missing:
+#   1. Pocket ID: an OIDC client "Proxmox Backup Server" that only the group "admin" may use, with
+#      the addresses a login can start from (https://pbs.hughboi.cc with and without :8007).
+#   2. PBS: the realm Pocket with that client's ID and a fresh secret. The secret goes from
+#      Pocket ID to PBS through Ansible's memory and stdin: never logged, never on a command line
+#      here, not in git.
+#   3. PBS: the user Hughboi@Pocket with the role Admin (the name Pocket ID sends as "username").
+# root@pam stays as it is: the emergency login for when Pocket ID is down.
+#
+# The Pocket ID API key comes from ansible/playbooks/proxmox/baseline-secrets.sops.yaml
+# (scripts/proxmox-secrets.sh), decrypted on the controller; POCKET_ID_API_KEY in the environment
+# overrides it.
+#   cd ansible
+#   ansible-playbook playbooks/backup/pbs-sso/main.yaml
+# A new secret is only made when the realm does not exist yet, or on request:  -e rotate=true
+# After a new secret, the last play writes the date on Athena (proxmox/tasks/record-rotation.yaml,
+# sso-pbs), so the quarterly rotation in .gitea/workflows/scheduled.yaml needs no commit.
+# Then: open https://pbs.hughboi.cc, choose realm Pocket, log in with the passkey.
+- name: Pocket ID login for PBS
+  hosts: backup_servers
+  gather_facts: false
+  become: false
+  vars:
+    ansible_become: false
+    pocket_url: https://pocket.hughboi.cc
+    pocket_api_key: "{{ lookup('ansible.builtin.env', 'POCKET_ID_API_KEY') or (api_key_sops.stdout | default('') | trim) }}"
+    baseline_secrets: "{{ playbook_dir }}/../../proxmox/baseline-secrets.sops.yaml"
+    pocket_group: admin
+    client_name: Proxmox Backup Server
+    client_callbacks: ["https://pbs.hughboi.cc", "https://pbs.hughboi.cc:8007"]
+    pbs_realm: Pocket
+    pbs_admin: Hughboi@Pocket
+    rotate: false
+    api_headers:
+      X-API-KEY: "{{ pocket_api_key }}"
+
+  tasks:
+    - name: The Pocket ID API key (SOPS, on the controller)
+      ansible.builtin.command: sops -d --extract '["pocket_id_api_key"]' {{ baseline_secrets | quote }}
+      delegate_to: localhost
+      register: api_key_sops
+      changed_when: false
+      check_mode: false
+      no_log: true
+      when: lookup('ansible.builtin.env', 'POCKET_ID_API_KEY') | length == 0
+
+    - name: The Pocket ID API key is there
+      ansible.builtin.assert:
+        that: pocket_api_key | length > 10
+        fail_msg: "no Pocket ID API key: pocket_id_api_key in {{ baseline_secrets }} (scripts/proxmox-secrets.sh), or POCKET_ID_API_KEY"
+        quiet: true
+
+    - name: Realms on PBS
+      ansible.builtin.command: proxmox-backup-manager openid list --output-format json
+      register: realms
+      changed_when: false
+      check_mode: false
+
+    - name: Is the realm there
+      ansible.builtin.set_fact:
+        realm_exists: "{{ pbs_realm in (realms.stdout | from_json | map(attribute='realm') | list) }}"
+
+    - name: Pocket ID groups
+      ansible.builtin.uri:
+        url: "{{ pocket_url }}/api/user-groups"
+        headers: "{{ api_headers }}"
+        return_content: true
+      delegate_to: localhost
+      register: groups_r
+      check_mode: false
+
+    - name: Pocket ID clients
+      ansible.builtin.uri:
+        url: "{{ pocket_url }}/api/oidc/clients?pagination%5Blimit%5D=100"
+        headers: "{{ api_headers }}"
+        return_content: true
+      delegate_to: localhost
+      register: clients_r
+      check_mode: false
+
+    - name: Pick out the group and the client
+      ansible.builtin.set_fact:
+        group_id: "{{ ((groups_r.json.data if groups_r.json is mapping else groups_r.json) | selectattr('name', 'equalto', pocket_group) | map(attribute='id') | list | first) }}"
+        client_id: "{{ ((clients_r.json.data if clients_r.json is mapping else clients_r.json) | selectattr('name', 'equalto', client_name) | map(attribute='id') | list | first | default('')) }}"
+
+    - name: Create the client
+      when: client_id | length == 0
+      block:
+        - name: Create it
+          ansible.builtin.uri:
+            url: "{{ pocket_url }}/api/oidc/clients"
+            method: POST
+            headers: "{{ api_headers }}"
+            body_format: json
+            body:
+              name: "{{ client_name }}"
+              callbackURLs: "{{ client_callbacks }}"
+              logoutCallbackURLs: []
+              isPublic: false
+              pkceEnabled: false
+            status_code: [200, 201]
+            return_content: true
+          delegate_to: localhost
+          register: created
+
+        - name: Remember its ID
+          ansible.builtin.set_fact:
+            client_id: "{{ created.json.id }}"
+
+    # Outside the block on purpose, and on every run: inside it this task was skipped, because the
+    # block's condition (no client yet) is checked again for each task and is no longer true once
+    # the ID is remembered (first run, 2026-11-30: the client was open to every Pocket ID user).
+    - name: Only the group may use the client
+      ansible.builtin.uri:
+        url: "{{ pocket_url }}/api/oidc/clients/{{ client_id }}/allowed-user-groups"
+        method: PUT
+        headers: "{{ api_headers }}"
+        body_format: json
+        body:
+          userGroupIds: ["{{ group_id }}"]
+        status_code: [200, 201, 204]
+      delegate_to: localhost
+
+    - name: Realm with a fresh secret
+      when: (not (realm_exists | bool)) or (rotate | bool)
+      block:
+        - name: New client secret
+          ansible.builtin.uri:
+            url: "{{ pocket_url }}/api/oidc/clients/{{ client_id }}/secret"
+            method: POST
+            headers: "{{ api_headers }}"
+            status_code: [200, 201]
+            return_content: true
+          delegate_to: localhost
+          register: secret_r
+          no_log: true
+
+        # ID and secret arrive on stdin and are read into variables on PBS.
+        - name: Create or update the realm
+          ansible.builtin.shell: |
+            set -euo pipefail
+            read -r id; read -r key
+            if {{ (realm_exists | bool) | ternary('true', 'false') }}; then
+              proxmox-backup-manager openid update {{ pbs_realm }} --client-id "$id" --client-key "$key"
+            else
+              proxmox-backup-manager openid create {{ pbs_realm }} --issuer-url {{ pocket_url }} --client-id "$id" --client-key "$key" --username-claim username --autocreate true
+            fi
+          args:
+            executable: /bin/bash
+            stdin: "{{ client_id }}\n{{ secret_r.json.secret }}"
+          changed_when: true
+          no_log: true
+
+    - name: Users on PBS
+      ansible.builtin.command: proxmox-backup-manager user list --output-format json
+      register: users
+      changed_when: false
+      check_mode: false
+
+    - name: The admin user of the realm
+      ansible.builtin.command: proxmox-backup-manager user create {{ pbs_admin }} --comment "Pocket ID login (ansible/playbooks/backup/pbs-sso)"
+      changed_when: true
+      when: pbs_admin not in (users.stdout | from_json | map(attribute='userid') | list)
+
+    - name: Its permissions
+      ansible.builtin.command: proxmox-backup-manager acl list --output-format json
+      register: acls
+      changed_when: false
+      check_mode: false
+
+    - name: Admin on everything
+      ansible.builtin.command: proxmox-backup-manager acl update / Admin --auth-id {{ pbs_admin }}
+      changed_when: true
+      when: (acls.stdout | from_json | selectattr('ugid', 'equalto', pbs_admin) | selectattr('roleid', 'equalto', 'Admin') | list | length) == 0
+
+    - name: The realm as PBS has it (no secret in this)
+      ansible.builtin.command: proxmox-backup-manager openid list
+      register: realm_now
+      changed_when: false
+      check_mode: false
+
+    - name: Done
+      ansible.builtin.debug:
+        msg: "{{ realm_now.stdout_lines + ['Now open https://pbs.hughboi.cc, choose realm ' ~ pbs_realm ~ ' and log in with the passkey.'] }}"
+
+    - name: The new secret is in use
+      ansible.builtin.set_fact:
+        rotated_ok: "{{ ((not (realm_exists | bool)) or (rotate | bool)) and not ansible_check_mode }}"
+
+- name: Record the rotation (docs/5-security/rotation.tsv, sso-pbs)
+  hosts: mgmt
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Date on Athena, if PBS has a new secret
+      ansible.builtin.include_tasks: ../../proxmox/tasks/record-rotation.yaml
+      vars:
+        rotation_secret: sso-pbs
+        rotation_done: "{{ hostvars['pbs'].rotated_ok | default(false) | bool }}"

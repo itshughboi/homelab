@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Pocket ID snapshots on Athena (daily, pocket-id-snapshot-check.timer). Managed by
+# ansible/playbooks/docker/pocket-id-backup.
+# - keeps every snapshot from the last 2 days, then the first one of each day for 30 days
+# - test-restores the newest: unpacks it, integrity_check, counts users and OIDC clients
+# - fails (systemd shows it, journal says why) if the newest is older than 1 hour
+set -euo pipefail
+# Reports through backup-report as "pocket-id-check" (ntfy /pocket-id on failure; critical alert,
+# repeated every 6 h, if it fails or doesn't run for 26 h).
+export NTFY_TOPIC=pocket-id
+CHECK_MAX_AGE=$((26 * 3600))
+fail() { echo "$1"; backup-report pocket-id-check fail "$CHECK_MAX_AGE" "$1" >/dev/null; exit 1; }
+trap 'fail "line $LINENO: $BASH_COMMAND"' ERR
+DIR=/home/hughboi/backups/pocket-id
+cd "$DIR"
+now=$(date -u +%s)
+
+# prune
+declare -A first_of_day
+for f in $(ls -1 pocket-id-*.tar.gz 2>/dev/null | sort); do
+  d=${f:10:8}; [ -n "${first_of_day[$d]:-}" ] || first_of_day[$d]=$f
+done
+for f in pocket-id-*.tar.gz; do
+  [ -e "$f" ] || continue
+  age_days=$(( (now - $(stat -c %Y "$f")) / 86400 ))
+  d=${f:10:8}
+  if (( age_days >= 30 )) || { (( age_days >= 2 )) && [ "${first_of_day[$d]}" != "$f" ]; }; then rm -f -- "$f"; fi
+done
+
+# newest: fresh and restorable?
+newest=$(ls -1 pocket-id-*.tar.gz 2>/dev/null | sort | tail -1)
+[ -n "$newest" ] || fail "no snapshots in $DIR"
+age_min=$(( (now - $(stat -c %Y "$newest")) / 60 ))
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+tar -C "$work" -xzf "$newest"
+python3 - "$work"/pocket-id-*/pocket-id.db <<'PY'
+import sqlite3, sys
+db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+ok = db.execute("PRAGMA integrity_check").fetchone()[0]
+users = db.execute("SELECT count(*) FROM users").fetchone()[0]
+clients = db.execute("SELECT count(*) FROM oidc_clients").fetchone()[0]
+if ok != "ok" or users < 1:
+    sys.exit(f"restore test failed: integrity={ok} users={users}")
+print(f"restore test ok: {users} user(s), {clients} OIDC client(s)")
+PY
+echo "newest: $newest, ${age_min} min old; $(ls -1 pocket-id-*.tar.gz | wc -l) snapshots kept, $(du -sh . | cut -f1)"
+(( age_min <= 60 )) || fail "STALE: newest snapshot is ${age_min} min old"
+backup-report pocket-id-check ok "$CHECK_MAX_AGE" >/dev/null

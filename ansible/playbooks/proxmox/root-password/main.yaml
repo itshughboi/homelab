@@ -1,0 +1,107 @@
+---
+# Change the Proxmox root password, everywhere it lives, from one prompt:
+#   1. root's password on the Proxmox hosts (chpasswd: each host hashes it its own way, yescrypt)
+#   2. the install password for future installs: bootstrap/answers/root-password-hash.age, which
+#      the answer server (and make-isos.sh) put into the answer files. A reinstall, or pve-srv-4's
+#      first install, then comes up with the same password.
+#
+#   cd ansible
+#   ansible-playbook playbooks/proxmox/root-password/main.yaml -l pve-srv-1,pve-srv-2,pve-srv-3
+#   # then commit bootstrap/answers/root-password-hash.age (PR), and `git pull` on pve-srv-1
+#
+# It asks twice (hidden). The password never touches disk or a command line: it goes to chpasswd
+# and to set-root-password.sh on stdin, and every task that sees it is no_log. Save it in
+# Vaultwarden first. Runbook: docs/2-proxmox/pve/Root-Password.md.
+# Limit (-l) to the hosts that are up: an unreachable one fails its part only; re-run it later.
+- name: Root password on the Proxmox hosts
+  hosts: proxmox
+  gather_facts: false
+  strategy: linear   # run_once below relies on it
+  become: true
+  vars:
+    password_user: root   # only changed by tests (a throwaway user)
+  vars_prompt:
+    - name: new_root_password
+      prompt: "New Proxmox root password (hosts + future installs)"
+      private: true
+      confirm: true
+  tasks:
+    - name: At least 12 characters
+      ansible.builtin.assert:
+        that: new_root_password | length >= 12
+        fail_msg: "Use at least 12 characters (longer is better)."
+        quiet: true
+      run_once: true  # noqa: run-once[task]
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Set root's password (on stdin, never on a command line)
+      ansible.builtin.command:
+        cmd: chpasswd
+        stdin: "{{ password_user }}:{{ new_root_password }}"
+      no_log: true
+      changed_when: true
+      when: not ansible_check_mode
+
+    - name: Check the host stored exactly what was typed
+      ansible.builtin.command:
+        argv:
+          - perl
+          - -e
+          - 'local $/; my $p = <STDIN>; my $h = (getpwnam($ARGV[0]))[1]; print((defined $h && crypt($p, $h) eq $h) ? "ok" : "MISMATCH")'
+          - "{{ password_user }}"
+        stdin: "{{ new_root_password }}"
+        stdin_add_newline: false
+      register: pw_check
+      no_log: true
+      changed_when: false
+      failed_when: pw_check.stdout != "ok"
+      when: not ansible_check_mode
+
+    - name: When it last changed
+      ansible.builtin.command: passwd -S {{ password_user }}
+      register: pw_status
+      changed_when: false
+      check_mode: false
+
+    - name: Show it
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }}: {{ pw_status.stdout }}"
+
+    - name: Install password for future installs (bootstrap/answers/root-password-hash.age)
+      ansible.builtin.command:
+        cmd: "{{ inventory_dir | dirname | dirname }}/bootstrap/set-root-password.sh --stdin"
+        stdin: "{{ new_root_password }}"
+      run_once: true  # noqa: run-once[task]
+      delegate_to: localhost
+      become: false
+      no_log: true
+      changed_when: true
+      when: not ansible_check_mode
+
+    - name: Check the install hash holds the same password
+      ansible.builtin.command:
+        cmd: "{{ inventory_dir | dirname | dirname }}/bootstrap/set-root-password.sh --verify"
+        stdin: "{{ new_root_password }}"
+      run_once: true  # noqa: run-once[task]
+      delegate_to: localhost
+      become: false
+      no_log: true
+      changed_when: false
+      register: hash_check
+      failed_when: hash_check.rc == 1
+      when: not ansible_check_mode
+
+    - name: Install hash check result
+      ansible.builtin.debug:
+        msg: "{{ 'install hash: matches' if hash_check.rc == 0 else 'install hash: not checked here (no age key on this machine)' }}"
+      run_once: true  # noqa: run-once[task]
+      when: not ansible_check_mode
+
+    - name: Next step
+      ansible.builtin.debug:
+        msg: >-
+          Done. Commit bootstrap/answers/root-password-hash.age in a PR, merge it, then
+          `git -C /root/homelab pull` on pve-srv-1 so the answer server uses it.
+      run_once: true  # noqa: run-once[task]

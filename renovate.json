@@ -1,0 +1,286 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    ":dependencyDashboard"
+  ],
+  "timezone": "America/Denver",
+  "automerge": false,
+  "rebaseWhen": "conflicted",
+  "labels": [
+    "renovate"
+  ],
+  "schedule": [
+    "after 1am and before 6am on monday"
+  ],
+  "prConcurrentLimit": 10,
+  "prHourlyLimit": 2,
+  "minimumReleaseAge": "3 days",
+  "enabledManagers": [
+    "ansible",
+    "ansible-galaxy",
+    "argocd",
+    "custom.regex",
+    "docker-compose",
+    "github-actions",
+    "kubernetes",
+    "terraform",
+    "terraform-version"
+  ],
+  "kubernetes": {
+    "managerFilePatterns": [
+      "/apps/kubernetes/talos/apps/.+\\.yaml$/",
+      "/apps/kubernetes/talos/platform/.+\\.yaml$/"
+    ]
+  },
+  "argocd": {
+    "managerFilePatterns": [
+      "/apps/kubernetes/talos/argocd/.+\\.yaml$/"
+    ]
+  },
+  "docker-compose": {
+    "managerFilePatterns": [
+      "/apps/docker/.*/compose\\.ya?ml$/",
+      "/apps/docker/.*/docker-compose\\.ya?ml$/",
+      "/bootstrap/.*/compose\\.ya?ml$/"
+    ]
+  },
+  "terraform": {
+    "managerFilePatterns": [
+      "/terraform/.*\\.tf$/"
+    ]
+  },
+  "ansible": {
+    "managerFilePatterns": [
+      "/ansible/.*\\.ya?ml$/"
+    ]
+  },
+  "ansible-galaxy": {
+    "managerFilePatterns": [
+      "/ansible/requirements\\.ya?ml$/",
+      "/ansible/.*/requirements\\.ya?ml$/"
+    ]
+  },
+  "customManagers": [
+    {
+      "description": "Talos version (lab env, Proxmox VM script, installer image in the machine-config patch)",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/talos/lab/env\\.sh$/",
+        "/talos/proxmox/talos-lab\\.sh$/",
+        "/talos/lab/patches/common\\.yaml$/"
+      ],
+      "matchStrings": [
+        "TALOS_VERSION=\"(?<currentValue>v[\\d.]+)\"",
+        "metal-installer/[a-f0-9]+:(?<currentValue>v[\\d.]+)"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "siderolabs/talos"
+    },
+    {
+      "description": "Cilium version used by the Talos bootstrap script (the Argo CD app is covered by the argocd manager)",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/talos/lab/env\\.sh$/"
+      ],
+      "matchStrings": [
+        "CILIUM_VERSION=\"(?<currentValue>[\\d.]+)\""
+      ],
+      "datasourceTemplate": "helm",
+      "registryUrlTemplate": "https://helm.cilium.io",
+      "depNameTemplate": "cilium"
+    },
+    {
+      "description": "Renovate's own image in its workflow",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.gitea/workflows/renovate\\.yaml$/"
+      ],
+      "matchStrings": [
+        "image: (?<depName>renovate/renovate):(?<currentValue>[0-9.]+)"
+      ],
+      "datasourceTemplate": "docker"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Patch, digest and pin updates merge themselves once CI is green (Renovate merges after it sees the green status; Gitea's own auto-merge is off because main requires no checks)",
+      "matchUpdateTypes": [
+        "patch",
+        "digest",
+        "pin",
+        "pinDigest"
+      ],
+      "automerge": true,
+      "automergeType": "pr"
+    },
+    {
+      "description": "CI actions: minor and patch merge themselves",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "automerge": true
+    },
+    {
+      "description": "Immich pgvecto-rs must stay pinned — Immich requires a specific version",
+      "matchPackageNames": [
+        "tensorchord/pgvecto-rs"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Gitea: review before upgrading — it's the ArgoCD repo source, downtime affects GitOps sync",
+      "matchPackageNames": [
+        "gitea/gitea"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "Terraform providers: review before upgrading (potential state schema changes)",
+      "matchManagers": [
+        "terraform"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "Renovate image itself: update freely",
+      "matchPackageNames": [
+        "renovate/renovate"
+      ],
+      "automerge": true,
+      "automergeType": "pr"
+    },
+    {
+      "description": "Database and search-index images: never automerge (a new version can need a data migration)",
+      "matchPackageNames": [
+        "postgres",
+        "mysql",
+        "redis",
+        "docker.io/library/postgres",
+        "docker.io/library/mysql",
+        "docker.io/library/redis",
+        "mariadb",
+        "lscr.io/linuxserver/mariadb",
+        "mongo",
+        "docker.io/valkey/valkey",
+        "getmeili/meilisearch",
+        "ghcr.io/immich-app/postgres",
+        "bbilly1/tubearchivist-es",
+        "influxdb"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "Group all monitoring stack updates (prometheus, grafana, loki, alloy) into one PR",
+      "matchPackageNames": [
+        "prom/prometheus",
+        "grafana/grafana",
+        "grafana/loki",
+        "grafana/alloy",
+        "quay.io/prometheus/alertmanager"
+      ],
+      "groupName": "monitoring-stack",
+      "automerge": false
+    },
+    {
+      "description": "Group all Traefik-adjacent updates",
+      "matchPackageNames": [
+        "traefik",
+        "traefik/traefik",
+        "docker.io/traefik"
+      ],
+      "groupName": "traefik",
+      "automerge": false
+    },
+    {
+      "description": "Talos platform charts (Argo CD apps): always reviewed; read the chart's upgrade notes first",
+      "matchManagers": [
+        "argocd"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "Talos OS and Cilium: one PR each, never automerge - merging is only half the upgrade (runbook 12.4 / 12.6)",
+      "matchPackageNames": [
+        "siderolabs/talos",
+        "cilium"
+      ],
+      "automerge": false,
+      "schedule": [
+        "at any time"
+      ]
+    },
+    {
+      "description": "Core infrastructure: a bad update cuts off DNS, Git/CI, storage or the cluster network. Always a PR, even for patches.",
+      "matchPackageNames": [
+        "ubuntu/bind9",
+        "/bind9/",
+        "gitea/act_runner",
+        "/act_runner/",
+        "/longhorn/",
+        "/argoproj/",
+        "/cilium/"
+      ],
+      "automerge": false,
+      "addLabels": [
+        "core-infra"
+      ]
+    },
+    {
+      "description": "Majors always wait for a human",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "automerge": false,
+      "addLabels": [
+        "major"
+      ]
+    },
+    {
+      "description": "Immich server and machine learning must move together",
+      "matchPackageNames": [
+        "/immich-app/"
+      ],
+      "groupName": "immich"
+    },
+    {
+      "description": "Critical apps: always a PR for a person, even for a patch. Passwords and logins (Vaultwarden, Pocket ID), DNS (AdGuard, Unbound), the automation itself (Semaphore), backups (restic), alert delivery (ntfy), the network controller (UniFi), and apps whose data would hurt to lose or migrate (Immich, Paperless, Home Assistant). Keep this rule last so nothing after it turns automerge back on.",
+      "matchPackageNames": [
+        "vaultwarden/server",
+        "ghcr.io/pocket-id/pocket-id",
+        "adguard/adguardhome",
+        "mvance/unbound",
+        "docker.io/semaphoreui/semaphore",
+        "mazzolino/restic",
+        "binwiederhier/ntfy",
+        "jacobalberty/unifi",
+        "/immich-app/",
+        "ghcr.io/paperless-ngx/paperless-ngx",
+        "ghcr.io/home-assistant/home-assistant"
+      ],
+      "automerge": false,
+      "addLabels": [
+        "needs-approval"
+      ]
+    }
+  ],
+  "description": "Renovate for the homelab, run by .gitea/workflows/renovate.yaml as renovate-bot. Policy and how to steer it: docs/Renovate.md",
+  "platformAutomerge": false,
+  "automergeType": "pr",
+  "automergeStrategy": "merge-commit",
+  "ignorePaths": [
+    "**/_sunset/**",
+    "docs/hugo/**",
+    "talos/lab/rendered/**",
+    "talos/lab/backups/**"
+  ],
+  "github-actions": {
+    "managerFilePatterns": [
+      "/^\\.gitea/workflows/.+\\.ya?ml$/"
+    ]
+  }
+}

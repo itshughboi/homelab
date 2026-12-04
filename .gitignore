@@ -1,0 +1,162 @@
+# ── Secrets — never commit ─────────────────────────────────────────────────────
+*.env
+.env
+
+# Personal local-only checklist of secrets pasted in plaintext during a chat
+# session, kept for the user's own credential-rotation follow-up — never commit.
+ROTATE_CREDENTIALS.md
+
+# Config-as-secret files decrypted onto a target host by sops-deploy — same
+# pattern as .env/.env.example. The tracked placeholder is
+# apps/docker/_sunset/mailrise/mailrise.conf.example; this only excludes the real
+# decrypted copy from ever being accidentally committed on a deploy target.
+apps/docker/_sunset/mailrise/mailrise.conf
+# Same pattern — apps/docker/fasten-health/config.yaml.example is the tracked
+# placeholder; the real file has a live JWT signing key.
+apps/docker/fasten-health/config.yaml
+# Same pattern — apps/docker/home-assistant/config/secrets.yaml.example is the
+# tracked placeholder; the real file has the live Postgres recorder credentials.
+apps/docker/home-assistant/config/secrets.yaml
+vault_pass.txt
+*.key
+*.pem
+*.cry
+
+# Ansible plaintext provisioning secrets — only the *.sops.yaml encrypted copy is committed
+secrets.yaml
+# Filled-in credential files (track only the .example templates)
+ansible/playbooks/_sunset/unifi/group_vars/unifi.yaml
+ansible/playbooks/_sunset/k3s/new/group_vars/vault.yml
+
+# Terraform variable files (contain API tokens, passwords)
+terraform.tfvars
+*.tfvars
+!*.tfvars.example
+
+# Terraform state — local state is safe locally but must never be committed
+terraform.tfstate
+terraform.tfstate.backup
+.terraform/
+# NOTE: .terraform.lock.hcl IS committed (provider version+hash pinning — supply-chain
+# protection). Only the .terraform/ plugin cache dir is ignored.
+
+# Packer (sunset) — rendered HCL (generated from .j2) and variable files
+packer/_sunset/proxmox-iso-ubuntu/proxmox-iso-ubuntu.pkr.hcl
+packer/_sunset/proxmox-iso-ubuntu/proxmox.pkrvars.sh
+
+# SOPS-encrypted secrets ARE safe to commit — un-ignore them.
+# .env.sops files have age/AES256-GCM-encrypted values, as does any other
+# *.sops file (config-as-secret services, e.g. mailrise.conf.sops — see
+# ansible/playbooks/docker/sops-deploy/README.md).
+# See scripts/README.md for the full SOPS workflow.
+!*.env.sops
+!*.sops.yaml
+!*.sops
+!*.sops.tfvars
+
+# ── OS ─────────────────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+
+# ── App runtime data (Docker volume mounts, never committed) ───────────────────
+**/volumes/
+**/data/
+**/db/
+**/run/
+**/log/
+**/logs/
+**/ssh/
+**/diagnostic.data/
+**/journal/
+data/
+volumes/
+secrets/
+
+# Traefik's hand-authored routing config lives under data/ alongside runtime
+# state (acme.json, logs) that data/ is meant to exclude — track just these two.
+!apps/docker/traefik/data/
+apps/docker/traefik/data/*
+!apps/docker/traefik/data/traefik.yaml
+!apps/docker/traefik/data/config.yaml
+
+# ── Netboot large binaries (download fresh via web UI, never commit) ───────────
+bootstrap/_sunset/netbootxyz/assets/proxmox/vmlinuz
+bootstrap/_sunset/netbootxyz/assets/proxmox/initrd.img
+bootstrap/_sunset/netbootxyz/assets/asset-mirror/
+
+# ── App-specific ───────────────────────────────────────────────────────────────
+# ezbookkeeping bind-mounts its live MySQL datadir here (not matched by **/data/)
+apps/docker/ezbookkeeping/mysql-data/
+# Stray git artifact from a bind-mounted tube-archivist volume
+apps/docker/tube-archivist/FETCH_HEAD
+adguard/**/conf/*.yaml
+crowdsec/config/hub/
+promgraftail/grafana/
+wazuh/wazuh_integrations
+
+# ── Misc ───────────────────────────────────────────────────────────────────────
+*.log
+*.pid
+*.sqlite
+*.sock
+.git
+*.claude
+.obsidian
+# Hugo content/ is 100% generated from docs/ by sync.sh — never commit (regenerate on build)
+docs/hugo/content/
+# Hugo build output (regenerate with: cd docs/hugo && ./sync.sh && hugo build)
+docs/hugo/public/
+docs/hugo/.hugo_build.lock
+docs/hugo/resources/
+
+# alertmanager.yml holds the Discord webhook (a secret). Committed encrypted as
+# alertmanager.yml.sops; the decrypted plaintext lives here but must never be
+# committed. See apps/docker/promgraftail/prometheus/alertmanager.yml.example.
+apps/docker/promgraftail/prometheus/alertmanager.yml
+
+# Traefik Cloudflare DNS token — decrypted at deploy from cf_api_token.txt.sops.
+# The plaintext must never be committed; only the .sops version is tracked.
+apps/docker/traefik/cf_api_token.txt
+
+# ezbookkeeping.ini is NOT used by the container (it reads secrets from env /
+# .env.sops). The old committed copy held stale plaintext secret_key + DB creds.
+# Keep it out of git; the app config comes from .env.sops.
+apps/docker/ezbookkeeping/conf/ezbookkeeping.ini
+
+# Talos: cluster secrets/configs never committed in plaintext (only .sops versions)
+talosconfig
+kubeconfig
+*.yaml.dec
+talos/controlplane.yaml
+talos/worker.yaml
+
+# Talos lab: rendered machine configs, talosconfig, kubeconfig and etcd snapshots all
+# contain cluster keys. Only talos/lab/secrets.sops.yaml (encrypted) is committed.
+talos/lab/rendered/
+talos/lab/backups/
+talos/_sunset/*/rendered/
+talos/_sunset/*/backups/
+# talos-stress.sh reports (cluster names/IPs; regenerate any time)
+stress-reports/
+# Decrypted on deploy from the *.sops files next to them; never commit these.
+apps/docker/promgraftail/alertmanager/discord-webhook-url
+apps/docker/promgraftail/alertmanager/healthchecks-url
+apps/docker/promgraftail/pve-exporter/pve.yml
+apps/docker/promgraftail/pve-exporter/pve.yaml
+
+# Per-node install ISOs (bootstrap/per-node-iso): ~1.8 GB each, with the root password hash and
+# SSH keys baked in. Never commit them.
+bootstrap/per-node-iso/out/
+*.iso
+
+# Retired services' real config files (only the .example copies are tracked)
+apps/docker/_sunset/promgraftail-alertmanager/alertmanager.yml
+apps/docker/_sunset/wazuh/config/wazuh_dashboard/wazuh.yml
+
+# A live Grafana dashboard folder that the `**/logs/` rule above would otherwise hide
+!apps/docker/promgraftail/grafana/dashboards/Logs/
+
+# Certificates and key bundles (private keys are covered by *.key/*.pem above)
+*.crt
+*.p12
+*.pfx

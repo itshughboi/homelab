@@ -1,0 +1,92 @@
+# Argo CD on the Talos cluster. TLS terminates at Traefik (argocd.talos.hughboi.cc).
+# Self-managed: the "argocd" Application syncs this chart with these values.
+global:
+  domain: argocd.talos.hughboi.cc
+
+server:
+  ingress:
+    enabled: false              # Traefik IngressRoute (platform/routes/ui-routes.yaml)
+
+# Application metrics (argocd_app_info: sync + health per app) for the Argo CD alerts in
+# platform/monitoring/homelab-rules.yaml. kube-prometheus-stack picks up every ServiceMonitor.
+controller:
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+
+configs:
+  params:
+    server.insecure: true       # Traefik terminates TLS
+  cm:
+    # KSOPS: kustomize exec plugins decrypt *.sops.yaml at build time with the cluster's age key
+    # --load-restrictor: platform/ loads the central Grafana's dashboards from apps/docker/... (one copy)
+    kustomize.buildOptions: --enable-alpha-plugins --enable-exec --load-restrictor LoadRestrictionsNone
+    # Argo CD 3.x default; explicit because Helm charts use app.kubernetes.io/instance in selectors
+    application.resourceTrackingMethod: annotation
+    resource.customizations: |
+      traefik.io/IngressRoute:
+        health.lua: |
+          hs = {}
+          hs.status = "Healthy"
+          return hs
+    # (was misplaced under configs: in the k3s values, so the chart ignored it)
+    # Log in with Pocket ID ("LOG IN VIA POCKET ID"). Members of the Pocket ID group "admin" get
+    # role:admin (rbac below). Client id/secret: Secret argocd-oidc (platform/argocd-oidc.sops.yaml,
+    # sso-clients.sh). The local admin account stays as break-glass.
+    oidc.config: |
+      name: Pocket ID
+      issuer: https://pocket.hughboi.cc
+      clientID: $argocd-oidc:client-id
+      clientSecret: $argocd-oidc:client-secret
+      requestedScopes: [openid, profile, email, groups]
+    resource.exclusions: |
+      - apiGroups: ["*"]
+        kinds: [Event]
+        clusters: ["*"]
+  rbac:
+    policy.default: role:readonly
+    # "admin" = the Pocket ID group (OIDC groups claim)
+    scopes: "[groups]"
+    policy.csv: |
+      g, admin, role:admin
+
+repoServer:
+  # ksops + kustomize copied in by an init container; the cluster's age key (Secret sops-age,
+  # from bootstrap/sops-age.sops.yaml) mounted where sops looks for it.
+  volumes:
+    - name: custom-tools
+      emptyDir: {}
+    - name: sops-age
+      secret:
+        secretName: sops-age
+  initContainers:
+    - name: install-ksops
+      image: viaductoss/ksops:v4.5.1
+      # The v4.5 image is just the binaries (no shell): ksops copies itself + kustomize
+      command: ["/usr/local/bin/ksops", "install", "--with-kustomize", "/custom-tools"]
+      # Pod Security "restricted", like the chart's own containers (was a warning on every sync)
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: [ALL]}
+        seccompProfile: {type: RuntimeDefault}
+      volumeMounts:
+        - mountPath: /custom-tools
+          name: custom-tools
+  volumeMounts:
+    - mountPath: /usr/local/bin/kustomize
+      name: custom-tools
+      subPath: kustomize
+    - mountPath: /usr/local/bin/ksops
+      name: custom-tools
+      subPath: ksops
+    - mountPath: /.config/sops/age
+      name: sops-age
+  env:
+    - name: XDG_CONFIG_HOME
+      value: /.config
+    - name: SOPS_AGE_KEY_FILE
+      value: /.config/sops/age/keys.txt

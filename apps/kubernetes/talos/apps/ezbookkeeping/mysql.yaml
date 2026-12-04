@@ -1,0 +1,75 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ezbookkeeping-mysql
+  namespace: ezbookkeeping
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: ezbookkeeping-mysql
+  template:
+    metadata:
+      labels:
+        app: ezbookkeeping-mysql
+    spec:
+      securityContext:   # Pod Security restricted (docs/9-talos/16-Pod-Security.md); mysql is uid 999 in the image
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: mysql
+          image: mysql:8.0
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          ports:
+            - containerPort: 3306
+          env:
+            - name: MYSQL_DATABASE
+              value: ezbookkeeping
+            - name: MYSQL_USER
+              value: ezbookkeeping
+            - name: MYSQL_PASSWORD  # without it the entrypoint never creates MYSQL_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ezbookkeeping-env
+                  key: EBK_DATABASE_PASSWD
+          envFrom:
+            - secretRef:
+                name: ezbookkeeping-env
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/mysql
+          readinessProbe:
+            exec:
+              command: ["mysqladmin", "ping", "-h", "localhost"]
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              cpu: 500m
+              memory: 1Gi  # raised 2026-10-25: was 512Mi, used 75-90% of it
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: ezbookkeeping-mysql
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ezbookkeeping-mysql
+  namespace: ezbookkeeping
+spec:
+  selector:
+    app: ezbookkeeping-mysql
+  ports:
+    - port: 3306
+      targetPort: 3306

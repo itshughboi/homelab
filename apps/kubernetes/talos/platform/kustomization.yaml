@@ -1,0 +1,137 @@
+# Platform objects that aren't Helm releases: cert-manager issuers, the wildcard certificate,
+# UI routes, Headlamp's login account, and the platform's encrypted secrets.
+# Argo CD Application: platform-config. Helm releases are separate Applications (argocd/).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - cert-manager/issuers.yaml
+  - cert-manager/letsencrypt.yaml
+  - traefik/wildcard-cert.yaml
+  - routes/ui-routes.yaml
+  - routes/sso.yaml
+  - headlamp/admin-sa.yaml
+  - monitoring/homelab-rules.yaml
+  - monitoring/alertmanager-peer.yaml
+  - longhorn/recurring-jobs.yaml
+  - etcd-backup/etcd-backup.yaml
+generators:
+  - ksops.yaml
+configMapGenerator:
+  - name: alloy-config
+    namespace: monitoring
+    files:
+      - config.alloy=alloy/config.alloy
+    options:
+      disableNameSuffixHash: true   # the Alloy chart references this name; its reloader handles changes
+  # Grafana dashboards from git: the Grafana sidecar loads every ConfigMap labelled grafana_dashboard=1.
+  # The grafana_folder annotation puts each one in the same Grafana folder as on dock-prod (the
+  # folder it sits in under grafana/dashboards/), so a dashboard is in the same place in both.
+  # ONE copy of every dashboard (2026-11-07): the central Grafana's files on dock-prod
+  # (apps/docker/promgraftail/grafana/dashboards/). This fallback Grafana loads the ones it has data
+  # for straight from there; they pick their datasource through ${DS_PROM}/${DS_LOKI} variables, so
+  # the same JSON works in both. Reading files outside this folder needs kustomize's
+  # --load-restrictor LoadRestrictionsNone (Argo CD kustomize.buildOptions, CI, apps.sh, deploy.sh).
+  # Edit in the central Grafana, then Share > Export > JSON over the file there.
+  # Storage dashboards (2026-10-22): Longhorn (grafana.com 16888), PBS (natrontech/pbs-exporter),
+  # TrueNAS x3 (Supporterino/truenas-graphite-to-prometheus v2.2.1), Synology (own, snmp_exporter module)
+  - name: grafana-dashboard-longhorn
+    namespace: monitoring
+    files:
+      - longhorn.json=../../../docker/promgraftail/grafana/dashboards/Storage/longhorn.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"
+      annotations:
+        grafana_folder: Storage
+  - name: grafana-dashboard-pbs
+    namespace: monitoring
+    files:
+      - pbs.json=../../../docker/promgraftail/grafana/dashboards/Storage/pbs.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"
+      annotations:
+        grafana_folder: Storage
+  - name: grafana-dashboard-synology
+    namespace: monitoring
+    files:
+      - synology.json=../../../docker/promgraftail/grafana/dashboards/Storage/synology.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"
+      annotations:
+        grafana_folder: Storage
+  - name: grafana-dashboard-truenas
+    namespace: monitoring
+    files:
+      - truenas.json=../../../docker/promgraftail/grafana/dashboards/Storage/truenas.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"
+      annotations:
+        grafana_folder: Storage
+  - name: grafana-dashboard-truenas-disks
+    namespace: monitoring
+    files:
+      - truenas-disks.json=../../../docker/promgraftail/grafana/dashboards/Storage/truenas-disks.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"
+      annotations:
+        grafana_folder: Storage
+  - name: grafana-dashboard-truenas-temps
+    namespace: monitoring
+    files:
+      - truenas-temps.json=../../../docker/promgraftail/grafana/dashboards/Storage/truenas-temps.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"
+      annotations:
+        grafana_folder: Storage
+  - name: grafana-dashboard-dns
+    namespace: monitoring
+    files:
+      - dns.json=../../../docker/promgraftail/grafana/dashboards/DNS/dns-overview.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"
+      annotations:
+        grafana_folder: DNS
+  # Host temperatures (2026-11-07), for the fallback view of the Proxmox hosts.
+  - name: grafana-dashboard-host-temperatures
+    namespace: monitoring
+    files:
+      - host-temperatures.json=../../../docker/promgraftail/grafana/dashboards/Infrastructure/host-temperatures.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"
+      annotations:
+        grafana_folder: Infrastructure
+  # Proxmox hosts overview (2026-11-14): one table + history for the four hosts, node exporter only
+  - name: grafana-dashboard-proxmox-hosts-overview
+    namespace: monitoring
+    files:
+      - proxmox-hosts-overview.json=../../../docker/promgraftail/grafana/dashboards/Proxmox/proxmox-hosts-overview.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"
+      annotations:
+        grafana_folder: Proxmox
+secretGenerator:
+  # The in-cluster Alertmanager's config is dock-prod's file, so the HA pair can't drift
+  # (monitoring/values.yaml, alertmanager). The operator wants the key alertmanager.yaml.
+  - name: alertmanager-config
+    namespace: monitoring
+    files:
+      - alertmanager.yaml=../../../docker/promgraftail/alertmanager/alertmanager.yaml
+    options:
+      disableNameSuffixHash: true

@@ -1,0 +1,10 @@
+# Kustomize component: default-deny INGRESS for an app's namespace, plus what every app needs.
+# Use it from an app's kustomization.yaml:
+#   components:
+#     - ../../components/default-deny-ingress
+# Egress stays open (apps call external APIs, DNS, each other through Traefik). App-specific
+# exceptions live next to the app (e.g. ntfy accepts mailrise; adguard/syncthing accept LAN clients).
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - networkpolicies.yaml

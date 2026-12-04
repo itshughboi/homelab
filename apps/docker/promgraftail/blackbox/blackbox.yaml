@@ -1,0 +1,77 @@
+# Blackbox exporter modules (how each uptime check is done). Ported 1:1 from the Talos blackbox
+# (apps/kubernetes/talos/platform/blackbox/values.yaml) on 2026-10-22, when the uptime checks moved
+# OUTSIDE the cluster: they now keep working when Talos is down.
+modules:
+  http_2xx:
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: []
+      follow_redirects: true
+  http_2xx_insecure:
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: []
+      follow_redirects: true
+      tls_config:
+        insecure_skip_verify: true
+  # For endpoints that must ask for a password: up = "answers AND refuses without credentials".
+  # A 200 here would mean the auth was lost, so it alerts like a down endpoint.
+  http_401:
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: [401]
+      follow_redirects: false
+  tcp_connect:
+    prober: tcp
+    timeout: 5s
+    tcp:
+      preferred_ip_protocol: ip4
+  icmp:
+    prober: icmp
+    timeout: 5s
+    icmp:
+      preferred_ip_protocol: ip4
+  dns_authoritative:
+    prober: dns
+    timeout: 5s
+    dns:
+      query_name: hughboi.cc
+      query_type: SOA
+      valid_rcodes:
+      - NOERROR
+      validate_answer_rrs:
+        fail_if_not_matches_regexp:
+        - .*\tSOA\t.*
+      preferred_ip_protocol: ip4
+  dns_resolve:
+    prober: dns
+    timeout: 5s
+    dns:
+      query_name: cloudflare.com
+      query_type: A
+      valid_rcodes:
+      - NOERROR
+      validate_answer_rrs:
+        fail_if_not_matches_regexp:
+        - .*\tA\t.*
+        fail_if_matches_regexp:
+        - .*\tA\t0\.0\.0\.0$
+      preferred_ip_protocol: ip4
+  dns_encrypted:
+    prober: dns
+    timeout: 5s
+    dns:
+      query_name: proto.on.quad9.net
+      query_type: TXT
+      valid_rcodes:
+      - NOERROR
+      validate_answer_rrs:
+        fail_if_none_matches_regexp:
+        - .*\tTXT\t"dot"$
+      preferred_ip_protocol: ip4

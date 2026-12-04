@@ -1,0 +1,72 @@
+---
+# Cloudflare DNS-challenge token. Stored encrypted as cf_api_token.txt.sops;
+# the deploy decrypts it to cf_api_token.txt (gitignored) before `up`.
+secrets:
+  cf_api_token:
+    file: ./cf_api_token.txt
+
+services:
+  traefik:
+    container_name: traefik
+    image: traefik:v3.6.6
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        tag: "{{.Name}}"
+        labels: "com.docker.compose.project,com.docker.compose.service"
+    environment:
+      - CF_DNS_API_TOKEN_FILE=/run/secrets/cf_api_token
+      - TRAEFIK_DASHBOARD_CREDENTIALS=${TRAEFIK_DASHBOARD_CREDENTIALS}
+    secrets:
+      - cf_api_token
+    env_file: .env
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Config-as-code: static + dynamic config are git-tracked, mounted read-only.
+      # traefik.yaml and config.yaml in git; inside the container they keep the names Traefik is
+      # started with (/traefik.yml is its default, /config.yml is what traefik.yaml points at).
+      - ./data/traefik.yaml:/traefik.yml:ro
+      - ./data/config.yaml:/config.yml:ro
+      # Runtime data: TLS certs (acme.json) + access logs live under /data, not git.
+      - /home/hughboi/data/traefik/acme.json:/acme.json
+      - /home/hughboi/data/traefik/logs:/var/log/traefik
+    ports:
+      - "80:80"
+      - "443:443"
+      # - "443:443/tcp"   # Uncomment for HTTP/3
+      # - "443:443/udp"   # Uncomment for HTTP/3
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.traefik.entrypoints=http"
+      - "traefik.http.routers.traefik.rule=Host(`traefik.hughboi.cc`)"
+      - "traefik.http.middlewares.traefik-auth.basicauth.users=${TRAEFIK_DASHBOARD_CREDENTIALS}"
+      - "traefik.http.middlewares.traefik-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.middlewares.sslheader.headers.customrequestheaders.X-Forwarded-Proto=https"
+      - "traefik.http.routers.traefik-secure.entrypoints=https"
+      - "traefik.http.routers.traefik-secure.rule=Host(`traefik.hughboi.cc`)"
+      # Dashboard + API behind basic auth (TRAEFIK_DASHBOARD_CREDENTIALS, htpasswd, in .env.sops).
+      # The middleware existed but no router used it, so the dashboard was open (audit S-02).
+      # The uptime check expects the 401 (blackbox module http_401): it goes red if auth disappears.
+      - "traefik.http.routers.traefik-secure.middlewares=traefik-auth"
+      - "traefik.http.routers.traefik-secure.tls=true"
+      - "traefik.http.routers.traefik-secure.tls.certresolver=cloudflare"
+      - "traefik.http.routers.traefik-secure.tls.domains[0].main=hughboi.cc"
+      - "traefik.http.routers.traefik-secure.tls.domains[0].sans=*.hughboi.cc"
+      - "traefik.http.routers.traefik-secure.service=api@internal"
+      - "traefik.http.services.traefik.loadBalancer.server.port=8080"
+      - "diun.enable=true"
+    dns:
+      - 10.10.10.8   # BIND only; AdGuard is for WiFi/IoT clients (docs/1-networking/DNS-Design.md)
+    networks:
+      - proxy
+
+
+networks:
+  proxy:
+    external: true

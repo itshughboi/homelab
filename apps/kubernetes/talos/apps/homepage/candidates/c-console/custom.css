@@ -1,0 +1,516 @@
+@import url("https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;700&display=swap");
+/* Talos Homepage look. Class names are Homepage v1.13's (src/components/services/item.jsx,
+   src/components/widgets/{kubernetes,longhorn,widget}/); re-check them when bumping the image.
+   No backdrop-filter anywhere: blurring behind 40 cards is what made the old page slow to paint. */
+
+:root {
+  --bg: #0b1120;
+  --card: rgb(255 255 255 / 0.035);
+  --card-hover: rgb(255 255 255 / 0.07);
+  --edge: rgb(255 255 255 / 0.07);
+  --edge-hover: rgb(255 255 255 / 0.16);
+  --text-dim: rgb(203 213 225 / 0.6);
+  --bubble: #111a2e;
+  /* Top-bar tile colours, one per role, muted to sit on the dark navy: cluster neutral slate,
+     control planes soft blue, workers soft sand, storage soft sage */
+  --c-cluster: #8b98ad;
+  --c-cp: #7c9fd0;
+  --c-worker: #c2a878;
+  --c-disk: #8cb8a2;
+}
+
+/* ---------- Background: a dark gradient instead of a 4K photo + blur ---------- */
+html,
+body {
+  background: var(--bg) !important;
+}
+#page_wrapper {
+  min-height: 100vh;
+  background:
+    radial-gradient(1100px 520px at 8% -8%, rgb(56 189 248 / 0.10), transparent 60%),
+    radial-gradient(900px 480px at 96% 0%, rgb(129 140 248 / 0.12), transparent 60%),
+    radial-gradient(1000px 600px at 50% 110%, rgb(45 212 191 / 0.06), transparent 60%),
+    var(--bg);
+}
+
+/* ---------- Top bar ---------- */
+#information-widgets {
+  border-bottom: 1px solid var(--edge) !important;
+  padding-bottom: 1rem;
+}
+#widgets-wrap {
+  align-items: center;
+  row-gap: 0.5rem;
+}
+
+/* Each cluster/node and each Longhorn disk becomes a small tile with a coloured top edge;
+   its bars and icons take the same colour. */
+.information-widget-kubernetes > .flex-row > div,
+.information-widget-longhorn-node {
+  --accent: #94a3b8;
+  margin: 0 0.3rem !important;
+  padding: 0.3rem 0.65rem 0.25rem;
+  border-radius: 0.6rem;
+  background: var(--card);
+  border: 1px solid var(--edge);
+  border-top: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+}
+/* tile order is cluster, then the nodes alphabetically: cp1-3, then the workers */
+.information-widget-kubernetes > .flex-row > div:nth-child(1) { --accent: var(--c-cluster); }
+.information-widget-kubernetes > .flex-row > div:nth-child(n+2):nth-child(-n+4) { --accent: var(--c-cp); }
+.information-widget-kubernetes > .flex-row > div:nth-child(n+5) { --accent: var(--c-worker); }
+.information-widget-longhorn-node { --accent: var(--c-disk); }
+
+/* Inside a tile: no big icon (the colour says which node it is), the name on top, then the
+   numbers. Homepage's markup puts the name last; `order` moves it up. */
+.information-widget-kubernetes > .flex-row > div > div > div > svg,
+.information-widget-longhorn-node > svg.resource-icon {
+  display: none;
+}
+.information-widget-kubernetes > .flex-row > div > div > div {
+  padding: 0 !important;
+  margin: 0 !important;
+}
+.information-widget-kubernetes > .flex-row > div > div > div > div,
+.information-widget-longhorn-node > div {
+  margin-left: 0 !important;
+  min-width: 96px !important;
+}
+.information-widget-kubernetes .pt-1.text-center,
+.information-widget-longhorn-node .information-widget-label.text-xs {
+  order: -1;
+  padding: 0 0 0.2rem !important;
+  text-align: left !important;
+  color: var(--accent) !important;
+  font-size: 0.8rem !important;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+/* numbers: readable size, light; the little CPU/RAM icons in the tile's colour */
+.information-widget-kubernetes .text-xs:not(.text-center),
+.information-widget-longhorn-node .text-xs:not(.information-widget-label) {
+  font-size: 0.8rem !important;
+  line-height: 1.15rem;
+  color: rgb(226 232 240 / 0.85) !important;
+}
+.information-widget-kubernetes svg,
+.information-widget-longhorn-node svg {
+  color: var(--accent) !important;
+  opacity: 0.9;
+}
+/* usage bars: a little thicker, thin track, filled in the tile's colour */
+.information-widget-kubernetes .rounded-full.h-1,
+.information-widget-longhorn-node .rounded-full.h-1 {
+  height: 0.3rem !important;
+  margin: 0.1rem 0 0.25rem;
+  background: rgb(255 255 255 / 0.08) !important;
+}
+.information-widget-kubernetes .rounded-full.h-1 > div,
+.information-widget-longhorn-node .rounded-full.h-1 > div {
+  height: 0.3rem !important;
+  background: var(--accent) !important;
+  opacity: 0.7;
+}
+/* a divider between the cluster tiles and the Longhorn tiles */
+.infomation-widget-longhorn {
+  margin-left: 0.75rem;
+  padding-left: 0.75rem;
+  border-left: 1px solid var(--edge);
+}
+/* Longhorn tiles: "w1 disk", "w2 disk", and the pool total (last tile) says "longhorn" */
+.information-widget-longhorn-node .information-widget-label.text-xs::after {
+  content: " disk";
+}
+.infomation-widget-longhorn > .flex-row > div:last-child .information-widget-label.text-xs {
+  font-size: 0 !important;
+}
+.infomation-widget-longhorn > .flex-row > div:last-child .information-widget-label.text-xs::after {
+  content: "longhorn";
+  font-size: 0.8rem;
+}
+.infomation-widget-longhorn > .flex-row > div:last-child .information-widget-longhorn-node {
+  border-top-color: var(--c-disk);
+  background: rgb(140 184 162 / 0.06);
+}
+/* clock: quiet, right-aligned */
+#information-widgets-right {
+  flex-grow: 0 !important;
+  margin: 0 0 0 auto !important;
+}
+#information-widgets-right span {
+  color: var(--text-dim) !important;
+}
+
+/* the tiles are links (custom.js): Grafana per node / cluster, Longhorn for storage */
+.information-widget-kubernetes > .flex-row > div,
+.information-widget-longhorn-node {
+  cursor: pointer;
+}
+.information-widget-kubernetes > .flex-row > div:hover,
+.information-widget-longhorn-node:hover {
+  border-color: var(--edge-hover);
+  background: var(--card-hover);
+}
+
+/* ---------- Groups ---------- */
+.service-group-name {
+  font-size: 0.75rem !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-dim) !important;
+}
+.service-group-icon {
+  opacity: 0.55;
+  width: 1.1rem !important;
+  height: 1.1rem !important;
+}
+.services-group {
+  margin-bottom: 0.75rem;
+  /* Don't stretch: six app columns = a row of four + two, and the two would otherwise grow to half
+     width each. Unstretched, every column lines up with the 4-tile Proxmox/Storage rows above
+     (row groups are basis-full, so they stay full width). */
+  flex-grow: 0 !important;
+}
+
+/* ---------- Cards ---------- */
+.service-card {
+  background: var(--card) !important;
+  border: 1px solid var(--edge);
+  border-radius: 0.75rem !important;
+  box-shadow: none !important;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.service-card:hover {
+  background: var(--card-hover) !important;
+  border-color: var(--edge-hover);
+}
+.service-name {
+  font-weight: 500;
+}
+.service-description {
+  color: var(--text-dim) !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.service-icon img {
+  width: 1.75rem !important;
+  height: 1.75rem !important;
+}
+
+/* Powered-off hosts: dimmed */
+li.service[data-name="pve-srv-2"] .service-card,
+li.service[data-name="pve-srv-3"] .service-card,
+li.service[data-name="pve-srv-4"] .service-card {
+  opacity: 0.45;
+}
+
+/* Docker badge: a small whale left of the status dot on every card whose link is a Docker host
+   (*.hughboi.cc, i.e. Traefik on dock-prod or Athena) and not the cluster (*.talos.hughboi.cc).
+   Pure CSS, so a new Docker tile gets it automatically. */
+li.service:has(.service-title a[href*=".hughboi.cc"]):not(:has(.service-title a[href*=".talos.hughboi.cc"])):not([data-name^="pve-srv"]):not([data-name="TrueNAS"]):not([data-name="PBS"]):not([data-name="Synology"]) .service-tags::before {
+  content: "";
+  align-self: center;
+  width: 15px;
+  height: 15px;
+  margin-right: 0.35rem;
+  margin-top: 0.15rem;
+  opacity: 0.85;
+  background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='%232496ED' d='M13.98 11.08h2.12a.19.19 0 0 0 .19-.19V9.01a.19.19 0 0 0-.19-.19h-2.12a.19.19 0 0 0-.19.19v1.88c0 .1.08.19.19.19m-2.95-5.43h2.12a.19.19 0 0 0 .19-.19V3.58a.19.19 0 0 0-.19-.19h-2.12a.19.19 0 0 0-.19.19v1.88c0 .1.09.19.19.19m0 2.71h2.12a.19.19 0 0 0 .19-.19V6.29a.19.19 0 0 0-.19-.19h-2.12a.19.19 0 0 0-.19.19v1.88c0 .11.09.19.19.19m-2.93 0h2.12a.19.19 0 0 0 .19-.19V6.29a.19.19 0 0 0-.19-.19H8.1a.19.19 0 0 0-.19.19v1.88c0 .11.08.19.19.19m-2.96 0h2.12a.19.19 0 0 0 .19-.19V6.29a.19.19 0 0 0-.19-.19H5.14a.19.19 0 0 0-.19.19v1.88c0 .11.08.19.19.19m5.89 2.72h2.12a.19.19 0 0 0 .19-.19V9.01a.19.19 0 0 0-.19-.19h-2.12a.19.19 0 0 0-.19.19v1.88c0 .1.09.19.19.19m-2.93 0h2.12a.19.19 0 0 0 .19-.19V9.01a.19.19 0 0 0-.19-.19H8.1a.19.19 0 0 0-.19.19v1.88c0 .1.08.19.19.19m-2.96 0h2.12a.19.19 0 0 0 .19-.19V9.01a.19.19 0 0 0-.19-.19H5.14a.19.19 0 0 0-.19.19v1.88c0 .1.08.19.19.19m-2.92 0h2.12a.19.19 0 0 0 .19-.19V9.01a.19.19 0 0 0-.19-.19H2.22a.19.19 0 0 0-.19.19v1.88c0 .1.08.19.19.19m21.54-1.19c-.06-.05-.67-.51-1.95-.51-.34 0-.68.03-1.01.09-.25-1.7-1.65-2.53-1.71-2.57l-.34-.2-.22.33c-.28.43-.49.91-.61 1.41-.23.97-.09 1.88.4 2.66-.59.33-1.55.41-1.74.42H.75a.75.75 0 0 0-.75.75c-.01 1.41.23 2.81.71 4.13.55 1.43 1.37 2.49 2.43 3.14 1.19.73 3.13 1.15 5.33 1.15.99 0 1.98-.09 2.95-.27 1.35-.25 2.65-.72 3.85-1.4.99-.57 1.88-1.3 2.63-2.16 1.26-1.42 2.01-3.01 2.56-4.42h.22c1.37 0 2.22-.55 2.69-1.01.31-.29.55-.65.71-1.05l.1-.29z'/></svg>") center / contain no-repeat;
+}
+
+/* One status dot per card. A card with an HTTP check (siteMonitor) also gets a pod-status dot
+   from `app:`; keep the HTTP check (does the app answer?) and hide the pod dot. Cards without
+   an HTTP check (Traefik, Cilium, cert-manager, ...) keep the pod dot. */
+.service-tags:has(.service-site-monitor) .service-app {
+  display: none;
+}
+
+/* ---------- CPU / memory bubble on hover ----------
+   Kubernetes apps: the .service-stats block (showStats: true keeps it rendered).
+   Proxmox and Storage tiles are full-width rows and show their numbers inline instead. */
+.service-card,
+.services-group [data-headlessui-state~="open"].overflow-hidden {
+  /* the card and the open group panel clip by default, which would cut the bubble off.
+     Collapsed groups (Parked) keep clipping. */
+  overflow: visible !important;
+}
+li.service:hover {
+  position: relative;
+  z-index: 40;
+}
+li.service .service-stats {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0.25rem;
+  right: 0.25rem;
+  z-index: 40;
+  max-height: none !important;
+  opacity: 0 !important;
+  pointer-events: none;
+  transform: translateY(-4px);
+  transition: opacity 0.15s ease, transform 0.15s ease;
+  padding: 0.25rem;
+  border-radius: 0.6rem;
+  background: var(--bubble);
+  border: 1px solid var(--edge-hover);
+  box-shadow: 0 12px 28px rgb(0 0 0 / 0.5);
+}
+li.service:hover .service-stats {
+  opacity: 1 !important;
+  transform: none;
+}
+li.service .service-stats::before {
+  content: "";
+  position: absolute;
+  top: -6px;
+  left: 1.5rem;
+  border: 6px solid transparent;
+  border-top: 0;
+  border-bottom-color: var(--bubble);
+}
+
+/* ---------- Bookmarks panel (opened by the button custom.js adds) ---------- */
+#bookmarks {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 60;
+  width: min(360px, 88vw);
+  margin: 0 !important;
+  padding: 1.25rem 1rem 5rem;
+  display: block !important;
+  overflow-y: auto;
+  background: #0e1628;
+  border-left: 1px solid var(--edge);
+  box-shadow: -24px 0 48px rgb(0 0 0 / 0.5);
+  transform: translateX(105%);
+  transition: transform 0.25s ease;
+}
+body.bm-open #bookmarks {
+  transform: none;
+}
+#bookmarks > * {
+  flex-basis: 100% !important;
+  width: 100% !important;
+  max-width: none !important;
+}
+#bookmarks .bookmark-group-name {
+  font-size: 0.75rem !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-dim) !important;
+}
+#bookmarks li > a,
+#bookmarks li > div {
+  border-radius: 0.6rem !important;
+  overflow: hidden;
+  background: var(--card) !important;
+  border: 1px solid var(--edge);
+}
+#bm-toggle {
+  position: fixed;
+  right: 4rem;            /* left of Homepage's own refresh button */
+  bottom: 1.6rem;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 0.85rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  color: rgb(226 232 240 / 0.85);
+  background: #131d33;
+  border: 1px solid var(--edge-hover);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+  cursor: pointer;
+}
+#bm-toggle:hover {
+  background: #18243f;
+}
+body.bm-open #bm-toggle {
+  color: #fff;
+  border-color: rgb(255 255 255 / 0.3);
+}
+
+/* ---------- Half-width window and phone ----------
+   The top bar becomes an even 3-column grid (cluster, cp1, cp2 / cp3, w1, w2 / storage), the
+   groups drop to two columns and then one (Homepage's own breakpoints), the clock hides. */
+@media (max-width: 1100px) {
+  .information-widget-kubernetes,
+  .infomation-widget-longhorn {
+    flex-basis: 100%;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+  }
+  .information-widget-kubernetes > .flex-row,
+  .infomation-widget-longhorn > .flex-row {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.4rem;
+    width: 100%;
+  }
+  .infomation-widget-longhorn { margin-top: 0.4rem !important; }
+  .information-widget-kubernetes > .flex-row > div,
+  .information-widget-longhorn-node {
+    margin: 0 !important;
+    width: 100%;
+    max-width: none !important;
+  }
+  .information-widget-kubernetes > .flex-row > div > div,
+  .information-widget-kubernetes > .flex-row > div > div > div,
+  .information-widget-kubernetes > .flex-row > div > div > div > div,
+  .information-widget-longhorn-node > div {
+    width: 100%;
+    min-width: 0 !important;
+  }
+  #information-widgets-right { display: none !important; }
+}
+@media (max-width: 640px) {
+  .information-widget-kubernetes .text-xs:not(.text-center),
+  .information-widget-longhorn-node .text-xs:not(.information-widget-label) {
+    font-size: 0.75rem !important;
+  }
+  /* phones have no hover: don't leave a stats bubble covering the next card after a tap */
+  li.service .service-stats { display: none; }
+}
+
+/* =====================================================================================
+   VARIANT C · CONSOLE
+   An ops terminal: monospace, near-black with a faint grid, panes titled like a shell prompt,
+   services as dense rows with their response time, stats as "label value" pairs.
+   ===================================================================================== */
+:root {
+  --bg: #07090d;
+  --pane: #0c1016;
+  --line: #1c2430;
+  --ink: #c9d4e3;
+  --dim: #6b7a8f;
+  --ok: #4ade80;
+  --amber: #fbbf24;
+}
+html, body, #page_wrapper { overflow-x: hidden; }
+body, #page_wrapper, #page_wrapper * { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace !important; }
+#page_wrapper {
+  background:
+    linear-gradient(rgb(255 255 255 / 0.025) 1px, transparent 1px) 0 0 / 28px 28px,
+    linear-gradient(90deg, rgb(255 255 255 / 0.025) 1px, transparent 1px) 0 0 / 28px 28px,
+    radial-gradient(1200px 500px at 50% -10%, rgb(74 222 128 / 0.07), transparent 60%),
+    var(--bg) !important;
+}
+/* top bar tiles: square, mono */
+.information-widget-kubernetes > .flex-row > div,
+.information-widget-longhorn-node { border-radius: 4px !important; background: var(--pane) !important; border-color: var(--line) !important; }
+
+#layout-groups {
+  display: grid !important;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 14px;
+  margin: 1rem 2rem 5rem !important;
+}
+#layout-groups > .services-group {
+  grid-column: span 3; min-width: 0; margin: 0 !important; flex: none !important;
+  padding: 0 0 6px !important;
+  background: var(--pane);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+#layout-groups > .services-group:has(li[data-name="pve-srv-1"]) { grid-column: span 4; }
+#layout-groups > .services-group:has(li[data-name="Longhorn"]) { grid-column: span 8; }
+#layout-groups > .services-group:has(li[data-name="Immich"]),
+#layout-groups > .services-group:has(li[data-name="Home Assistant"]) { grid-column: span 6; }
+
+/* pane title bar: "~ kubernetes" with traffic-light dots */
+#layout-groups .services-group > button {
+  padding: 8px 12px; border-bottom: 1px solid var(--line); background: rgb(255 255 255 / 0.015);
+}
+#layout-groups .service-group-icon { display: none !important; }
+#layout-groups .service-group-name {
+  font-size: 0.75rem !important; font-weight: 500 !important; letter-spacing: 0 !important;
+  text-transform: lowercase !important; color: var(--ink) !important;
+}
+#layout-groups .service-group-name::before { content: "~/"; color: var(--ok); margin-right: 1px; }
+#layout-groups .services-group > button::after {
+  content: "● ● ●"; margin-left: auto; font-size: 0.55rem; letter-spacing: 0.2em; color: #2a3442;
+}
+#layout-groups .services-group > button > svg { display: none; }
+
+/* rows */
+#layout-groups .services-list { display: grid !important; grid-template-columns: 1fr !important; gap: 0 !important; margin: 4px 6px 0 !important; }
+#layout-groups .services-group:has(li[data-name="Longhorn"]) .services-list,
+#layout-groups .services-group:has(li[data-name="Immich"]) .services-list,
+#layout-groups .services-group:has(li[data-name="Home Assistant"]) .services-list { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; column-gap: 10px !important; }
+#layout-groups li.service { min-width: 0; }
+#layout-groups .service-card {
+  margin: 0 !important; border-radius: 3px !important; box-shadow: none !important;
+  background: transparent !important; border: 0 !important; border-bottom: 1px dashed rgb(255 255 255 / 0.05) !important;
+}
+#layout-groups .service-card:hover { background: rgb(74 222 128 / 0.06) !important; }
+#layout-groups .service-icon { width: 2.1rem !important; }
+#layout-groups .service-icon img { width: 1.05rem !important; height: 1.05rem !important; filter: saturate(0.7); }
+#layout-groups .service-name {
+  display: flex; align-items: baseline; gap: 0.6rem; min-width: 0;
+  padding: 0.42rem 5rem 0.42rem 0.1rem !important; font-size: 0.78rem; color: var(--ink);
+}
+#layout-groups .service-description {
+  font-size: 0.66rem !important; color: var(--dim) !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#layout-groups .service-description::before { content: "# "; opacity: 0.6; }
+/* response time as text: "200 · 12ms" style chip on the right */
+#layout-groups .site-monitor-status { padding: 0.45rem 0.6rem !important; }
+#layout-groups .site-monitor-status > div {
+  background: transparent !important; color: var(--ok) !important; font-size: 0.66rem !important;
+  padding: 0 !important; border-radius: 0 !important;
+}
+#layout-groups .site-monitor-status > div::before { content: "▲ "; font-size: 0.55rem; }
+#layout-groups .k8s-status { padding: 0.55rem 0.6rem !important; }
+#layout-groups .k8s-status > div { font-size: 0.66rem !important; color: var(--ok) !important; background: transparent !important; }
+
+/* stats: label value pairs on one line */
+#layout-groups .service-container { padding: 0 8px 6px 2.2rem; gap: 2px 14px; flex-wrap: wrap; }
+#layout-groups .service-block {
+  flex: 0 0 auto !important; flex-direction: row-reverse !important; gap: 6px; align-items: baseline !important;
+  background: none !important; margin: 0 !important; padding: 0 !important;
+}
+#layout-groups .service-block > div:first-child { font-size: 0.78rem !important; font-weight: 500 !important; color: var(--amber); }
+#layout-groups .service-block > div:last-child { font-size: 0.6rem !important; font-weight: 400 !important; color: var(--dim); text-transform: lowercase !important; }
+#layout-groups .service-block > div:last-child::after { content: ":"; }
+li.service[data-name^="pve-srv-"]:not([data-name="pve-srv-1"]) .service-description::after { content: " [off]"; color: #f87171; }
+
+/* Docker badge: a text tag instead of the whale */
+#layout-groups .service-tags::before { display: none !important; }
+#layout-groups li.service:has(.service-title a[href*=".hughboi.cc"]):not(:has(.service-title a[href*=".talos.hughboi.cc"])):not([data-name^="pve-srv"]):not([data-name="TrueNAS"]):not([data-name="PBS"]):not([data-name="Synology"]) .service-name::after {
+  content: "docker"; font-size: 0.55rem; padding: 0 5px; border: 1px solid rgb(36 150 237 / 0.5); color: #60a5fa; border-radius: 3px; flex: none;
+}
+
+/* sizes */
+@media (max-width: 1500px) {
+  #layout-groups > .services-group { grid-column: span 6; }
+  #layout-groups > .services-group:has(li[data-name="pve-srv-1"]),
+  #layout-groups > .services-group:has(li[data-name="Longhorn"]) { grid-column: span 12; }
+  #layout-groups .services-group:has(li[data-name="pve-srv-1"]) .services-list { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; column-gap: 10px !important; }
+  #layout-groups .services-group:has(li[data-name="Immich"]) .services-list,
+  #layout-groups .services-group:has(li[data-name="Home Assistant"]) .services-list { grid-template-columns: 1fr !important; }
+}
+@media (max-width: 860px) {
+  #layout-groups { margin: 0.75rem 0.75rem 5rem !important; gap: 10px; }
+  #layout-groups > .services-group { grid-column: span 12 !important; }
+  #layout-groups .services-group:has(li[data-name="Longhorn"]) .services-list,
+  #layout-groups .services-group:has(li[data-name="pve-srv-1"]) .services-list { grid-template-columns: 1fr !important; }
+}
+@media (max-width: 640px) {
+  #layout-groups .service-description { display: none; }
+  #layout-groups .service-container { padding-left: 0.6rem; }
+  .information-widget-kubernetes > .flex-row > div > div > div > div,
+  .information-widget-longhorn-node > div { min-width: 0 !important; }
+}
+/* mdi/si icons (Uptime, Nodes) render as svg/div, not img: same size as the others */
+#layout-groups .service-icon > div, #layout-groups .service-icon svg { width: 1.05rem !important; height: 1.05rem !important; }
+@media (max-width: 640px) {
+  .information-widget-longhorn-node .text-xs:not(.information-widget-label),
+  .information-widget-kubernetes .text-xs:not(.text-center) { font-size: 0.66rem !important; letter-spacing: -0.03em; white-space: nowrap; }
+}

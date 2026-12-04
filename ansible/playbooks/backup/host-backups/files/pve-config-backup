@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Proxmox host config backup (pve-config-backup.timer, daily 00:45 Denver). Managed by
+# ansible/playbooks/backup/host-backups. /etc/pve (VM configs, storage, jobs, users, certs) and
+# the host's own config, age-encrypted (homelab + Mac keys) and pushed to dock-prod with a
+# write-only key (/home/hughboi/backups/<host>), where restic ships it to TrueNAS. 14 kept.
+# Restore: age -d -i <key> <file> | tar -xzf - -C /tmp/restore, then copy back what's needed
+# (VM configs: /etc/pve/qemu-server/<id>.conf).
+set -euo pipefail
+. /etc/host-backups.conf     # RECIPIENTS=..., SHIP_DEST=..., SHIP_KEY=...
+NAME=pve-config-$(hostname -s)
+LOCAL=/var/backups/host-backups
+MAX_AGE=$((26 * 3600))
+export NTFY_TOPIC=proxmox   # failures go to the proxmox topic, whichever host
+trap 'backup-report "$NAME" fail "$MAX_AGE" "line $LINENO: $BASH_COMMAND"' ERR
+umask 077
+mkdir -p "$LOCAL"
+f=$LOCAL/$(date +%Y-%m-%dT%H%M)-$NAME.tar.gz.age
+paths=(/etc/pve /etc/network /etc/hosts /etc/hostname /etc/resolv.conf /etc/fstab /etc/modprobe.d
+       /etc/default/grub /etc/kernel /etc/apt/sources.list.d /etc/ssh /etc/systemd/system /etc/cron.d
+       /etc/vzdump.conf /etc/corosync /var/lib/pve-cluster/config.db /root/.ssh)
+existing=(); for p in "${paths[@]}"; do [ -e "$p" ] && existing+=("$p"); done
+tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT
+tar -czf "$tmp" --warning=no-file-changed "${existing[@]}" 2>/dev/null || [ $? -eq 1 ]   # 1 = a file changed while read
+age $(printf -- '-r %s ' $RECIPIENTS) -o "$f" "$tmp"
+[ "$(stat -c %s "$f")" -gt 1000 ]
+find "$LOCAL" -maxdepth 1 -type f -name '*.age' -mtime +14 -delete
+rsync -rt --delete -e "ssh -i $SHIP_KEY -o BatchMode=yes -o IdentitiesOnly=yes" "$LOCAL/" "$SHIP_DEST:/"
+backup-report "$NAME" ok "$MAX_AGE" >/dev/null
+echo "$NAME: $(basename "$f") pushed to dock-prod"

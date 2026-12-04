@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Athena nightly dumps (athena-dumps.timer, 23:15 Denver). Managed by
+# ansible/playbooks/backup/host-backups. Athena's only other backup is its PBS image, which
+# lives on the same host as everything else.
+#   gitea      pg_dump -Fc (checked with pg_restore --list) + tar of /home/hughboi/data/gitea
+#   semaphore  mysqldump --single-transaction (checked for "Dump completed")
+#   bind9      rndc sync, then tar of the config + zones (dynamic records included)
+# Everything is age-encrypted (homelab + Mac keys) and pushed to dock-prod with a write-only
+# key (/home/hughboi/backups/athena), where restic ships it to TrueNAS. 7 days kept.
+set -uo pipefail
+. /etc/host-backups.conf     # RECIPIENTS=..., SHIP_DEST=..., SHIP_KEY=...
+LOCAL=/var/backups/host-backups
+MAX_AGE=$((26 * 3600))
+umask 077
+stamp=$(date +%Y-%m-%dT%H%M)
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+mkdir -p "$LOCAL"
+declare -A app_err=(); apps=()
+run() {
+  local app=$1 what=$2; shift 2; local err
+  [[ -v app_err[$app] ]] || { app_err[$app]=""; apps+=("$app"); }
+  if err=$("$@" 2>&1 >/dev/null); then echo "ok   $app: $what"
+  else app_err[$app]+="$what failed: ${err: -300}. "; echo "FAIL $app: $what: ${err: -300}" >&2; fi
+}
+enc() { age $(printf -- '-r %s ' $RECIPIENTS) -o "$LOCAL/$stamp-$1.age" "$work/$1"; }
+
+gitea_db() {
+  docker exec gitea-postgres sh -c 'pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' > "$work/gitea.pgdump" &&
+  docker exec -i gitea-postgres pg_restore --list < "$work/gitea.pgdump" | grep "TABLE DATA" >/dev/null &&
+  enc gitea.pgdump
+}
+gitea_data() { tar -czf "$work/gitea-data.tar.gz" -C /home/hughboi/data gitea && tar -tzf "$work/gitea-data.tar.gz" >/dev/null && enc gitea-data.tar.gz; }
+semaphore_db() {
+  docker exec semaphore-mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysqldump -u"$MYSQL_USER" --single-transaction --no-tablespaces --routines "$MYSQL_DATABASE"' \
+    | gzip > "$work/semaphore.sql.gz" && gzip -dc "$work/semaphore.sql.gz" | tail -1 | grep "Dump completed" >/dev/null &&
+  enc semaphore.sql.gz
+}
+bind_zones() {
+  docker exec bind9 rndc sync -clean >/dev/null 2>&1 || true    # best effort: writes .jnl into the zone files
+  tar -czf "$work/bind9.tar.gz" -C /home/hughboi bind9 && enc bind9.tar.gz
+}
+
+run gitea     "postgres dump" gitea_db
+run gitea     "data folder"   gitea_data
+run semaphore "mysql dump"    semaphore_db
+run bind9     "zones+config"  bind_zones
+
+find "$LOCAL" -maxdepth 1 -type f -name '*.age' -mtime +7 -delete
+ship_err=$(rsync -rt --delete -e "ssh -i $SHIP_KEY -o BatchMode=yes -o IdentitiesOnly=yes" "$LOCAL/" "$SHIP_DEST:/" 2>&1) \
+  || for a in "${apps[@]}"; do app_err[$a]+="push to dock-prod failed: ${ship_err: -200}. "; done
+
+rc=0
+for a in "${apps[@]}"; do
+  if [ -z "${app_err[$a]}" ]; then backup-report "$a" ok "$MAX_AGE" >/dev/null
+  else backup-report "$a" fail "$MAX_AGE" "${app_err[$a]}" >/dev/null; rc=1; fi
+done
+echo "done: $(ls "$LOCAL"/$stamp-* | wc -l) files, pushed to dock-prod"
+exit $rc

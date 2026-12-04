@@ -1,0 +1,80 @@
+---
+# PBS freshness: an hourly check on pve-srv-1 and pve-srv-2 (one host per Proxmox installation;
+# pve-srv-2 sees the whole mini-PC cluster's backups) turns "newest PBS snapshot per VM" into
+# homelab_backup_* metrics, so a VM whose backups stop gets a critical BackupStale alert
+# (ntfy /pbs + Discord, repeated every 6 h). Script: files/pbs-freshness.
+# Edit pbs_watch to change which VMs are watched (max age: daily job 26 h, weekly job 8 days).
+# A VM added here alerts at once if it has no backup yet: back it up first.
+#
+#   ansible-playbook playbooks/backup/pbs-freshness/main.yaml
+- name: PBS freshness metrics
+  hosts: pve-srv-1:pve-srv-2
+  gather_facts: false
+  become: true
+  vars:
+    pbs_watch_by_host:
+      pve-srv-1:
+        "108": [athena, 93600]
+        "110": [dock-prod, 93600]
+        "1000": [tailscale-gateway, 691200]
+      pve-srv-2:
+        "901": [talos-cp1, 93600]
+        "902": [talos-cp2, 93600]
+        "903": [talos-cp3, 93600]
+        "904": [talos-w1, 93600]
+        "905": [talos-w2, 93600]
+        "906": [talos-w3, 93600]
+    pbs_watch: "{{ pbs_watch_by_host[inventory_hostname] }}"
+  tasks:
+    - name: Watched VMs
+      ansible.builtin.copy:
+        dest: /etc/pbs-freshness.json
+        mode: "0644"
+        content: "{{ pbs_watch | to_nice_json }}\n"
+
+    - name: Script
+      ansible.builtin.copy:
+        src: files/pbs-freshness
+        dest: /usr/local/sbin/pbs-freshness
+        mode: "0755"
+
+    - name: Units
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        mode: "0644"
+        content: "{{ item.content }}"
+      loop:
+        - name: pbs-freshness.service
+          content: |
+            # Managed by ansible/playbooks/backup/pbs-freshness
+            [Unit]
+            Description=PBS snapshot freshness -> Prometheus metrics
+            [Service]
+            Type=oneshot
+            ExecStart=/usr/local/sbin/pbs-freshness
+        - name: pbs-freshness.timer
+          content: |
+            # Managed by ansible/playbooks/backup/pbs-freshness
+            [Unit]
+            Description=Hourly PBS freshness check
+            [Timer]
+            OnCalendar=hourly
+            Persistent=true
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Enable the timer
+      ansible.builtin.systemd:
+        name: pbs-freshness.timer
+        enabled: true
+        state: started
+        daemon_reload: true
+      when: not ansible_check_mode
+
+    - name: Run once now
+      ansible.builtin.systemd:
+        name: pbs-freshness.service
+        state: started
+      when: not ansible_check_mode

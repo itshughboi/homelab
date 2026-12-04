@@ -1,0 +1,100 @@
+---
+# Nightly consistent dumps on dock-prod, before restic ships /home/hughboi to TrueNAS.
+# Script: files/dock-prod-dumps. Output: /home/hughboi/backups/dumps/<date>/ (7 days kept).
+#
+#   Postgres  paperless, immich (home and eros)   pg_dump -Fc, then pg_restore --list
+#   MariaDB   romm, grimmory; MySQL ezbookkeeping  --single-transaction dump, "Dump completed"
+#   Mongo     unifi                               mongodump --archive --gzip
+#   Paperless document_exporter (version-independent export of every document + metadata)
+#   Volumes   paperless data/media, romm resources, mealie, hoarder (named volumes
+#             live in /var/lib/docker/volumes, outside restic's /home/hughboi)
+#   SQLite    every SQLite db under /home/hughboi/data (online backup + quick_check), except
+#             Vaultwarden and Pocket ID, which have their own jobs
+#
+# Each app reports through backup-report: urgent ntfy to the app's topic on failure, and a
+# critical alert (repeating every 6 h) if it fails or goes stale (26 h).
+#
+#   ansible-playbook playbooks/docker/db-dumps/main.yaml     # install/update + one run now
+#
+# Restore, e.g. Paperless: docker exec -i paperless-db pg_restore -U <user> -d <db> --clean < paperless.pgdump
+# or into a fresh instance: document_importer on the export. MariaDB: gunzip | mariadb ... <db>.
+- name: Database dumps (dock-prod)
+  hosts: dock-prod
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Tools
+      ansible.builtin.apt:
+        name: [python3, curl]
+        state: present
+
+    - name: backup-report helper
+      ansible.builtin.copy:
+        src: "{{ backup_report_src }}"
+        dest: /usr/local/sbin/backup-report
+        mode: "0755"
+
+    - name: ntfy server for backup-report (posts to each app's topic)
+      ansible.builtin.copy:
+        dest: /etc/backup-report.conf
+        mode: "0644"
+        content: |
+          # Managed by Ansible (ubuntu/backup-report and the backup playbooks)
+          NTFY_BASE={{ ntfy_base_url }}
+
+    - name: Dump folder (root only; restic reads it as root)
+      ansible.builtin.file:
+        path: /home/hughboi/backups/dumps
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Dump script
+      ansible.builtin.copy:
+        src: files/dock-prod-dumps
+        dest: /usr/local/sbin/dock-prod-dumps
+        mode: "0755"
+
+    - name: Units
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        mode: "0644"
+        content: "{{ item.content }}"
+      loop:
+        - name: dock-prod-dumps.service
+          content: |
+            # Managed by ansible/playbooks/docker/db-dumps
+            [Unit]
+            Description=Consistent database dumps and volume archives (before restic)
+            [Service]
+            Type=oneshot
+            Nice=10
+            IOSchedulingClass=idle
+            ExecStart=/usr/local/sbin/dock-prod-dumps
+        - name: dock-prod-dumps.timer
+          content: |
+            # Managed by ansible/playbooks/docker/db-dumps
+            [Unit]
+            Description=Nightly database dumps
+            [Timer]
+            OnCalendar=*-*-* 23:30:00 America/Denver
+            Persistent=true
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Enable the timer
+      ansible.builtin.systemd:
+        name: dock-prod-dumps.timer
+        enabled: true
+        state: started
+        daemon_reload: true
+      when: not ansible_check_mode
+
+    - name: Run once now (fails the play if any app fails)
+      ansible.builtin.systemd:
+        name: dock-prod-dumps.service
+        state: started
+      when: not ansible_check_mode

@@ -1,0 +1,66 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: romm-mariadb
+  namespace: romm
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: romm-mariadb
+  template:
+    metadata:
+      labels:
+        app: romm-mariadb
+    spec:
+      containers:
+        - name: mariadb
+          image: mariadb:11.4
+          ports:
+            - containerPort: 3306
+          env:
+            - name: MYSQL_DATABASE
+              value: romm
+            - name: MYSQL_USER
+              value: romm-user
+            - name: MYSQL_PASSWORD  # without it the entrypoint never creates MYSQL_USER
+              valueFrom:
+                secretKeyRef:
+                  name: romm-env
+                  key: DB_PASSWD
+          envFrom:
+            - secretRef:
+                name: romm-env
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/mysql
+          readinessProbe:
+            exec:
+              command: ["mariadb-admin", "ping", "-h", "localhost"]  # MariaDB 11 images dropped the mysql* aliases
+            initialDelaySeconds: 15
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"            # DBs burst (checkpoints, vacuum): tight limits throttled them
+              memory: 512Mi
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: romm-mysql
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: romm-mariadb
+  namespace: romm
+spec:
+  selector:
+    app: romm-mariadb
+  ports:
+    - port: 3306
+      targetPort: 3306

@@ -1,0 +1,37 @@
+{
+  "prune": [
+    {
+      "id": "keep-top",
+      "store": "zfs-backups",
+      "max-depth": 0,
+      "schedule": "08:30",
+      "keep-daily": 7,
+      "keep-weekly": 8,
+      "keep-monthly": 12,
+      "keep-yearly": 1,
+      "comment": "VMs of pve-srv-1 (top level only): 7 daily, 8 weekly, 12 monthly, 1 yearly"
+    },
+    {
+      "id": "keep-talos",
+      "store": "zfs-backups",
+      "ns": "talos",
+      "schedule": "08:30",
+      "keep-daily": 7,
+      "keep-weekly": 4,
+      "comment": "Talos nodes: 7 daily, 4 weekly"
+    }
+  ],
+  "verify": [
+    {
+      "id": "verify-zfs-backups",
+      "store": "zfs-backups",
+      "schedule": "07:00",
+      "ignore-verified": true,
+      "outdated-after": 30,
+      "comment": "Every namespace, daily after the backups: new snapshots, and again 30 days after a snapshot was last checked"
+    }
+  ],
+  "gc": {
+    "zfs-backups": "09:00"
+  }
+}

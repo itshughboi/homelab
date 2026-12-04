@@ -1,0 +1,46 @@
+---
+# Drift report: what on a host was configured outside the OS packages (cron jobs, hand-made systemd
+# units, changed and added files in /etc, hand-installed packages, software in /usr/local and /opt,
+# login accounts, containers not started from the repo). Read-only: it changes nothing.
+#
+#   ansible-playbook playbooks/ubuntu/drift-report/main.yaml                 # every host
+#   ansible-playbook playbooks/ubuntu/drift-report/main.yaml -l dock-prod    # one host
+#
+# The report is printed and saved on the machine running Ansible: /tmp/drift-report/<host>.txt
+# How to read it and what to do with a line: README.md.
+
+- name: Drift report
+  hosts: all
+  gather_facts: false
+  become: true
+  vars:
+    repo_on_host: /home/hughboi/homelab
+  tasks:
+    - name: Collect (read-only)
+      ansible.builtin.script:
+        cmd: drift.sh {{ repo_on_host }}
+      register: drift
+      changed_when: false
+      check_mode: false
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: "{{ drift.stdout_lines }}"
+
+    - name: Folder for the saved copies, on the machine running Ansible
+      ansible.builtin.file:
+        path: /tmp/drift-report
+        state: directory
+        mode: "0700"
+      delegate_to: localhost
+      become: false
+      changed_when: false
+
+    - name: Save a copy on the machine running Ansible
+      ansible.builtin.copy:
+        content: "{{ drift.stdout }}"
+        dest: "/tmp/drift-report/{{ inventory_hostname }}.txt"
+        mode: "0600"
+      delegate_to: localhost
+      become: false
+      changed_when: false

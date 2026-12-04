@@ -1,0 +1,22 @@
+# Issue and PR labels for this repo, applied by scripts/gitea-labels.sh --apply. name<TAB>color<TAB>description
+# A label in Gitea but not here is reported; scripts/gitea-labels.sh --prune deletes it (after asking).
+needs-approval	#d73a4a	Renovate PR that waits for a person (renovate.json, last rule)
+core-infra	#b60205	Renovate: core infrastructure, always a PR
+major	#b60205	Renovate: major version
+renovate	#0e8a16	Opened by Renovate
+blocked	#5319e7	Waits on something else: hardware, another issue, a decision
+area/backups	#1d76db	PBS, restic, dumps, Longhorn and etcd backups
+area/network	#1d76db	UniFi, VLANs, firewall, Tailscale
+area/dns	#1d76db	BIND, AdGuard, Unbound, ExternalDNS, records
+area/security	#1d76db	Access, SSO, secrets, certificates, hardening
+area/talos	#1d76db	The Talos cluster, Argo CD, Kubernetes apps
+area/proxmox	#1d76db	Proxmox hosts, PBS host, VMs, OpenTofu
+area/storage	#1d76db	TrueNAS, Synology, NFS, Longhorn
+area/monitoring	#1d76db	Prometheus, Alertmanager, Grafana, Loki, ntfy
+area/docker	#1d76db	Docker services on dock-prod and Athena
+area/ci	#1d76db	Gitea Actions, Semaphore, Renovate, deploy on merge
+area/docs	#1d76db	Documentation
+bug	#ee0701	Something is not working
+enhancement	#84b6eb	New feature or improvement
+documentation	#0075ca	Docs only
+duplicate	#cccccc	Already covered by another issue or PR

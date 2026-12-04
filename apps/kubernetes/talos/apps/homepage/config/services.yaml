@@ -1,0 +1,526 @@
+# Talos lab dashboard (https://home.talos.hughboi.cc). Same services as the Docker homepage,
+# pointing at *.talos.hughboi.cc.
+#
+# - siteMonitor: in-cluster HTTP check (no TLS/DNS dependency) = the card's dot.
+# - namespace + app/podSelector: pod status, CPU and memory from the Kubernetes API (shown on hover,
+#   see custom.css). Cards without a web UI show the pod status as their dot.
+# - Proxmox and Storage are full-width rows with their numbers always shown; the app groups are
+#   columns of 4-7 cards (settings.yaml layout). Storage numbers come from Prometheus
+#   (prometheusmetric), the same data as the Grafana storage dashboards.
+# - pve-srv-2/3/4 are the mini-PC Proxmox cluster the Talos VMs run on: a separate Proxmox
+#   installation from pve-srv-1, so its own read-only token (pve-token.sh homepage-minipc ->
+#   HOMEPAGE_VAR_PROXMOX_MINIPC_*). All three widgets ask ONE host's API (pve-srv-4: any member
+#   answers for every node). Each has its own siteMonitor (status dot). Trade-off: a check
+#   against a host that is frozen or off waits for its timeout; if the page gets slow while a mini
+#   PC is down, that is why (pve-srv-3 froze repeatedly in 2026-11).
+# - Each Proxmox tile has a second widget: CPU and NVMe temperature. Proxmox's API has no
+#   temperatures; these come from the host's node_exporter (hwmon), which this cluster's Prometheus
+#   scrapes (job proxmox-hosts-fallback). "CPU" = the coretemp/k10temp chip, "GPU" = the
+#   graphics chip's sensor, "Disk" = the drive (NVMe, or a SATA drive through the drivetemp module that
+#   playbooks/proxmox/thermal loads; pve-srv-4 has two SATA SSDs). No sensor = "-".
+# - PBS: Homepage's own widget, read-only token homepage@pbs!talos (pbs-token.sh ->
+#   HOMEPAGE_VAR_PBS_*). Needs the firewall rule Talos -> 10.10.10.6:8007 (issue #176).
+# - Hoarder, Paperless-ngx and Tube Archivist are parked on Talos (replicas 0, Talos README); their
+#   tiles point at production on Docker.
+
+- Proxmox:
+  - pve-srv-1:
+      # by name: valid Let's Encrypt cert (PVE's own ACME) and Pocket ID login; the IP still works
+      href: https://pve-srv-1.hughboi.cc:8006
+      description: TrueNAS, PBS, Athena, dock-prod · 10.10.10.1
+      icon: proxmox.png
+      siteMonitor: https://10.10.10.1:8006
+      widgets:
+        - type: proxmox
+          url: https://10.10.10.1:8006
+          username: '{{HOMEPAGE_VAR_PROXMOX_USERNAME}}'
+          password: '{{HOMEPAGE_VAR_PROXMOX_PASSWORD}}'
+          node: pve-srv-1
+          fields:
+          - vms
+          - resources.cpu
+          - resources.mem
+        - type: prometheusmetric
+          url: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+          refreshInterval: 60000
+          metrics:
+            - label: CPU
+              query: max(node_hwmon_temp_celsius{instance="pve-srv-1"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~"coretemp|k10temp|zenpower"})
+              format: {type: number, suffix: " °C", options: {maximumFractionDigits: 0}}
+            - label: GPU
+              query: max(node_hwmon_temp_celsius{instance="pve-srv-1"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~"amdgpu|i915|xe|radeon|nouveau"})
+              format: {type: number, suffix: " °C", options: {maximumFractionDigits: 0}}
+            - label: Disk
+              query: max(node_hwmon_temp_celsius{instance="pve-srv-1"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~"nvme|drivetemp"})
+              format: {type: number, suffix: " °C", options: {maximumFractionDigits: 0}}
+  - pve-srv-2:
+      href: https://pve-srv-2.hughboi.cc:8006
+      description: Talos cp1 + w1 · 10.10.10.2
+      icon: proxmox.png
+      siteMonitor: https://10.10.10.2:8006
+      widgets:
+        - type: proxmox
+          url: https://10.10.10.4:8006
+          username: '{{HOMEPAGE_VAR_PROXMOX_MINIPC_USERNAME}}'
+          password: '{{HOMEPAGE_VAR_PROXMOX_MINIPC_PASSWORD}}'
+          node: pve-srv-2
+          fields:
+          - vms
+          - resources.cpu
+          - resources.mem
+        - type: prometheusmetric
+          url: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+          refreshInterval: 60000
+          metrics:
+            - label: CPU
+              query: max(node_hwmon_temp_celsius{instance="pve-srv-2"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~"coretemp|k10temp|zenpower"})
+              format: {type: number, suffix: " °C", options: {maximumFractionDigits: 0}}
+            - label: GPU
+              query: max(node_hwmon_temp_celsius{instance="pve-srv-2"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~"amdgpu|i915|xe|radeon|nouveau"})
+              format: {type: number, suffix: " °C", options: {maximumFractionDigits: 0}}
+            - label: Disk
+              query: max(node_hwmon_temp_celsius{instance="pve-srv-2"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~"nvme|drivetemp"})
+              format: {type: number, suffix: " °C", options: {maximumFractionDigits: 0}}
+  - pve-srv-3:
+      href: https://pve-srv-3.hughboi.cc:8006
+      description: Talos cp2 + w2 · 10.10.10.3
+      icon: proxmox.png
+      siteMonitor: https://10.10.10.3:8006
+      widgets:
+        - type: proxmox
+          url: https://10.10.10.4:8006
+          username: '{{HOMEPAGE_VAR_PROXMOX_MINIPC_USERNAME}}'
+          password: '{{HOMEPAGE_VAR_PROXMOX_MINIPC_PASSWORD}}'
+          node: pve-srv-3
+          fields:
+          - vms
+          - resources.cpu
+          - resources.mem
+        - type: prometheusmetric
+          url: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+          refreshInterval: 60000
+          metrics:
+            - label: CPU
+              query: max(node_hwmon_temp_celsius{instance="pve-srv-3"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~"coretemp|k10temp|zenpower"})
+              format: {type: number, suffix: " °C", options: {maximumFractionDigits: 0}}
+            - label: GPU
+              query: max(node_hwmon_temp_celsius{instance="pve-srv-3"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~"amdgpu|i915|xe|radeon|nouveau"})
+              format: {type: number, suffix: " °C", options: {maximumFractionDigits: 0}}
+            - label: Disk
+              query: max(node_hwmon_temp_celsius{instance="pve-srv-3"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~"nvme|drivetemp"})
+              format: {type: number, suffix: " °C", options: {maximumFractionDigits: 0}}
+  - pve-srv-4:
+      href: https://pve-srv-4.hughboi.cc:8006
+      description: Talos cp3 + w3 · 10.10.10.4
+      icon: proxmox.png
+      siteMonitor: https://10.10.10.4:8006
+      widgets:
+        - type: proxmox
+          url: https://10.10.10.4:8006
+          username: '{{HOMEPAGE_VAR_PROXMOX_MINIPC_USERNAME}}'
+          password: '{{HOMEPAGE_VAR_PROXMOX_MINIPC_PASSWORD}}'
+          node: pve-srv-4
+          fields:
+          - vms
+          - resources.cpu
+          - resources.mem
+        - type: prometheusmetric
+          url: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+          refreshInterval: 60000
+          metrics:
+            - label: CPU
+              query: max(node_hwmon_temp_celsius{instance="pve-srv-4"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~"coretemp|k10temp|zenpower"})
+              format: {type: number, suffix: " °C", options: {maximumFractionDigits: 0}}
+            - label: GPU
+              query: max(node_hwmon_temp_celsius{instance="pve-srv-4"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~"amdgpu|i915|xe|radeon|nouveau"})
+              format: {type: number, suffix: " °C", options: {maximumFractionDigits: 0}}
+            - label: Disk
+              query: max(node_hwmon_temp_celsius{instance="pve-srv-4"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~"nvme|drivetemp"})
+              format: {type: number, suffix: " °C", options: {maximumFractionDigits: 0}}
+- Kubernetes:
+  - Argo CD:
+      href: https://argocd.talos.hughboi.cc
+      description: GitOps · syncs main
+      icon: argo-cd.png
+      siteMonitor: http://argocd-server.argocd.svc.cluster.local:80
+      namespace: argocd
+      app: argocd-server
+      # Same data as the ArgoCdApp* alerts (homelab-rules.yaml): argocd_app_info per application.
+      widget:
+        type: prometheusmetric
+        url: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+        refreshInterval: 60000
+        metrics:
+          - label: Apps
+            query: count(count by (name) (argocd_app_info))
+          - label: Drift
+            query: count(count by (name) (argocd_app_info{sync_status!="Synced"})) or vector(0)
+          - label: Sick
+            query: count(count by (name) (argocd_app_info{health_status!~"Healthy|Progressing"})) or vector(0)
+  - Headlamp:
+      href: https://headlamp.talos.hughboi.cc
+      description: Cluster UI · logs, exec
+      icon: headlamp.png
+      siteMonitor: http://headlamp.headlamp.svc.cluster.local:80
+      namespace: headlamp
+      app: headlamp
+  # No Traefik / Cilium tiles: no UI, and if this page loads they're working. cert-manager and
+  # ExternalDNS show a real health number from Prometheus instead of "pod is running".
+  - cert-manager:
+      href: https://grafana.hughboi.cc/d/homelab-uptime-central/uptime
+      description: Let's Encrypt certificates
+      icon: cert-manager.png
+      widget:
+        type: prometheusmetric
+        url: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+        refreshInterval: 300000
+        metrics:
+          - label: Ready
+            query: count(certmanager_certificate_ready_status{condition="True"} == 1)
+          - label: Next expiry
+            query: min(certmanager_certificate_expiration_timestamp_seconds - time()) / 86400
+            format: {type: number, suffix: " days", options: {maximumFractionDigits: 0}}
+  - ExternalDNS:
+      description: '*.talos → BIND9'
+      icon: kubernetes.png
+      widget:
+        type: prometheusmetric
+        url: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+        refreshInterval: 60000
+        metrics:
+          - label: Last sync
+            query: time() - max(external_dns_controller_last_sync_timestamp_seconds)
+            format: {type: duration}
+          - label: Records
+            query: sum(external_dns_registry_endpoints_total)
+- Infrastructure:
+  - Gitea:
+      href: https://gitea.hughboi.cc
+      description: Git · Athena
+      icon: gitea.png
+      siteMonitor: http://10.10.10.8:3000
+  # The real Semaphore, on Athena (the copy in this cluster was retired 2026-11-14, _sunset/).
+  # Checked through Traefik on dock-prod: the firewall allows Talos -> dock-prod 443, not Athena 3001.
+  - Semaphore:
+      href: https://semaphore.hughboi.cc
+      description: Ansible runs · Athena
+      icon: semaphore.png
+      siteMonitor: https://semaphore.hughboi.cc
+  - Pocket ID:
+      href: https://pocket.hughboi.cc
+      description: SSO · passkeys · dock-prod
+      icon: pocket-id-light.png
+      siteMonitor: https://pocket.hughboi.cc
+  - Adguard:
+      href: https://adguard.talos.hughboi.cc
+      description: DNS filtering
+      icon: adguard-home.png
+      siteMonitor: http://adguard-web.adguard.svc.cluster.local:80
+      namespace: adguard
+      app: adguard-home
+      podSelector: app=adguard-home
+  - Unifi:
+      href: https://unifi.hughboi.cc
+      description: Network controller
+      icon: unifi.png
+      # through Traefik on dock-prod: the firewall allows Talos -> dock-prod 443, not 8443
+      siteMonitor: https://unifi.hughboi.cc
+      # Live WAN throughput + the gateway's last speed test. The UniFi poller's metrics only exist
+      # in the central Prometheus on dock-prod, read through its query-only route
+      # (metrics.hughboi.cc, Talos nodes only, the existing Talos -> dock-prod 443 rule). Same
+      # numbers and 15 s refresh as the tile on dock-prod's Homepage. Empty when dock-prod is down.
+      widget:
+        type: prometheusmetric
+        url: https://metrics.hughboi.cc
+        refreshInterval: 15000
+        metrics:
+          - label: Down
+            query: sum(unpoller_device_wan_receive_rate_bytes) * 8
+            format: {type: bitrate}
+          - label: Up
+            query: sum(unpoller_device_wan_transmit_rate_bytes) * 8
+            format: {type: bitrate}
+          - label: Speedtest down
+            query: max(unpoller_device_speedtest_download)
+            format: {type: number, suffix: " Mbps", options: {maximumFractionDigits: 0}}
+          - label: Speedtest up
+            query: max(unpoller_device_speedtest_upload)
+            format: {type: number, suffix: " Mbps", options: {maximumFractionDigits: 0}}
+- Monitoring:
+  - Grafana:
+      href: https://grafana.talos.hughboi.cc
+      description: Dashboards · logs
+      icon: grafana.png
+      siteMonitor: http://kube-prometheus-stack-grafana.monitoring.svc.cluster.local:80
+      namespace: monitoring
+      app: grafana
+      podSelector: app.kubernetes.io/name=grafana
+  - Uptime:
+      href: https://grafana.hughboi.cc/d/homelab-uptime-central/uptime
+      description: Uptime checks
+      icon: mdi-heart-pulse
+  - Nodes:
+      href: https://grafana.talos.hughboi.cc/d/7d57716318ee0dddbac5a7f451fb7753
+      description: Node exporter
+      icon: mdi-server-outline
+  - Prometheus:
+      href: https://prometheus.talos.hughboi.cc
+      description: Metrics · alerts
+      icon: prometheus.png
+      siteMonitor: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+      namespace: monitoring
+      app: prometheus
+      podSelector: app.kubernetes.io/name=prometheus
+  - Hubble:
+      href: https://hubble.talos.hughboi.cc
+      description: Network flows
+      icon: cilium.png
+      siteMonitor: http://hubble-ui.kube-system.svc.cluster.local:80
+      namespace: kube-system
+      app: hubble-ui
+      podSelector: k8s-app=hubble-ui
+  # Firing alerts in this cluster's Prometheus. Watchdog (always firing by design) and InfoInhibitor
+  # are left out. The alerts for the Docker hosts live in the central Prometheus on dock-prod.
+  - Alerts:
+      href: https://prometheus.talos.hughboi.cc/alerts
+      description: Firing now
+      icon: mdi-bell-outline
+      widget:
+        type: prometheusmetric
+        url: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+        refreshInterval: 60000
+        metrics:
+          - label: Crit
+            query: count(ALERTS{alertstate="firing", severity="critical"}) or vector(0)
+          - label: Warn
+            query: count(ALERTS{alertstate="firing", severity="warning"}) or vector(0)
+          - label: Pend
+            query: count(ALERTS{alertstate="pending", alertname!~"Watchdog|InfoInhibitor"}) or vector(0)
+- Personal:
+  - Vaultwarden:
+      href: https://vaultwarden.hughboi.cc
+      description: Passwords
+      icon: vaultwarden-light.png
+      siteMonitor: https://vaultwarden.hughboi.cc
+  - ezBookKeeping:
+      href: https://bookkeeping.talos.hughboi.cc
+      description: Finances
+      icon: ezbookkeeping.png
+      siteMonitor: http://ezbookkeeping.ezbookkeeping.svc.cluster.local:8080
+      namespace: ezbookkeeping
+      app: ezbookkeeping
+      podSelector: app=ezbookkeeping
+  - Fasten Health:
+      href: https://fastenhealth.talos.hughboi.cc
+      description: Health records
+      icon: fasten-health.svg
+      siteMonitor: http://fasten-health.fasten-health.svc.cluster.local:8080
+      namespace: fasten-health
+      app: fasten-health
+      podSelector: app=fasten-health
+  - Mealie:
+      href: https://mealie.talos.hughboi.cc
+      description: Recipes
+      icon: mealie.png
+      siteMonitor: http://mealie.mealie.svc.cluster.local:9000
+      namespace: mealie
+      app: mealie
+      podSelector: app=mealie
+  - SearXNG:
+      href: https://search.talos.hughboi.cc
+      description: Private search
+      icon: searxng.png
+      siteMonitor: http://searxng.searxng.svc.cluster.local:8080
+      namespace: searxng
+      app: searxng
+      podSelector: app=searxng
+  - Hoarder:
+      href: https://hoarder.hughboi.cc
+      description: Bookmarks
+      icon: hoarder.png
+      siteMonitor: https://hoarder.hughboi.cc
+  - Paperless-ngx:
+      href: https://paperless.hughboi.cc
+      description: Documents
+      icon: paperless.png
+      siteMonitor: https://paperless.hughboi.cc
+- Media:
+  - Immich:
+      href: https://immich.hughboi.cc
+      description: Photos
+      icon: immich.png
+      siteMonitor: https://immich.hughboi.cc
+  - Eros:
+      href: https://eros.hughboi.cc
+      description: Photos (Eros)
+      icon: immich.png
+      siteMonitor: https://eros.hughboi.cc
+  - Jellyfin:
+      href: https://jellyfin.hughboi.cc
+      description: Movies · TV
+      icon: jellyfin.png
+      siteMonitor: https://jellyfin.hughboi.cc
+  - Romm:
+      href: https://romm.talos.hughboi.cc
+      description: Game library
+      icon: romm.png
+      siteMonitor: http://romm.romm.svc.cluster.local:8080
+      namespace: romm
+      app: romm
+      podSelector: app=romm
+  - FreshRSS:
+      href: https://freshrss.talos.hughboi.cc
+      description: RSS reader
+      icon: freshrss.png
+      siteMonitor: http://freshrss.freshrss.svc.cluster.local:80
+      namespace: freshrss
+      app: freshrss
+      podSelector: app=freshrss
+  - YT Archive:
+      href: https://yt.hughboi.cc
+      description: YouTube archive
+      icon: youtube.png
+      siteMonitor: https://yt.hughboi.cc
+- Home & Automation:
+  - Ntfy:
+      href: https://ntfy.hughboi.cc
+      description: Push notifications · dock-prod
+      icon: ntfy.png
+      siteMonitor: https://ntfy.hughboi.cc
+  - Syncthing:
+      href: https://syncthing.talos.hughboi.cc
+      description: File sync
+      icon: syncthing.svg
+      siteMonitor: http://syncthing-ui.syncthing.svc.cluster.local:8384
+      namespace: syncthing
+      app: syncthing
+      podSelector: app=syncthing
+  # FileBrowser Quantum on dock-prod (apps/docker/filebrowser-quantum), Pocket ID login. The old
+  # File Browser in this cluster was retired 2026-11-14 (_sunset/file-browser).
+  - File Quantum:
+      href: https://files.hughboi.cc
+      description: NAS folders · read-only
+      icon: filebrowser.png
+      siteMonitor: https://files.hughboi.cc
+- Storage:
+  - Longhorn:
+      href: https://longhorn.talos.hughboi.cc
+      description: Cluster volumes
+      icon: longhorn.svg
+      siteMonitor: http://longhorn-frontend.longhorn-system.svc.cluster.local:80
+      widget:
+        type: prometheusmetric
+        url: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+        refreshInterval: 60000
+        metrics:
+          - label: Used
+            query: sum(longhorn_node_storage_usage_bytes) / sum(longhorn_node_storage_capacity_bytes) * 100
+            format: {type: percent, options: {maximumFractionDigits: 0}}
+          - label: Free
+            query: sum(longhorn_node_storage_capacity_bytes - longhorn_node_storage_usage_bytes)
+            format: {type: bytes}
+          - label: Healthy
+            query: count(longhorn_volume_robustness == 1)
+          - label: Degraded
+            query: count(longhorn_volume_robustness > 1) or vector(0)
+  - TrueNAS:
+      href: https://truenas.hughboi.cc
+      description: NAS · 10.10.10.5
+      icon: truenas.png
+      siteMonitor: https://10.10.10.5
+      # TrueNAS's Graphite feed has no pool capacity (only system mounts), so: pool health,
+      # uptime, free RAM. Needs the custom netdata.conf (TrueNAS README).
+      widget:
+        type: prometheusmetric
+        url: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+        refreshInterval: 60000
+        metrics:
+          - label: Pools OK
+            query: count(zfs_pool{job="truenas", state="online"} == 1)
+          - label: Pool issues
+            query: count(zfs_pool{job="truenas", state!="online"} == 1) or vector(0)
+          - label: Uptime
+            query: max(uptime{job="truenas"})
+            format: {type: duration}
+          - label: Free RAM
+            query: max(memory_available{job="truenas"}) * 1024 * 1024
+            format: {type: bytes}
+  - Synology:
+      href: http://10.10.10.15:5000
+      description: NAS · 10.10.10.15
+      icon: synology-dsm.png
+      siteMonitor: http://10.10.10.15:5000
+      widget:
+        type: prometheusmetric
+        url: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+        refreshInterval: 60000
+        metrics:
+          - label: Used
+            query: max((1 - raidFreeSize{job="synology", raidName="Volume 1"} / raidTotalSize{job="synology", raidName="Volume 1"}) * 100)
+            format: {type: percent, options: {maximumFractionDigits: 1}}
+          - label: Free
+            query: max(raidFreeSize{job="synology", raidName="Volume 1"})
+            format: {type: bytes}
+          - label: Temp
+            query: max(temperature{job="synology"})
+            format: {type: number, suffix: " °C"}
+          - label: Disks OK
+            query: count(diskHealthStatus{job="synology"} == 1)
+  - PBS:
+      href: https://pbs.hughboi.cc
+      description: VM backups
+      icon: proxmox.png
+      siteMonitor: https://10.10.10.6:8007
+      widget:
+        type: proxmoxbackupserver
+        url: https://10.10.10.6:8007
+        username: '{{HOMEPAGE_VAR_PBS_USERNAME}}'
+        password: '{{HOMEPAGE_VAR_PBS_PASSWORD}}'
+        fields:
+        - datastore_usage
+        - failed_tasks_24h
+        - cpu_usage
+        - memory_usage
+  # Age of the last successful run of the two backup CronJobs (the BackupJobMissing alert uses the
+  # same metric and fires after 26 h). Both run daily, so anything over a day needs a look.
+  - Backups:
+      href: https://longhorn.talos.hughboi.cc/#/backup
+      description: Time since the last good run
+      icon: mdi-backup-restore
+      widget:
+        type: prometheusmetric
+        url: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+        refreshInterval: 300000
+        metrics:
+          - label: etcd snapshot
+            query: time() - max(kube_cronjob_status_last_successful_time{cronjob="etcd-backup"})
+            format: {type: duration}
+          - label: Longhorn volumes
+            query: time() - max(kube_cronjob_status_last_successful_time{cronjob="backup-daily"})
+            format: {type: duration}
+# Calendar: off on Talos. The Talos homepage-env secret has no HOMEPAGE_VAR_GOOGLE_CALENDAR /
+# HOMEPAGE_VAR_ICLOUD_CALENDAR, so the card only ever said "No events" and logged "Invalid URL"
+# every poll. To bring it back: add both keys (secret.sh edit apps/homepage/homepage-env.sops.yaml),
+# uncomment this block and add "Calendar: {style: column}" to settings.yaml's layout.
+# - Calendar:
+#   - Agenda:
+#       widget:
+#         type: calendar
+#         firstDayInWeek: sunday
+#         view: agenda
+#         maxEvents: 6
+#         showTime: true
+#         timezone: America/Denver
+#         integrations:
+#         - type: ical
+#           url: ${HOMEPAGE_VAR_GOOGLE_CALENDAR}
+#           name: Google
+#           color: zinc
+#           params:
+#             showName: true
+#         - type: ical
+#           url: ${HOMEPAGE_VAR_ICLOUD_CALENDAR}
+#           name: iCloud
+#           color: zinc
+#           params:
+#             showName: true

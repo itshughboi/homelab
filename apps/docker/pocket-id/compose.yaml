@@ -1,0 +1,39 @@
+---
+services:
+  pocket-id:
+    container_name: pocket-id
+    image: ghcr.io/pocket-id/pocket-id:v2.7.0
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        tag: "{{.Name}}"
+        labels: "com.docker.compose.project,com.docker.compose.service"
+    environment:
+      - ANALYTICS_DISABLED=true   # no daily heartbeat to pocket-id analytics
+    env_file: .env
+    volumes:
+      - /home/hughboi/data/pocket_id/data:/app/data
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.pocket.entrypoints=http"
+      - "traefik.http.routers.pocket.rule=Host(`pocket.hughboi.cc`)"
+      - "traefik.http.middlewares.pocket-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.pocket.middlewares=pocket-https-redirect"
+      - "traefik.http.routers.pocket-secure.entrypoints=https"
+      - "traefik.http.routers.pocket-secure.rule=Host(`pocket.hughboi.cc`)"
+      - "traefik.http.routers.pocket-secure.tls=true"
+      - "traefik.http.routers.pocket-secure.service=pocket"
+      - "traefik.http.services.pocket.loadbalancer.server.port=1411"
+      - "traefik.docker.network=proxy"
+    networks:
+      - proxy
+
+
+networks:
+  proxy:
+    external: true

@@ -1,0 +1,15 @@
+---
+# Shared by every playbook (the one place to change them). Playbooks must NOT redefine these at
+# play level: play vars beat inventory group_vars, so a copy in a playbook silently wins.
+
+# Default ntfy topic for playbook reports and failures (docs/Notifications.md). Override per run
+# with -e ntfy_url=... (e.g. a test topic). vaultwarden_host has its own (n8n topic).
+ntfy_url: "https://ntfy.hughboi.cc/homelab"
+# ntfy server for per-app topics (backup-report posts to <base>/<app>)
+ntfy_base_url: "https://ntfy.hughboi.cc"
+# The backup-report helper every backup job installs (ansible/files/backup-report)
+backup_report_src: "{{ inventory_dir | dirname }}/files/backup-report"
+
+# Where people and scripts reach things
+homelab_domain: hughboi.cc
+dns_server: 10.10.10.8          # BIND on Athena; servers resolve through it only

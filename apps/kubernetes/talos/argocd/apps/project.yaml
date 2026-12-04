@@ -1,0 +1,28 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: talos
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"
+spec:
+  description: Talos lab platform + apps
+  sourceRepos:
+    - http://10.10.10.8:3000/hughboi/homelab.git
+    - https://charts.longhorn.io
+    - https://charts.jetstack.io
+    - https://kubernetes-sigs.github.io/external-dns/
+    - https://traefik.github.io/charts
+    - https://argoproj.github.io/argo-helm
+    - https://prometheus-community.github.io/helm-charts
+    - https://kubernetes-sigs.github.io/descheduler/
+    - https://kubernetes-sigs.github.io/headlamp/
+    - https://helm.cilium.io
+    - https://grafana.github.io/helm-charts
+    - https://oauth2-proxy.github.io/manifests
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: "*"
+  clusterResourceWhitelist:
+    - group: "*"
+      kind: "*"

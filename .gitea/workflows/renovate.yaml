@@ -1,0 +1,41 @@
+name: Renovate
+# Dependency updates for this repo (images, Helm charts, Terraform providers, CI actions, Ansible
+# collections). Runs as the Gitea user renovate-bot (token: Actions secret RENOVATE_TOKEN, scopes
+# repo+issue write, user/org/misc read). Config and merge policy: renovate.json, docs/Renovate.md.
+# Twice a day. New PRs only on Mondays 1-6 am Denver (renovate.json schedule: one weekly batch);
+# every run merges the PRs that may merge themselves once their CI is green.
+on:
+  schedule:
+    - cron: "17 9,21 * * *"   # UTC = 03:17 and 15:17 America/Denver (MDT)
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "true = only report what Renovate would do (no branches, PRs or merges)"
+        required: false
+        default: "false"
+
+jobs:
+  renovate:
+    name: Renovate
+    runs-on: ubuntu-latest
+    container:
+      image: renovate/renovate:44.146.1
+    timeout-minutes: 45
+    steps:
+      - name: Run Renovate
+        env:
+          RENOVATE_PLATFORM: gitea
+          # Job containers sit on Gitea's Docker network: talk to it directly, and clone through
+          # the same address instead of the public URL.
+          RENOVATE_ENDPOINT: http://gitea:3000/api/v1
+          RENOVATE_GIT_URL: endpoint
+          RENOVATE_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
+          RENOVATE_REPOSITORIES: hughboi/homelab
+          RENOVATE_GIT_AUTHOR: "renovate-bot <renovate-bot@hughboi.cc>"
+          RENOVATE_ONBOARDING: "false"
+          RENOVATE_REQUIRE_CONFIG: required
+          LOG_LEVEL: info
+          DRY: ${{ inputs.dry_run }}
+        run: |
+          if [ "$DRY" = "true" ]; then export RENOVATE_DRY_RUN=full; fi
+          renovate

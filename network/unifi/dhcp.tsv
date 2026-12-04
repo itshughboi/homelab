@@ -1,0 +1,14 @@
+# DHCP pool and DNS servers per network. Applied by scripts/unifi-dhcp.sh.
+# Rule: the pool is .100-.200 everywhere; addresses below .100 are fixed.
+# Columns (spaces or tabs): network, pool start, pool end, DNS 1, DNS 2 (optional)
+# 10.10.10.8 = BIND9 on Athena, 9.9.9.9 / 149.112.112.112 = Quad9. Who uses what and why: docs/1-networking/DNS-Design.md
+# (servers: BIND only, no AdGuard fallback; Home: AdGuard, later; everything untrusted: Quad9)
+Management    10.10.10.100  10.10.10.200  10.10.10.8
+OOB           10.10.20.100  10.10.20.200  10.10.10.8
+Talos         10.10.30.100  10.10.30.200  10.10.10.8
+IoT           10.10.50.100  10.10.50.200  9.9.9.9     149.112.112.112
+Home          10.10.60.100  10.10.60.200  9.9.9.9     149.112.112.112
+Guest         10.10.70.100  10.10.70.200  9.9.9.9     149.112.112.112
+Tailscale     10.10.80.100  10.10.80.200  10.10.10.8
+Torrent       10.10.90.100  10.10.90.200  9.9.9.9     149.112.112.112
+Provisioning  10.10.99.100  10.10.99.200  9.9.9.9     149.112.112.112

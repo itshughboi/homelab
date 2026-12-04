@@ -1,0 +1,85 @@
+/*
+ * Grafana Alloy on Athena: ships this host's container logs to Loki on dock-prod.
+ *
+ * Same "docker" block as dock-prod's Alloy (apps/docker/promgraftail/alloy/config.alloy), with
+ * host = "athena". A service's logs are picked up when its compose file uses the json-file
+ * driver with `tag` and `labels` (the standard per-service block; all of Athena's services do
+ * since 2026-11-27, and the Docker Loki plugin is retired).
+ *
+ * BIND: the stream must carry container_name="bind9" (the tag is the container name), or the
+ * 7-day retention rule in promgraftail/loki/config.yaml stops matching. BIND's query log is part
+ * of that stream (it logs queries to stdout).
+ *
+ * Run `alloy fmt config.alloy` before committing: a syntax error stops all log shipping from Athena.
+ */
+
+// Through Traefik on dock-prod. Open today; gets basic auth + a tenant when Loki's auth is turned on.
+loki.write "default" {
+  endpoint {
+    url = "https://loki.hughboi.cc/loki/api/v1/push"
+  }
+}
+
+// ── Docker container logs (json-file), no Docker socket needed ──────────────
+local.file_match "docker" {
+  path_targets = [{
+    __address__ = "localhost",
+    __path__    = "/var/lib/docker/containers/*/*-json.log",
+    job         = "docker",
+    host        = "athena",
+  }]
+}
+
+loki.source.file "docker" {
+  targets    = local.file_match.docker.targets
+  forward_to = [loki.process.docker.receiver]
+}
+
+loki.process "docker" {
+  stage.json {
+    expressions = {
+      log    = "log",
+      stream = "stream",
+      time   = "time",
+      attrs  = "attrs",
+    }
+  }
+
+  stage.json {
+    source      = "attrs"
+    expressions = {
+      container_name  = "tag",
+      compose_project = "\"com.docker.compose.project\"",
+      compose_service = "\"com.docker.compose.service\"",
+    }
+  }
+
+  stage.timestamp {
+    source = "time"
+    format = "RFC3339Nano"
+  }
+
+  stage.labels {
+    values = {
+      container_name  = "",
+      compose_project = "",
+      compose_service = "",
+      source          = "stream",
+    }
+  }
+
+  stage.match {
+    selector            = "{job=\"docker\", container_name=\"\"}"
+    action              = "drop"
+    drop_counter_reason = "container_without_tag"
+  }
+
+  stage.label_drop {
+    values = ["filename"]
+  }
+
+  stage.output {
+    source = "log"
+  }
+  forward_to = [loki.write.default.receiver]
+}

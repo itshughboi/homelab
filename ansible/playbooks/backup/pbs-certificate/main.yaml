@@ -1,0 +1,244 @@
+---
+# PBS gets a real certificate for its own name, pbs.hughboi.cc, the same way the Proxmox hosts
+# have theirs: PBS orders and renews it itself (Let's Encrypt, DNS-01 through Cloudflare), so
+# nothing has to be reachable from the internet and the web interface no longer needs Traefik.
+#
+# What it does, each step only if it is still missing:
+#   1. The Cloudflare API token comes from ansible/playbooks/proxmox/baseline-secrets.sops.yaml,
+#      decrypted on the controller (never logged, a file on PBS for a moment only).
+#   2. On PBS: an ACME account, the Cloudflare DNS plugin, the domain on the node, the order.
+#      PBS renews by itself from then on (its daily update timer).
+#   3. On every Proxmox host: "10.10.10.6 pbs.hughboi.cc" in /etc/hosts, so backups do not depend
+#      on DNS being up.
+#   4. On each Proxmox installation: every storage of type PBS is switched from the address plus a
+#      pinned certificate fingerprint to the name without a fingerprint. A pinned fingerprint
+#      would break the backups at every renewal; by name, Proxmox checks the certificate like a
+#      browser does. This includes pve-srv-1's "synology-pbs" (same PBS, other datastore): only
+#      how Proxmox connects changes, nothing in a datastore.
+#
+#   cd ansible
+#   ansible-playbook playbooks/backup/pbs-certificate/main.yaml
+# Afterwards the DNS record pbs.hughboi.cc can point at PBS itself (10.10.10.6) instead of Traefik.
+# The other things that talk to PBS (Homepage, the exporter, the uptime check) use
+# https://10.10.10.6:8007 without checking the certificate and are not affected.
+# The token lives in ansible/playbooks/proxmox/baseline-secrets.sops.yaml (scripts/proxmox-secrets.sh),
+# decrypted on the controller (Semaphore on Athena, or the Mac), never logged. Until 2026-12-01 it
+# was copied from pve-srv-1's ACME plugin, so a rebuilt pve-srv-1 broke this playbook.
+- name: Read the Cloudflare token (SOPS, on the controller)
+  hosts: proxmox_primary
+  gather_facts: false
+  become: false
+  vars:
+    ansible_become: false
+    baseline_secrets: "{{ playbook_dir }}/../../proxmox/baseline-secrets.sops.yaml"
+  tasks:
+    - name: The token
+      ansible.builtin.command: sops -d --extract '["cloudflare_acme_token"]' {{ baseline_secrets | quote }}
+      delegate_to: localhost
+      register: cf_token
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    # The plugin data Proxmox and PBS expect: KEY=value lines, base64 (the next play decodes it).
+    - name: As plugin data
+      ansible.builtin.set_fact:
+        cf_data_b64: "{{ ('CF_Token=' ~ cf_token.stdout | trim) | b64encode }}"
+      no_log: true
+
+    - name: It was found
+      ansible.builtin.assert:
+        that: cf_token.stdout | trim | length > 20
+        fail_msg: "no cloudflare_acme_token in {{ baseline_secrets }} (scripts/proxmox-secrets.sh)"
+        quiet: true
+
+- name: Certificate for PBS
+  hosts: backup_servers
+  gather_facts: false
+  become: false
+  vars:
+    ansible_become: false
+    pbs_name: pbs.hughboi.cc
+    acme_account: default
+    acme_contact: letsencrypt@hughboi.cc
+    acme_directory: https://acme-v02.api.letsencrypt.org/directory
+    acme_plugin: cloudflare
+    # Proxmox VE stores the plugin data as URL-safe base64 without the "=" padding at the end;
+    # b64decode wants the standard alphabet and the padding back.
+    cf_data_raw: "{{ hostvars[groups['proxmox_primary'][0]].cf_data_b64 }}"
+    cf_data_b64: "{{ (cf_data_raw | replace('-', '+') | replace('_', '/')) ~ ('=' * ((4 - (cf_data_raw | length) % 4) % 4)) }}"
+  tasks:
+    - name: The certificate as it is
+      ansible.builtin.command: proxmox-backup-manager cert info
+      register: cert
+      changed_when: false
+      check_mode: false
+
+    - name: Is it already a real one for the name
+      ansible.builtin.set_fact:
+        pbs_cert_ok: "{{ ('DNS:' ~ pbs_name) in cert.stdout and 'O = Proxmox Backup Server' not in (cert.stdout | regex_search('Issuer:[^\n]*') | default('', true)) }}"
+
+    - name: ACME accounts
+      ansible.builtin.command: proxmox-backup-manager acme account list --output-format json
+      register: accounts
+      changed_when: false
+      check_mode: false
+
+    - name: Register the account
+      when: not pbs_cert_ok and acme_account not in (accounts.stdout | from_json | map(attribute='name') | list)
+      block:
+        - name: Let's Encrypt's terms of service (their address)
+          ansible.builtin.command: proxmox-backup-debug api get /config/acme/tos --directory {{ acme_directory }} --output-format json
+          register: tos
+          changed_when: false
+
+        - name: Register
+          ansible.builtin.command: >-
+            proxmox-backup-debug api create /config/acme/account --name {{ acme_account }}
+            --contact {{ acme_contact }} --directory {{ acme_directory }}
+            --tos_url {{ tos.stdout | regex_search('https://[^"\s]+') }}
+          changed_when: true
+
+        - name: The account is there
+          ansible.builtin.command: proxmox-backup-manager acme account list --output-format json
+          register: accounts_after
+          changed_when: false
+          retries: 12
+          delay: 5
+          until: acme_account in (accounts_after.stdout | from_json | map(attribute='name') | list)
+
+    - name: ACME plugins
+      ansible.builtin.command: proxmox-backup-manager acme plugin list --output-format json
+      register: plugins
+      changed_when: false
+      check_mode: false
+
+    - name: Add the Cloudflare DNS plugin
+      when: not pbs_cert_ok and acme_plugin not in (plugins.stdout | from_json | map(attribute='plugin') | list)
+      block:
+        - name: The token reads as KEY=value lines
+          ansible.builtin.assert:
+            that: (cf_data_b64 | b64decode) is search('^[A-Za-z_]+=', multiline=True)
+            fail_msg: "the Cloudflare token did not make KEY=value plugin data"
+            quiet: true
+          no_log: true
+
+        - name: The token, in a file for a moment
+          ansible.builtin.copy:
+            dest: /root/.acme-plugin-data
+            mode: "0600"
+            content: "{{ cf_data_b64 | b64decode }}"
+          no_log: true
+
+        - name: Add the plugin
+          ansible.builtin.command: proxmox-backup-manager acme plugin add dns {{ acme_plugin }} --api cf --data /root/.acme-plugin-data
+          changed_when: true
+      always:
+        - name: Remove the file
+          ansible.builtin.file:
+            path: /root/.acme-plugin-data
+            state: absent
+
+    - name: The node's settings
+      ansible.builtin.command: proxmox-backup-manager node show --output-format json
+      register: node
+      changed_when: false
+      check_mode: false
+
+    - name: Account and domain on the node
+      ansible.builtin.command: >-
+        proxmox-backup-manager node update --acme account={{ acme_account }}
+        --acmedomain0 {{ pbs_name }},plugin={{ acme_plugin }}
+      changed_when: true
+      when: not pbs_cert_ok and pbs_name not in node.stdout
+
+    # --force: without it PBS answers "does not expire within the next 30 days, not renewing" and
+    # does nothing, because the self-signed certificate it starts with is valid for a thousand
+    # years (first run, 2026-11-30). This task only runs while the certificate is not a real one.
+    - name: Order the certificate (a minute or two; PBS switches to it by itself)
+      ansible.builtin.command: proxmox-backup-manager acme cert order --force true
+      register: cert_order
+      changed_when: true
+      async: 600
+      poll: 10
+      when: not pbs_cert_ok
+
+    - name: The certificate now
+      ansible.builtin.command: proxmox-backup-manager cert info
+      register: cert_after
+      changed_when: false
+      retries: 12
+      delay: 10
+      until: ('DNS:' ~ pbs_name) in cert_after.stdout
+      when: not pbs_cert_ok and not ansible_check_mode
+
+    - name: Good from here on
+      ansible.builtin.set_fact:
+        pbs_cert_ok: true
+      when: cert_after is not skipped
+
+    - name: Show it
+      ansible.builtin.debug:
+        msg: "{{ (cert_after.stdout_lines if cert_after is not skipped else cert.stdout_lines)[:8] }}"
+
+- name: Proxmox reaches PBS by its name
+  hosts: proxmox
+  gather_facts: false
+  become: false
+  vars:
+    ansible_become: false
+    pbs_name: pbs.hughboi.cc
+    pbs_addr: "{{ hostvars[groups['backup_servers'][0]].ansible_host }}"
+    pbs_cert_ok: "{{ hostvars[groups['backup_servers'][0]].pbs_cert_ok | default(false) }}"
+  tasks:
+    - name: The name resolves without DNS
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: '\s{{ pbs_name | regex_escape }}(\s|$)'
+        line: "{{ pbs_addr }} {{ pbs_name }}"
+      when: pbs_cert_ok
+
+    # One member per installation is enough: storage.cfg is shared by a cluster.
+    - name: Storages of type PBS that still use the address or a pinned fingerprint
+      ansible.builtin.shell: |
+        set -o pipefail
+        awk '$1 == "pbs:" {id = $2} /^[a-z]+: / && $1 != "pbs:" {id = ""}
+             id && (($1 == "server" && $2 != "{{ pbs_name }}") || $1 == "fingerprint") {print id}' /etc/pve/storage.cfg | sort -u
+      args:
+        executable: /bin/bash
+      register: todo
+      changed_when: false
+      check_mode: false
+      when: pbs_cert_ok and inventory_hostname in ['pve-srv-1', 'pve-srv-2']
+
+    # Proxmox does not let "pvesm set" change a storage's server ("fixed parameter"), and removing
+    # and re-adding the storage would need its secret again. So the file itself is edited: in every
+    # "pbs:" section the server becomes the name and the fingerprint line goes. The file as it was
+    # is kept in /root/storage.cfg.before-pbs-name. /etc/pve does not allow the usual
+    # write-then-rename, so it is written with cat.
+    - name: Switch them to the name, without a fingerprint
+      ansible.builtin.shell: |
+        set -euo pipefail
+        cp /etc/pve/storage.cfg /root/storage.cfg.before-pbs-name
+        awk '$1 == "pbs:" {p = 1} /^[a-z]+: / && $1 != "pbs:" {p = 0}
+             p && $1 == "fingerprint" {next}
+             p && $1 == "server" {sub(/server .*/, "server {{ pbs_name }}")}
+             {print}' /root/storage.cfg.before-pbs-name > /root/storage.cfg.new
+        grep -q '^pbs: ' /root/storage.cfg.new
+        cat /root/storage.cfg.new > /etc/pve/storage.cfg
+        rm -f /root/storage.cfg.new
+      args:
+        executable: /bin/bash
+      changed_when: true
+      when: todo is not skipped and (todo.stdout_lines | length > 0)
+
+    - name: The backup storage still answers
+      ansible.builtin.shell: set -o pipefail; pvesm status --storage pbs | grep -E '^pbs .* active'
+      args:
+        executable: /bin/bash
+      register: st
+      changed_when: false
+      retries: 5
+      delay: 5
+      until: st.rc == 0
+      when: todo is not skipped and not ansible_check_mode

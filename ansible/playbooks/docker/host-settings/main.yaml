@@ -1,0 +1,129 @@
+---
+# dock-prod's host-level settings that were made by hand and that the containers depend on
+# (found by the drift report, 2026-11-14). Everything here matches what is on the host today, so the
+# first run changes file locations, not behaviour.
+#
+#   ansible-playbook playbooks/docker/host-settings/main.yaml --check --diff
+#   ansible-playbook playbooks/docker/host-settings/main.yaml
+#
+# 1. Intel Arc A380 (transcoding for Jellyfin, machine learning for Immich): the two modprobe
+#    option files and the VA-API driver packages. A CHANGE to a modprobe file needs a reboot.
+# 2. Kernel settings: moved out of the hand-edited /etc/sysctl.conf into /etc/sysctl.d.
+# 3. systemd-resolved's stub listener off (AdGuard owns port 53): moved out of the hand-edited
+#    /etc/systemd/resolved.conf into a drop-in, next to dns.conf from playbooks/ubuntu/dns-client.
+# 4. Checks: the GPU's render device exists and VA-API answers, the kernel settings are live,
+#    nothing of resolved listens on port 53.
+
+- name: dock-prod host settings
+  hosts: dock-prod
+  gather_facts: false
+  become: true
+  tasks:
+    - name: GPU - i915 options (GuC + HuC firmware loading)
+      ansible.builtin.copy:
+        dest: /etc/modprobe.d/i915.conf
+        mode: "0644"
+        content: |
+          # Intel Arc DG2 / Xe GPU options
+          options i915 enable_guc=3
+      notify: Rebuild the initramfs
+
+    - name: GPU - xe driver bound to the Arc A380 (PCI id 56a5)
+      ansible.builtin.copy:
+        dest: /etc/modprobe.d/xe.conf
+        mode: "0644"
+        content: |
+          # Intel Xe driver options for DG2 Arc A380
+          options xe force_probe=56a5
+      notify: Rebuild the initramfs
+
+    - name: GPU - VA-API driver and its test tool
+      ansible.builtin.apt:
+        name: [intel-media-va-driver-non-free, vainfo]
+        state: present
+
+    - name: Kernel settings in their own file
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/60-homelab.conf
+        mode: "0644"
+        content: |
+          # Managed by ansible/playbooks/docker/host-settings
+          # Redis (several compose stacks) asks for this, or it warns that background saves can fail
+          vm.overcommit_memory = 1
+          # Routing between Docker networks and for Tailscale
+          net.ipv4.ip_forward = 1
+      notify: Load the kernel settings
+
+    - name: The same two settings leave the hand-edited /etc/sysctl.conf
+      ansible.builtin.lineinfile:
+        path: /etc/sysctl.conf
+        regexp: '^\s*{{ item }}\s*='
+        state: absent
+      loop: [vm.overcommit_memory, net.ipv4.ip_forward]
+      notify: Load the kernel settings
+
+    - name: Resolved - no stub listener, as a drop-in
+      ansible.builtin.copy:
+        dest: /etc/systemd/resolved.conf.d/no-stub.conf
+        mode: "0644"
+        content: |
+          # Managed by ansible/playbooks/docker/host-settings. AdGuard (container) listens on port 53.
+          [Resolve]
+          DNSStubListener=no
+
+    # The drop-in above already says the same, so the running resolved is not restarted.
+    - name: Resolved - the hand edit in the main file goes back to the packaged line
+      ansible.builtin.lineinfile:
+        path: /etc/systemd/resolved.conf
+        regexp: '^DNSStubListener=no\s*$'
+        line: "#DNSStubListener=yes"
+
+    - name: Apply pending handlers before the checks
+      ansible.builtin.meta: flush_handlers
+
+    - name: Checks
+      ansible.builtin.shell:
+        cmd: |
+          set -u
+          bad=0
+          r=$(ls /dev/dri/renderD* 2>/dev/null | head -1)
+          if [ -n "$r" ]; then echo "ok    GPU render device $r"; else echo "FAIL  no /dev/dri/renderD* device"; bad=1; fi
+          if [ -n "$r" ] && vainfo --display drm --device "$r" >/tmp/vainfo.out 2>&1; then
+            echo "ok    VA-API: $(grep -m1 'Driver version' /tmp/vainfo.out | sed 's/.*Driver version: //')"
+          else echo "FAIL  vainfo could not open the GPU"; bad=1; fi
+          [ "$(sysctl -n vm.overcommit_memory)" = 1 ] && echo "ok    vm.overcommit_memory = 1" || { echo "FAIL  vm.overcommit_memory is not 1"; bad=1; }
+          [ "$(sysctl -n net.ipv4.ip_forward)" = 1 ] && echo "ok    net.ipv4.ip_forward = 1" || { echo "FAIL  net.ipv4.ip_forward is not 1"; bad=1; }
+          if ss -H -lnu 'sport = :53' | grep -q '127.0.0.5[34]'; then echo "FAIL  systemd-resolved's stub is listening on port 53"; bad=1
+          else echo "ok    resolved has no listener on port 53"; fi
+          systemd-analyze cat-config systemd/resolved.conf 2>/dev/null | grep -q '^DNSStubListener=no' \
+            && echo "ok    resolved configuration says DNSStubListener=no" || { echo "FAIL  DNSStubListener=no is not in resolved's configuration"; bad=1; }
+          exit $bad
+        executable: /bin/bash
+      register: checks
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: "{{ checks.stdout_lines }}"
+
+    - name: Fail when a check failed
+      ansible.builtin.assert:
+        that: checks.rc == 0
+        fail_msg: "See the FAIL lines above."
+        success_msg: "GPU, kernel settings and resolved are as declared."
+
+  handlers:
+    - name: Rebuild the initramfs
+      ansible.builtin.command: update-initramfs -u
+      changed_when: true
+      notify: Say that a reboot is needed
+
+    - name: Say that a reboot is needed
+      ansible.builtin.debug:
+        msg: "A modprobe option file changed: reboot dock-prod for the GPU driver to pick it up."
+
+    - name: Load the kernel settings
+      ansible.builtin.command: sysctl --system
+      changed_when: true

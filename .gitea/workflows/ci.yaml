@@ -1,0 +1,661 @@
+name: CI
+
+# Single consolidated pipeline (replaces the old ci.yaml + lint.yml pair, which had drifted
+# into two conflicting configs). The only CI: GitHub is a push mirror and runs nothing (its old
+# validate.yaml copy of the shared jobs is in .github/_sunset/). Includes sops-coverage,
+# docs-build, trivy (informational) and notify-failure (ntfy ping on red).
+#
+# Two jobs at the end tie it together:
+#   ci-ok          "All checks passed": the ONE status the main branch protection requires. It
+#                  fails if any job failed or was cancelled (skipped = not relevant = fine), so
+#                  adding a job here never means touching the protection settings again.
+#   deploy-docker  on a push to main only, and only after ci-ok passed for that same commit:
+#                  a red pipeline can no longer deploy (it used to be a separate workflow that ran
+#                  in parallel with CI). Manual re-runs: .gitea/workflows/deploy-docker.yaml.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  # Weekly full sweep: every job over the whole repo (a scheduled run has no "before" commit, so
+  # change detection says ALL). Catches what the per-change scoping below can miss, e.g. a new
+  # ansible-lint rule or a shared file that broke a playbook nobody touched. Never deploys.
+  schedule:
+    - cron: "23 10 * * 0"   # Sunday 03:23 America/Denver (MST 04:23 is fine too)
+
+jobs:
+  # Which parts of the repo this push/PR touches, so each job below only runs when it matters
+  # (a docs-only PR used to run all 11 jobs on Athena's 2 vCPUs, one at a time). A change to this
+  # workflow file runs everything. gitleaks and YAML lint always run.
+  changes:
+    name: Detect changed areas
+    runs-on: ubuntu-latest
+    outputs:
+      kubernetes: ${{ steps.c.outputs.kubernetes }}
+      terraform: ${{ steps.c.outputs.terraform }}
+      ansible: ${{ steps.c.outputs.ansible }}
+      shell: ${{ steps.c.outputs.shell }}
+      docker: ${{ steps.c.outputs.docker }}
+      trivy: ${{ steps.c.outputs.trivy }}
+      docs: ${{ steps.c.outputs.docs }}
+      tailscale: ${{ steps.c.outputs.tailscale }}
+      rules: ${{ steps.c.outputs.rules }}
+      tailscale_apply: ${{ steps.c.outputs.tailscale_apply }}
+      ansible_targets: ${{ steps.c.outputs.ansible_targets }}
+      k8s_targets: ${{ steps.c.outputs.k8s_targets }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: c
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ] \
+             || ! git cat-file -e "$BASE_SHA" 2>/dev/null; then
+            files="ALL"
+          else
+            # Three dots = from where this branch split off. Two dots compared against the CURRENT
+            # main, so a branch made before newer merges "changed" whatever those merges changed
+            # and ran their jobs too. On a push to main, before is an ancestor: same result.
+            files=$(git diff --name-only "$BASE_SHA"...HEAD)
+          fi
+          # Here-strings, not `echo "$files" | head/grep -q`: those readers stop early, and with
+          # pipefail a PR with hundreds of changed files randomly failed with exit 141 (SIGPIPE).
+          echo "Changed files:"; head -50 <<<"$files"
+          all=false
+          { [ "$files" = "ALL" ] || grep -q '^\.gitea/workflows/ci\.yaml$' <<<"$files"; } && all=true
+          has() { $all && echo true && return; grep -qE "$1" <<<"$files" && echo true || echo false; }
+          {
+            echo "terraform=$(has '^terraform/')"
+            echo "shell=$(has '\.sh$|^scripts/')"
+            echo "docker=$(has '^apps/docker/')"
+            echo "trivy=$(has '^(apps|terraform)/')"
+            echo "docs=$(has '^docs/')"
+            echo "tailscale=$(has '^network/tailscale/|^scripts/tailscale-')"
+            echo "rules=$(has '^apps/docker/promgraftail/prometheus/|\.json$|^apps/kubernetes/talos/platform/monitoring/homelab-rules\.yaml$|^\.gitea/workflows/')"
+            echo "tailscale_apply=$(has '^network/tailscale/(policy\.hujson|dns\.json)$|^network/dns/hughboi\.cc\.tsv$|^network/unifi/(networks|dhcp|wifi|clients)\.tsv$|^network/unifi/firewall\.yaml$|^proxmox/(backup-jobs|pbs-jobs)\.json$')"
+          } | tee -a "$GITHUB_OUTPUT"
+
+          # What the slow jobs check: only what changed, unless something shared changed.
+          # Ansible: one playbook = its folder under ansible/playbooks/<area>/<name>/ (or a single
+          # file in <area>/). Inventory, group_vars, ansible.cfg, requirements, files/ -> ALL.
+          if $all || grep -qE '^ansible/(inventories|files|ansible\.cfg|requirements\.ya?ml)' <<<"$files"; then
+            at=ALL
+          else
+            at=$(grep -E '^ansible/playbooks/' <<<"$files" | grep -vE '/_sunset/|\.md$' \
+              | awk -F/ '{ if (NF >= 5) print $1"/"$2"/"$3"/"$4; else print $0 }' \
+              | sort -u | while read -r t; do if [ -e "$t" ]; then echo "$t"; fi; done | tr '\n' ' ' || true)
+          fi
+          # Kubernetes: one app = apps/kubernetes/talos/apps/<app>/. components/ (shared by every
+          # app) -> ALL; platform/ and the promgraftail files -> platform; argocd/ -> argocd. The
+          # platform build reads the central Grafana's dashboards and Alertmanager config from
+          # apps/docker/promgraftail (one copy of each), so those count as Kubernetes changes.
+          if $all || grep -qE '^apps/kubernetes/talos/components/' <<<"$files"; then
+            kt=ALL
+          else
+            kt=$( {
+              grep -E '^apps/kubernetes/talos/apps/[^/]+/' <<<"$files" | grep -v '\.md$' | cut -d/ -f1-5
+              grep -qE '^apps/kubernetes/talos/platform/|^apps/docker/promgraftail/(grafana/dashboards|alertmanager)/' <<<"$files" \
+                && echo apps/kubernetes/talos/platform
+              grep -qE '^apps/kubernetes/talos/argocd/' <<<"$files" && echo apps/kubernetes/talos/argocd
+              true
+            } | sort -u | while read -r t; do if [ -d "$t" ]; then echo "$t"; fi; done | tr '\n' ' ' || true)
+          fi
+          # A job with nothing to check is skipped outright (no tool installs for a README edit).
+          {
+            echo "ansible_targets=${at:-}"; echo "k8s_targets=${kt:-}"
+            echo "ansible=$([ -n "${at// /}" ] && echo true || echo false)"
+            echo "kubernetes=$([ -n "${kt// /}" ] && echo true || echo false)"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  yaml-lint:
+    name: YAML Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install yamllint
+        # The job image's Python is "externally managed" (PEP 668): plain `pip install` is refused.
+        # The job container is thrown away after the run, so installing into it is harmless.
+        run: |
+          pip install --break-system-packages yamllint==1.38.0
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Every YAML file is .yaml
+        # One extension in this repo (2026-11-30). A tool that insists on a .yml name gets it
+        # through its mount (see the comments in the compose files), not in git. Retired code in
+        # _sunset/ is left as it was.
+        run: |
+          found=$(git ls-files '*.yml' '*.yml.sops' | grep -v '/_sunset/' || true)
+          if [ -n "$found" ]; then
+            echo "$found" | sed 's/^/::error file=/; s/$/::rename to .yaml/'
+            exit 1
+          fi
+          echo "no .yml files outside _sunset/"
+      - name: Lint YAML
+        run: |
+          yamllint -d '{
+            extends: relaxed,
+            rules: {
+              line-length: {max: 200},
+              truthy: {allowed-values: ["true", "false", "yes", "no"]},
+              comments: disable,
+              document-start: disable
+            }
+          }' apps/kubernetes/ ansible/ bootstrap/ talos/
+
+  kubeconform:
+    name: Kubernetes Schema Validation
+    needs: changes
+    if: needs.changes.outputs.kubernetes == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Every tool download in this file: -f so an error page from GitHub is an error and not a
+      # "tar: not an archive" one step later, and retries, so a hiccup there does not turn a PR red
+      # (gitleaks, 2026-11-30). Downloads go to a file first: a retry cannot restart a pipe.
+      - name: Install kubeconform
+        run: |
+          KUBECONFORM_VERSION=v0.6.7
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/kubeconform.tar.gz \
+            "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          tar -xzf /tmp/kubeconform.tar.gz -C /usr/local/bin kubeconform
+          chmod +x /usr/local/bin/kubeconform
+      - name: Validate Talos manifests (Kustomize-rendered, secrets stubbed; only the changed folders)
+        # The Talos folders are Kustomize builds whose Secrets are SOPS-encrypted (KSOPS). CI has no
+        # age key on purpose, so a stub ksops returns no Secrets; everything else is rendered and
+        # schema-checked exactly as Argo CD would apply it.
+        run: |
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/kustomize.tar.gz \
+            https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.8.3/kustomize_v5.8.3_linux_amd64.tar.gz
+          tar -xzf /tmp/kustomize.tar.gz -C /usr/local/bin kustomize
+          printf '#!/bin/sh\ncat >/dev/null\nprintf "apiVersion: config.kubernetes.io/v1\\nkind: ResourceList\\nitems: []\\n"\n' > /usr/local/bin/ksops
+          chmod +x /usr/local/bin/ksops
+          mkdir -p /tmp/kc-cache
+          T="${{ needs.changes.outputs.k8s_targets }}"
+          [ "$T" = "ALL" ] && T="apps/kubernetes/talos/argocd $(ls -d apps/kubernetes/talos/apps/*) apps/kubernetes/talos/platform"
+          [ -n "$T" ] || { echo "No Talos folders changed (only retired/_sunset files)."; exit 0; }
+          echo "Checking: $T"
+          SCHEMAS=(-schema-location default
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json')
+          for d in $T; do
+            echo "== $d"
+            if [ "$d" = apps/kubernetes/talos/argocd ]; then   # Applications, plain YAML
+              kubeconform -strict -ignore-missing-schemas -summary -cache /tmp/kc-cache "${SCHEMAS[@]}" "$d"
+            else
+              kustomize build --enable-alpha-plugins --enable-exec --load-restrictor LoadRestrictionsNone "$d" \
+                | kubeconform -strict -ignore-missing-schemas -kubernetes-version 1.33.0 -summary -cache /tmp/kc-cache "${SCHEMAS[@]}" -
+            fi
+          done
+
+  terraform:
+    name: Terraform Validate + Format
+    needs: changes
+    if: needs.changes.outputs.terraform == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~1.9"
+      - name: Format check (live root modules; retired code in _sunset/ isn't checked)
+        run: terraform fmt -check -recursive -diff terraform/proxmox terraform/talos
+      - name: Init (no backend) + validate every live root module
+        # proxmox = Athena/dock-prod/PBS VMs, talos = the cluster. No state,
+        # no credentials: validate only proves the code is well-formed and the providers resolve.
+        run: |
+          fail=0
+          for d in terraform/proxmox terraform/talos; do
+            echo "== $d"
+            terraform -chdir="$d" init -backend=false -input=false >/dev/null \
+              && terraform -chdir="$d" validate || { echo "::error::$d"; fail=1; }
+          done
+          exit $fail
+
+  ansible-lint:
+    name: Ansible Lint
+    needs: changes
+    if: needs.changes.outputs.ansible == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Every playbook is in the index (ansible/playbooks/README.md)
+        run: bash scripts/ci/playbooks-index.sh
+      - name: Install ansible-lint + required collections
+        run: |
+          # --ignore-installed: the job image ships Debian's python3-cryptography, which pip can't
+          # uninstall ("no RECORD file"), and ansible-lint needs a newer one. Installs pip's copy
+          # next to it instead of trying to replace it. (Broke 2026-11-24 when a fresh job image was pulled.)
+          pip install --break-system-packages --ignore-installed ansible-lint==26.10.1   # PEP 668, see YAML Lint
+          export PATH="$HOME/.local/bin:$PATH"; echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          # Retried: one cold-cache DNS lookup of Galaxy's S3 download host is enough to fail it.
+          for i in 1 2 3; do ansible-galaxy collection install -r ansible/requirements.yaml && break
+            [ "$i" = 3 ] && exit 1; sleep 10; done
+      - name: Syntax-check the changed playbooks against the real inventory
+        # ansible-lint only reads files; this proves each playbook, its roles, its variables and
+        # the group names it targets all resolve with inventories/hosts.ini. Only the playbooks
+        # this change touches (all of them when inventory/shared files changed, and every Sunday).
+        run: |
+          cd ansible
+          T="${{ needs.changes.outputs.ansible_targets }}"
+          [ "$T" = "ALL" ] && T=playbooks || T=$(sed 's#ansible/##g' <<<"$T")
+          [ -n "$T" ] || { echo "No live playbooks changed (only docs/_sunset)."; exit 0; }
+          echo "Checking: $T"
+          # shellcheck disable=SC2086
+          find $T -name '*.y*ml' -not -path '*/_sunset/*' -not -path '*/roles/*' \
+              -not -path '*/templates/*' -not -path '*/files/*' -not -path '*/vars/*' -not -path '*/group_vars/*' \
+              -not -path '*/host_vars/*' -not -path '*/tasks/*' -not -path '*/handlers/*' -not -path '*/defaults/*' \
+            | while read -r pb; do if head -40 "$pb" | grep -qE '^\s*-?\s*hosts:|import_playbook'; then echo "$pb"; fi; done > /tmp/pbs
+          echo "$(wc -l < /tmp/pbs) playbook(s)"
+          # 3 at a time: most of each check is Python start-up, not CPU
+          xargs -P 3 -I{} sh -c 'ansible-playbook --syntax-check "{}" >/dev/null 2>/tmp/err.$$ || { echo "::error::{}"; cat /tmp/err.$$; exit 1; }' < /tmp/pbs
+      - name: Lint the changed playbooks (retired ones in _sunset/ excluded)
+        run: |
+          T="${{ needs.changes.outputs.ansible_targets }}"
+          [ "$T" = "ALL" ] && T=ansible/playbooks/
+          [ -n "$T" ] || { echo "No live playbooks changed."; exit 0; }
+          # shellcheck disable=SC2086
+          ansible-lint \
+            --exclude ansible/inventories/ \
+            --exclude ansible/playbooks/_sunset/ \
+            --skip-list fqcn,name[prefix],yaml[truthy],no-changed-when,ignore-errors,risky-shell-pipe,command-instead-of-shell,command-instead-of-module,var-naming,risky-file-permissions,jinja[spacing],no-handler,yaml[commas],name[casing],name[template],name[play],yaml[line-length],role-name \
+            $T
+
+  shellcheck:
+    name: ShellCheck (Talos + scripts)
+    needs: changes
+    if: needs.changes.outputs.shell == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install shellcheck
+        run: |
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/shellcheck.tar.xz \
+            https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
+          tar -xJf /tmp/shellcheck.tar.xz --strip-components=1 -C /usr/local/bin shellcheck-v0.11.0/shellcheck
+      - name: ShellCheck
+        # Talos and repo-wide scripts (retired code in _sunset/ isn't checked).
+        run: find talos apps/kubernetes/talos scripts -name '*.sh' -print0 | xargs -0 shellcheck -S warning
+      - name: Every script under scripts/ is in the index (scripts/README.md)
+        run: bash scripts/ci/scripts-index.sh
+
+  compose-check:
+    name: Docker Compose config
+    needs: changes
+    if: needs.changes.outputs.docker == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # docker compose config on every live service (apps/docker, not _sunset/): broken YAML,
+      # unknown keys, bad extends. Runs before merge, so a bad file never reaches deploy-on-merge.
+      - name: docker compose config
+        run: bash scripts/ci/compose-check.sh
+
+  secret-scan:
+    name: Secret Scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install gitleaks
+        run: |
+          GITLEAKS_VERSION=8.21.0
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o gitleaks.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          tar xf gitleaks.tar.gz gitleaks
+          chmod +x gitleaks
+          sudo mv gitleaks /usr/local/bin/
+      - name: Scan full history
+        run: gitleaks detect --source . --log-level warn
+      - name: Every SOPS/age file is non-empty and really encrypted (audit C-03)
+        run: |
+          fail=0
+          while IFS= read -r f; do
+            if [ ! -s "$f" ]; then echo "::error file=$f::empty encrypted file"; fail=1; continue; fi
+            case "$f" in
+              *.age) grep -q 'BEGIN AGE ENCRYPTED FILE\|^age-encryption.org' "$f" ;;
+              *)     grep -q 'ENC\[AES256_GCM' "$f" && grep -q 'sops' "$f" ;;
+            esac || { echo "::error file=$f::not encrypted (no SOPS/age markers)"; fail=1; }
+          done < <(git ls-files | grep -E '\.sops(\.|$)|\.age$' | grep -v '^\.sops\.yaml$')
+          [ "$fail" = 0 ] && echo "all encrypted files look right"
+          exit $fail
+
+  trivy-scan:
+    name: Trivy Misconfiguration Scan (informational)
+    needs: changes
+    if: needs.changes.outputs.trivy == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Trivy
+        # Version AND tarball checksum pinned: a release asset that changes (or disappears, as
+        # 0.58.1's did) fails here instead of running unknown code. Bump both together.
+        run: |
+          TRIVY_VERSION=0.76.0
+          TRIVY_SHA256=e24b1c51293c1b15e4ba8d45bbc7891ba053f90278ec2698f3562c993e145fe7
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o trivy.tar.gz \
+            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA256}  trivy.tar.gz" | sha256sum -c -
+          tar xf trivy.tar.gz trivy
+          chmod +x trivy
+          sudo mv trivy /usr/local/bin/
+      - name: Scan k8s manifests
+        # exit-code 0 on purpose: the securityContext rollout (issue #3) is in progress —
+        # flip to --exit-code 1 once the baseline is applied, or CI is permanently red.
+        run: |
+          trivy config \
+            --exit-code 0 \
+            --severity HIGH,CRITICAL \
+            --format table \
+            apps/kubernetes/
+
+  sops-coverage:
+    name: SOPS Secret Coverage
+    needs: changes
+    if: needs.changes.outputs.docker == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check .env.sops coverage against .env.example
+        # For every service with a .env.example, verify a .env.sops exists and contains the
+        # same KEY names (sops dotenv keeps keys plaintext, values encrypted — verifiable
+        # without the age key). This is the forcing function for the SOPS migration: it fails
+        # until every service's secrets are committed encrypted.
+        run: |
+          EXIT=0
+          while IFS= read -r example_file; do
+            service_dir=$(dirname "$example_file")
+            service=$(echo "$service_dir" | sed 's|apps/docker/||')
+            sops_file="$service_dir/.env.sops"
+            # An example whose keys are all commented out declares nothing secret (yet)
+            if ! grep -qE '^[A-Za-z_][A-Za-z0-9_]*=' "$example_file"; then
+              echo "OK: $service (no active keys)"; continue
+            fi
+            if [[ ! -f "$sops_file" ]]; then
+              echo "MISSING .env.sops: $service   (run: ./scripts/sops-migrate.sh $service)"
+              EXIT=1
+              continue
+            fi
+            EXAMPLE_KEYS=$(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' "$example_file" | cut -d= -f1 | sort)
+            SOPS_KEYS=$(grep -oE '^[A-Za-z_][A-Za-z0-9_]*' "$sops_file" | sort || true)
+            MISSING=$(comm -23 <(echo "$EXAMPLE_KEYS") <(echo "$SOPS_KEYS") || true)
+            if [[ -n "$MISSING" ]]; then
+              echo "KEY MISMATCH: $service/.env.sops is missing keys:"
+              echo "$MISSING" | sed 's/^/  - /'
+              EXIT=1
+            else
+              echo "OK: $service"
+            fi
+          done < <(find apps/docker -name ".env.example" -not -path "*/_sunset/*" | sort)
+          exit $EXIT
+
+  docs-build:
+    name: Docs Build (Hugo)
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+      - name: Install Hugo (extended)
+        run: |
+          HUGO_VERSION=0.161.1
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o hugo.tar.gz \
+            "https://github.com/gohugoio/hugo/releases/download/v${HUGO_VERSION}/hugo_extended_${HUGO_VERSION}_linux-amd64.tar.gz"
+          tar -xf hugo.tar.gz hugo
+          sudo mv hugo /usr/local/bin/
+          hugo version
+      - name: Regenerate content/ from docs/ and build
+        run: |
+          cd docs/hugo
+          ./sync.sh
+          hugo build --logLevel warn
+      - name: Fail on unresolved internal .md links
+        run: |
+          cd docs/hugo
+          bad=$(grep -rohE 'href="[^"]*\.md[^"]*"' public/ --include='*.html' \
+                | grep -vE 'https?://|bootstrap/|packer/|terraform/|ansible/|apps/|scripts/' | sort -u || true)
+          if [ -n "$bad" ]; then
+            echo "Unresolved internal .md links (broken source links):"; echo "$bad"; exit 1
+          fi
+          echo "All internal doc links resolve."
+
+  tailscale:
+    name: Tailscale policy + DNS file (valid, and what a merge would change)
+    # The "plan" for the tailnet: Tailscale itself checks the policy file (syntax, rules, the tests
+    # in it), and the log shows how the files differ from what is live. A PR that breaks the policy
+    # fails here instead of at --apply. Reads only: the OAuth client homelab-readonly (repo
+    # secrets TAILSCALE_READONLY_CLIENT_ID / _SECRET) cannot change anything. Gitea-only job.
+    needs: changes
+    if: needs.changes.outputs.tailscale == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: jq
+        run: command -v jq >/dev/null || { apt-get update -qq && apt-get install -y -qq jq; }
+      - name: Policy file
+        env:
+          TAILSCALE_CLIENT_ID: ${{ secrets.TAILSCALE_READONLY_CLIENT_ID }}
+          TAILSCALE_CLIENT_SECRET: ${{ secrets.TAILSCALE_READONLY_CLIENT_SECRET }}
+        run: |
+          [ -n "$TAILSCALE_CLIENT_ID" ] && [ -n "$TAILSCALE_CLIENT_SECRET" ] || {
+            echo "::error::repo secrets TAILSCALE_READONLY_CLIENT_ID and TAILSCALE_READONLY_CLIENT_SECRET are not set"; exit 1; }
+          scripts/tailscale-policy.sh </dev/null
+      - name: DNS file
+        env:
+          TAILSCALE_CLIENT_ID: ${{ secrets.TAILSCALE_READONLY_CLIENT_ID }}
+          TAILSCALE_CLIENT_SECRET: ${{ secrets.TAILSCALE_READONLY_CLIENT_SECRET }}
+        run: scripts/tailscale-dns.sh </dev/null
+
+  rules-and-data:
+    name: Prometheus rules, JSON files, workflow files
+    # Two cheap checks for files nothing else reads before they are live. An alert rule with a
+    # typo makes Prometheus refuse the whole reload on dock-prod (the old rules stay, the new one
+    # never exists, nobody is told). A JSON file a script applies from (Semaphore templates,
+    # Proxmox backup jobs, dashboards) fails at apply time, after the merge. promtool is the same
+    # version as the Prometheus in apps/docker/promgraftail/compose.yaml: keep them together.
+    needs: changes
+    if: needs.changes.outputs.rules == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install promtool
+        env:
+          PROMETHEUS_VERSION: "3.13.2"
+        run: |
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/prometheus.tar.gz \
+            "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/prometheus-${PROMETHEUS_VERSION}.linux-amd64.tar.gz"
+          tar -xzf /tmp/prometheus.tar.gz --strip-components=1 -C /usr/local/bin "prometheus-${PROMETHEUS_VERSION}.linux-amd64/promtool"
+      - name: promtool check rules
+        run: promtool check rules apps/docker/promgraftail/prometheus/rules/*.yaml
+      - name: promtool check rules, the cluster's (homelab-rules.yaml)
+        # That file is a Kubernetes object (PrometheusRule) with the rule groups under "spec:".
+        # kubeconform checks its shape, nothing checked the expressions. Everything below
+        # "spec:", two spaces less indented, is a plain rules file promtool can read.
+        run: |
+          f=apps/kubernetes/talos/platform/monitoring/homelab-rules.yaml
+          sed -n '/^spec:/,$p' "$f" | sed '1d; s/^  //' > /tmp/cluster-rules.yml
+          grep -q '^groups:' /tmp/cluster-rules.yml || { echo "::error file=$f::no 'groups:' under 'spec:'"; exit 1; }
+          promtool check rules /tmp/cluster-rules.yml
+      - name: Workflow files (actionlint)
+        # Catches a typo in a workflow before it shows up as "the workflow did not start".
+        # actionlint is written for GitHub; its first run on these Gitea workflows had no
+        # findings (2026-11-30), so a finding now fails the job.
+        env:
+          ACTIONLINT_VERSION: "1.7.7"
+        run: |
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/actionlint.tar.gz \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          tar -xzf /tmp/actionlint.tar.gz -C /usr/local/bin actionlint
+          actionlint -shellcheck= -pyflakes= .gitea/workflows/*.yaml
+          echo "workflow files: no findings"
+      - name: jq
+        run: command -v jq >/dev/null || { apt-get update -qq && apt-get install -y -qq jq; }
+      - name: Every JSON file parses
+        run: |
+          bad=0
+          while IFS= read -r f; do
+            jq empty "$f" 2>/tmp/err || { echo "::error file=$f::not valid JSON: $(head -c 200 /tmp/err)"; bad=1; }
+          done < <(git ls-files '*.json' | grep -v '/_sunset/')
+          [ "$bad" = 0 ] && echo "all JSON files parse"
+          exit "$bad"
+
+  ci-ok:
+    name: All checks passed
+    # The only required status on main (Settings -> Branches -> main -> status checks). Runs even
+    # when something above failed (always()), so the required status is always reported.
+    needs: [changes, yaml-lint, kubeconform, terraform, ansible-lint, shellcheck, compose-check, secret-scan, trivy-scan, sops-coverage, docs-build, tailscale, rules-and-data]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail if any job failed or was cancelled
+        # One env var per job, by name: Gitea doesn't evaluate the needs.*.result wildcard (the
+        # first version of this gate failed on every run because of it). Add new jobs here AND in
+        # needs: above.
+        env:
+          R_changes: ${{ needs['changes'].result }}
+          R_yaml_lint: ${{ needs['yaml-lint'].result }}
+          R_kubeconform: ${{ needs['kubeconform'].result }}
+          R_terraform: ${{ needs['terraform'].result }}
+          R_ansible_lint: ${{ needs['ansible-lint'].result }}
+          R_shellcheck: ${{ needs['shellcheck'].result }}
+          R_compose_check: ${{ needs['compose-check'].result }}
+          R_secret_scan: ${{ needs['secret-scan'].result }}
+          R_trivy_scan: ${{ needs['trivy-scan'].result }}
+          R_sops_coverage: ${{ needs['sops-coverage'].result }}
+          R_docs_build: ${{ needs['docs-build'].result }}
+          R_tailscale: ${{ needs['tailscale'].result }}
+          R_rules_and_data: ${{ needs['rules-and-data'].result }}
+        run: |
+          fail=0
+          for v in $(compgen -e | grep '^R_' | sort); do
+            r=${!v}
+            printf '%-16s %s\n' "${v#R_}" "${r:-<empty>}"
+            case $r in
+              success|skipped) ;;
+              *) fail=1 ;;   # failure, cancelled, or empty = the expression broke: never a silent pass
+            esac
+          done
+          n=$(compgen -e | grep -c '^R_' || true)
+          [ "$n" -eq 13 ] || { echo "::error::expected 13 job results, got $n (a job missing from env:?)"; fail=1; }
+          [ "$fail" = 0 ] || { echo "::error::at least one job did not pass"; exit 1; }
+          echo "all green (skipped jobs had nothing to check)"
+
+  deploy-docker:
+    name: Deploy changed Docker services
+    # GitOps for the Docker hosts: a merge to main that changes apps/docker/<service>/ (or docs/,
+    # for the docs site) deploys that service through Semaphore, using apps/docker/deploy-targets.txt
+    # to know where it runs. Only after ci-ok passed for this commit. The runner never touches a host
+    # itself: Semaphore holds the SSH key and the SOPS age key. See scripts/deploy-on-merge.sh.
+    needs: [changes, ci-ok]
+    if: >-
+      github.event_name == 'push' && needs.ci-ok.result == 'success' &&
+      (needs.changes.outputs.docker == 'true' || needs.changes.outputs.docs == 'true')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # needs the "before" commit to diff against
+      - name: Deploy each changed service via Semaphore
+        env:
+          # Semaphore directly on Athena (same host as the runner), not https://semaphore.hughboi.cc:
+          # that name only resolves through BIND, which refuses the CI network, and it's served by
+          # Traefik on dock-prod, so deploying Traefik would cut the connection being used to watch
+          # the deploy. Not a secret.
+          SEMAPHORE_URL: http://10.10.10.8:3001
+          SEMAPHORE_API_TOKEN: ${{ secrets.SEMAPHORE_API_TOKEN }}
+        run: bash scripts/deploy-on-merge.sh "${{ github.event.before }}" "${{ github.sha }}"
+      - name: Tell ntfy the deploy is live (topic ci)
+        if: success()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/notify-deploy.sh "Docker deploy"
+      - name: Ping ntfy if the deploy failed
+        # A failed deploy used to be silent: four in a row went unnoticed on 2026-10-25 (#59).
+        if: failure()
+        run: |
+          curl -sf \
+            -H "Title: Deploy failed: ${GITHUB_REPOSITORY} (${GITHUB_SHA::8})" \
+            -H "Priority: high" \
+            -H "Tags: rotating_light" \
+            -H "Click: https://gitea.hughboi.cc/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_NUMBER}" \
+            -d "Deploy of ${GITHUB_SHA::8} failed. Tap to open the run." \
+            https://ntfy.hughboi.cc/ci
+
+  apply-tailscale:
+    name: Apply config files (Tailscale policy and DNS, DNS records, UniFi, Proxmox jobs)
+    # The tailnet, the DNS zone and the UniFi controller follow main: a merge that changes
+    # network/tailscale/policy.hujson or dns.json, network/dns/hughboi.cc.tsv, a file in
+    # network/unifi/, or proxmox/backup-jobs.json or pbs-jobs.json is applied by Semaphore
+    # (templates tailscale-apply, dns-records, unifi-apply, proxmox-jobs), only after ci-ok passed
+    # for this commit. The runner holds no
+    # credential that can change any of them: Athena decrypts the Tailscale and UniFi write logins
+    # from SOPS and holds BIND's update key. The job keeps its old id (apply-tailscale) and the
+    # output its old name (tailscale_apply): scripts/apply-on-merge.sh lists what it covers.
+    needs: [changes, ci-ok]
+    if: >-
+      github.event_name == 'push' && needs.ci-ok.result == 'success' &&
+      needs.changes.outputs.tailscale_apply == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # needs the "before" commit to diff against
+      - name: jq
+        run: command -v jq >/dev/null || { apt-get update -qq && apt-get install -y -qq jq; }
+      - name: Apply what changed, via Semaphore
+        env:
+          SEMAPHORE_URL: http://10.10.10.8:3001
+          SEMAPHORE_API_TOKEN: ${{ secrets.SEMAPHORE_API_TOKEN }}
+        run: bash scripts/apply-on-merge.sh "${{ github.event.before }}" "${{ github.sha }}"
+      - name: Tell ntfy the apply is live (topic ci)
+        if: success()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/notify-deploy.sh "Config apply"
+      - name: Ping ntfy if the apply failed
+        if: failure()
+        run: |
+          curl -sf \
+            -H "Title: Config apply failed: ${GITHUB_REPOSITORY} (${GITHUB_SHA::8})" \
+            -H "Priority: high" \
+            -H "Tags: rotating_light" \
+            -H "Click: https://gitea.hughboi.cc/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_NUMBER}" \
+            -d "main and the live tailnet, DNS zone or UniFi controller differ: the apply of ${GITHUB_SHA::8} failed. Tap to open the run." \
+            https://ntfy.hughboi.cc/ci
+
+  notify-failure:
+    name: Notify on Failure (ntfy)
+    runs-on: ubuntu-latest
+    # Depends on every other job; `if: failure()` fires only when at least one of them
+    # failed (and only for this workflow run). GitHub emails on failure by default, but
+    # Gitea does not — this restores parity so a red pipeline actually pings you (#59).
+    needs:
+      - changes        # if change detection fails, every other job is skipped: still notify (#59)
+      - yaml-lint
+      - kubeconform
+      - terraform
+      - ansible-lint
+      - shellcheck
+      - compose-check
+      - secret-scan
+      - trivy-scan
+      - sops-coverage
+      - docs-build
+      - tailscale
+      - rules-and-data
+    if: failure()
+    steps:
+      - name: Ping ntfy
+        # Anonymous publish is allowed on this ntfy (topic: ci). No secret needed.
+        run: |
+          curl -sf \
+            -H "Title: CI failed: ${GITHUB_REPOSITORY} (${GITHUB_REF_NAME})" \
+            -H "Priority: high" \
+            -H "Tags: rotating_light" \
+            -H "Click: https://gitea.hughboi.cc/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_NUMBER}" \
+            -d "Workflow '${GITHUB_WORKFLOW}' failed on ${GITHUB_SHA::8} (${GITHUB_REF_NAME}). Tap to open the run." \
+            https://ntfy.hughboi.cc/ci

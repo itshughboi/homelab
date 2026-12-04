@@ -1,0 +1,16 @@
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: tubearchivist
+  namespace: tube-archivist
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`yt.hughboi.cc`)
+      kind: Rule
+      services:
+        - name: tubearchivist
+          port: 8000
+  tls:
+    secretName: hughboi-tls

@@ -1,0 +1,214 @@
+---
+# Config drift check on Athena: every hour, compare the live UniFi firewall, the Tailscale policy
+# and the Tailscale device tags with what git says (scripts/config-drift.sh, read-only) and write
+# the result as Prometheus metrics. The central Prometheus alerts when live and git disagree
+# (apps/docker/promgraftail/prometheus/rules/drift.yaml).
+#
+# Why Athena: the check decrypts two read-only logins with the homelab age key, which lives here
+# (~/.config/sops/age/keys.txt), and Athena is outside both dock-prod and the cluster.
+# The timer pulls the repo first, so it always compares against main.
+#
+#   cd ansible
+#   ansible-playbook playbooks/ubuntu/config-drift/main.yaml --check --diff
+#   ansible-playbook playbooks/ubuntu/config-drift/main.yaml
+#
+# Before the first run: scripts/tailscale-readonly-secret.sh (once, on the Mac) and merge the
+# file it writes. Without it the two Tailscale checks report "check failed", the UniFi one works.
+#
+# The Proxmox backup jobs and the PBS jobs (proxmox/backup-jobs.json, proxmox/pbs-jobs.json) are
+# read over SSH as root, like scripts/pve-backup-jobs.sh and scripts/pbs-jobs.sh do from the Mac,
+# but with a key of the check's own that can do nothing else: it is made on Athena and never leaves
+# it, and its line in root's authorized_keys on pve-srv-1, pve-srv-2 (for the whole mini-PC
+# cluster: the file is shared through /etc/pve) and PBS is
+#   from="<Athena>",restrict,command="/usr/local/sbin/homelab-drift-read" ssh-ed25519 ... homelab-drift@athena
+# so sshd runs only that script, which runs only the read commands the job scripts and
+# scripts/root-tfa.sh send (pvesh get /cluster/backup and /access/tfa/root@pam;
+# proxmox-backup-manager prune-job/verify-job/datastore list and user tfa list root@pam) and
+# refuses anything else, --apply included. The TFA list holds types and IDs, no secrets. No password, token or file in git. The hosts' own SSH
+# keys go into the check user's known_hosts from the hosts themselves (read through Ansible's
+# login), so the first connection is not a blind trust.
+- name: Config drift check (live vs git)
+  hosts: athena
+  gather_facts: false
+  become: true
+  vars:
+    drift_user: hughboi
+    drift_repo: /home/hughboi/homelab
+    drift_metrics: /var/lib/prometheus/node-exporter/config_drift.prom
+
+  tasks:
+    - name: The repo checkout and the age key are there
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ drift_repo }}/scripts"
+        - "/home/{{ drift_user }}/.config/sops/age/keys.txt"
+      register: drift_need
+      failed_when: not drift_need.stat.exists
+
+    - name: The check's own SSH key (made here, never leaves Athena)
+      ansible.builtin.command:
+        cmd: ssh-keygen -q -t ed25519 -N "" -C homelab-drift@athena -f /home/{{ drift_user }}/.ssh/homelab-drift_ed25519
+        creates: /home/{{ drift_user }}/.ssh/homelab-drift_ed25519
+      become: true
+      become_user: "{{ drift_user }}"
+
+    - name: Its public half (for the hosts' authorized_keys)
+      ansible.builtin.slurp:
+        src: /home/{{ drift_user }}/.ssh/homelab-drift_ed25519.pub
+      register: drift_pub
+      when: not ansible_check_mode
+
+    - name: Tools the check needs
+      ansible.builtin.apt:
+        name: [jq, curl, git]
+        state: present
+
+    - name: Metrics file, writable by the user the check runs as
+      ansible.builtin.copy:
+        dest: "{{ drift_metrics }}"
+        content: ""
+        force: false
+        owner: "{{ drift_user }}"
+        group: "{{ drift_user }}"
+        mode: "0644"
+
+    - name: Units
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        mode: "0644"
+        content: "{{ item.content }}"
+      loop:
+        - name: config-drift.service
+          content: |
+            # Managed by ansible/playbooks/ubuntu/config-drift
+            [Unit]
+            Description=Live configuration vs git (UniFi firewall, Tailscale) -> Prometheus metrics
+            Wants=network-online.target
+            After=network-online.target
+            [Service]
+            Type=oneshot
+            User={{ drift_user }}
+            WorkingDirectory={{ drift_repo }}
+            # Compare against main as it is now. A failed pull is not fatal: the check then runs
+            # on the checkout as it is.
+            ExecStartPre=-/usr/bin/git -C {{ drift_repo }} pull --ff-only --quiet
+            ExecStart={{ drift_repo }}/scripts/config-drift.sh --metrics {{ drift_metrics }}
+            # 1 = drift, 2 = a check failed: both are results (they are in the metrics), not a
+            # broken unit.
+            SuccessExitStatus=1 2
+        - name: config-drift.timer
+          content: |
+            # Managed by ansible/playbooks/ubuntu/config-drift
+            [Unit]
+            Description=Hourly config drift check
+            [Timer]
+            OnCalendar=hourly
+            RandomizedDelaySec=300
+            Persistent=true
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Enable the timer
+      ansible.builtin.systemd:
+        name: config-drift.timer
+        enabled: true
+        state: started
+        daemon_reload: true
+      when: not ansible_check_mode
+
+- name: The read-only key on the Proxmox hosts and PBS
+  hosts: pve-srv-1:pve-srv-2:backup_servers
+  gather_facts: false
+  become: false
+  vars:
+    ansible_become: false
+    drift_pub_line: "{{ (hostvars['athena'].drift_pub.content | default('') | b64decode | trim) }}"
+    drift_key_body: "{{ drift_pub_line.split(' ')[1] | default('') }}"
+    drift_line: 'from="{{ hostvars[''athena''].ansible_host }}",restrict,command="/usr/local/sbin/homelab-drift-read" {{ drift_pub_line }}'
+  tasks:
+    - name: The only commands the key may run
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/homelab-drift-read
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          # Managed by ansible/playbooks/ubuntu/config-drift. sshd runs this for the drift check's
+          # key (homelab-drift@athena) whatever command was asked for: it runs the asked command
+          # only if it is one of these reads, word for word, and refuses everything else.
+          case "$SSH_ORIGINAL_COMMAND" in
+            "pvesh get /cluster/backup --output-format json") exec pvesh get /cluster/backup --output-format json ;;
+            "proxmox-backup-manager prune-job list --output-format json") exec proxmox-backup-manager prune-job list --output-format json ;;
+            "proxmox-backup-manager verify-job list --output-format json") exec proxmox-backup-manager verify-job list --output-format json ;;
+            "proxmox-backup-manager datastore list --output-format json") exec proxmox-backup-manager datastore list --output-format json ;;
+            "pvesh get /access/tfa/root@pam --output-format json") exec pvesh get /access/tfa/root@pam --output-format json ;;
+            "proxmox-backup-manager user tfa list root@pam --output-format json") exec proxmox-backup-manager user tfa list root@pam --output-format json ;;
+            *) echo "homelab-drift-read: not allowed: $SSH_ORIGINAL_COMMAND" >&2; logger -t homelab-drift-read "refused: $SSH_ORIGINAL_COMMAND"; exit 126 ;;
+          esac
+
+    # On Proxmox root's authorized_keys is a link into /etc/pve (no chmod there), so the file is
+    # rewritten in place with the shell, as ansible/playbooks/proxmox/automation-key does. Other
+    # keys in it are not touched.
+    - name: The key's line as it is now
+      ansible.builtin.shell: |
+        set -o pipefail
+        f=$(readlink -f /root/.ssh/authorized_keys)
+        echo "$f"
+        grep -F {{ drift_key_body | quote }} "$f" || true
+      args:
+        executable: /bin/bash
+      register: key_now
+      changed_when: false
+      check_mode: false
+      when: drift_key_body | length > 0
+
+    - name: Pin the key to the read command and to Athena
+      ansible.builtin.shell: |
+        set -euo pipefail
+        f={{ key_now.stdout_lines[0] | quote }}
+        new=$(grep -vF {{ drift_key_body | quote }} "$f"; echo {{ drift_line | quote }})
+        printf '%s\n' "$new" > "$f"
+      args:
+        executable: /bin/bash
+      changed_when: true
+      when: drift_key_body | length > 0 and key_now.stdout_lines[1:] != [drift_line]
+
+    - name: The host's own SSH key (for Athena's known_hosts)
+      ansible.builtin.slurp:
+        src: /etc/ssh/ssh_host_ed25519_key.pub
+      register: host_key
+
+- name: Athena knows the hosts' keys, and the check runs once
+  hosts: athena
+  gather_facts: false
+  become: true
+  vars:
+    drift_user: hughboi
+  tasks:
+    - name: known_hosts of the check's user, from the hosts themselves
+      ansible.builtin.known_hosts:
+        path: /home/{{ drift_user }}/.ssh/known_hosts
+        name: "{{ hostvars[item].ansible_host }}"
+        key: "{{ hostvars[item].ansible_host }} {{ (hostvars[item].host_key.content | b64decode).split(' ')[0:2] | join(' ') }}"
+      loop: "{{ ['pve-srv-1', 'pve-srv-2'] + groups['backup_servers'] }}"
+      become: true
+      become_user: "{{ drift_user }}"
+
+    - name: Run once now
+      ansible.builtin.systemd:
+        name: config-drift.service
+        state: started
+      when: not ansible_check_mode
+
+    - name: Result of that run
+      ansible.builtin.command: journalctl -u config-drift.service -n 15 --no-pager -o cat
+      register: drift_out
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Show it
+      ansible.builtin.debug:
+        msg: "{{ drift_out.stdout_lines }}"
+      when: not ansible_check_mode

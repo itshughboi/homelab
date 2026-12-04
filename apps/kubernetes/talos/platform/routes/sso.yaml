@@ -1,0 +1,72 @@
+# SSO login gate (oauth2-proxy + Pocket ID) for the UIs with no login of their own.
+# - auth.talos.hughboi.cc: oauth2-proxy's own pages (the OIDC callback, sign-out:
+#   https://auth.talos.hughboi.cc/oauth2/sign_out)
+# - a forwardAuth Middleware "sso" in each protected app's namespace (Traefik here doesn't allow
+#   cross-namespace middleware references), used by its IngressRoute in ui-routes.yaml.
+# Break-glass if oauth2-proxy or Pocket ID is down: kubectl port-forward to the app's Service.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: oauth2-proxy
+  labels:
+    pod-security.kubernetes.io/enforce: restricted   # same as the oauth2-proxy app's managedNamespaceMetadata
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: auth
+  namespace: oauth2-proxy
+spec:
+  entryPoints: [websecure]
+  routes:
+    - match: Host(`auth.talos.hughboi.cc`)
+      kind: Rule
+      services:
+        - name: oauth2-proxy
+          port: 80
+  tls: {}
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: sso
+  namespace: monitoring
+spec:
+  forwardAuth:
+    address: http://oauth2-proxy.oauth2-proxy.svc.cluster.local/
+    trustForwardHeader: true
+    authResponseHeaders: [X-Auth-Request-User, X-Auth-Request-Email, X-Auth-Request-Groups]
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: sso
+  namespace: longhorn-system
+spec:
+  forwardAuth:
+    address: http://oauth2-proxy.oauth2-proxy.svc.cluster.local/
+    trustForwardHeader: true
+    authResponseHeaders: [X-Auth-Request-User, X-Auth-Request-Email, X-Auth-Request-Groups]
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: sso
+  namespace: kube-system
+spec:
+  forwardAuth:
+    address: http://oauth2-proxy.oauth2-proxy.svc.cluster.local/
+    trustForwardHeader: true
+    authResponseHeaders: [X-Auth-Request-User, X-Auth-Request-Email, X-Auth-Request-Groups]
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: sso
+  namespace: headlamp
+spec:
+  forwardAuth:
+    address: http://oauth2-proxy.oauth2-proxy.svc.cluster.local/
+    trustForwardHeader: true
+    authResponseHeaders: [X-Auth-Request-User, X-Auth-Request-Email, X-Auth-Request-Groups]

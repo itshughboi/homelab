@@ -1,0 +1,20 @@
+# Headlamp: Kubernetes web UI (nodes, workloads, events, logs, exec). It acts with the
+# LOGGED-IN user's token, so its own ServiceAccount needs no cluster-admin (chart default).
+# Lab login: a token for the headlamp-admin ServiceAccount (admin-sa.yaml):
+#   kubectl -n headlamp create token headlamp-admin --duration=24h
+# Behind the Pocket ID login gate (oauth2-proxy, docs/9-talos/15-SSO.md). Native OIDC needs the
+# API server to trust Pocket ID first (Talos machine config); planned for the distributed cluster.
+clusterRoleBinding:
+  create: false
+replicaCount: 1
+# Pod Security restricted (docs/9-talos/16-Pod-Security.md). The chart already runs Headlamp as
+# user 100; these add the rest.
+podSecurityContext:
+  seccompProfile: {type: RuntimeDefault}
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 100
+  runAsGroup: 101
+  privileged: false
+  allowPrivilegeEscalation: false
+  capabilities: {drop: ["ALL"]}

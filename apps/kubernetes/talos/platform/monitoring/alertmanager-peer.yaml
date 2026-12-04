@@ -1,0 +1,21 @@
+# The in-cluster Alertmanager, reachable from dock-prod: gossip with the central Alertmanager (9094
+# TCP+UDP) and the API (9093) that dock-prod's Prometheus sends alerts to. Fixed LoadBalancer IP,
+# because both sides name each other by address (values.yaml clusterAdvertiseAddress, and
+# --cluster.peer / prometheus.yaml on dock-prod). Firewall: MGMT -> Talos is open; Talos ->
+# dock-prod needs 9094 TCP+UDP (docs/1-networking/Unifi/Firewall/Rules.md, rule 9).
+apiVersion: v1
+kind: Service
+metadata:
+  name: alertmanager-peer
+  namespace: monitoring
+  annotations:
+    lbipam.cilium.io/ips: "10.10.30.74"
+spec:
+  type: LoadBalancer
+  selector:
+    app.kubernetes.io/name: alertmanager
+    alertmanager: kube-prometheus-stack-alertmanager
+  ports:
+  - {name: web, port: 9093, targetPort: 9093, protocol: TCP}
+  - {name: mesh-tcp, port: 9094, targetPort: 9094, protocol: TCP}
+  - {name: mesh-udp, port: 9094, targetPort: 9094, protocol: UDP}

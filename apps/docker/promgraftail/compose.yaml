@@ -1,0 +1,535 @@
+---
+# MERGED compose for review — promgraftail migrated into homelab repo.
+# Principles applied:
+#   - Config files: relative ./ paths (this file lives in the repo dir), NOT
+#     the old /home/hughboi/promgraftail or the bogus /home/hughboi/code paths.
+#   - Data: /home/hughboi/data/<component> (moved via mv, same filesystem).
+#   - Images: latest stable pins verified today. Loki -> 3.7.6 too, since we are
+#     WIPING the old 19G of Loki logs (user OK'd; they regenerate) and starting
+#     fresh, so there is no schema-jump risk. Only Grafana + InfluxDB data moves.
+#   - user:/ports: keep LIVE proven values (grafana user "0"; live port exposure).
+#   - Keep repo's good hardening: loki logging driver blocks, memory limits.
+#   - Networks: preserve what live uses (promgraftail + proxy; promtail external
+#     for the :1514 bind9 syslog path; unbound external where relevant).
+#   - FIX the broken unbound.log mount -> new /home/hughboi/data/adguard path.
+#   - TODO(gitea issue): localhost-bind published ports for hardening.
+
+services:
+
+  grafana:
+    container_name: grafana
+    image: grafana/grafana:13.1.3          # was :main  (verified latest stable)
+    restart: unless-stopped
+    # The image's own user (grafana, uid 472, group 0), not root (#50). Needs the data dir owned by
+    # it, done once on dock-prod before this deploy: sudo chown -R 472:0 /home/hughboi/data/grafana
+    # (the old "472 hit a write-perm issue" was exactly that missing chown).
+    user: "472:0"
+    security_opt:
+      - no-new-privileges:true
+      - apparmor:unconfined
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        tag: "{{.Name}}"
+        labels: "com.docker.compose.project,com.docker.compose.service"
+    environment:
+      - GF_ANALYTICS_REPORTING_ENABLED=false
+      - GF_ANALYTICS_CHECK_FOR_UPDATES=false
+      - GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES=false
+      - GF_NEWS_NEWS_FEED_ENABLED=false
+      # For ${INFLUX_TOKEN} substitution in provisioning/datasources/influxdb.yaml.
+      - INFLUX_TOKEN=${INFLUX_TOKEN}
+      # "Sign in with Pocket ID", same as the Talos Grafana. Pocket ID group "admin" -> GrafanaAdmin,
+      # anyone else who gets through -> Viewer (the Pocket ID client only lets "admin" in today). The
+      # local admin login stays as break-glass. Client ID/secret: grafana/oidc.env (env_file below).
+      - GF_SERVER_ROOT_URL=https://grafana.hughboi.cc
+      - GF_AUTH_GENERIC_OAUTH_ENABLED=true
+      - GF_AUTH_GENERIC_OAUTH_NAME=Pocket ID
+      - GF_AUTH_GENERIC_OAUTH_ICON=signin
+      - GF_AUTH_GENERIC_OAUTH_SCOPES=openid profile email groups
+      - GF_AUTH_GENERIC_OAUTH_AUTH_URL=https://pocket.hughboi.cc/authorize
+      - GF_AUTH_GENERIC_OAUTH_TOKEN_URL=https://pocket.hughboi.cc/api/oidc/token
+      - GF_AUTH_GENERIC_OAUTH_API_URL=https://pocket.hughboi.cc/api/oidc/userinfo
+      - GF_AUTH_GENERIC_OAUTH_USE_PKCE=true
+      - GF_AUTH_GENERIC_OAUTH_ALLOW_SIGN_UP=true
+      - GF_AUTH_GENERIC_OAUTH_LOGIN_ATTRIBUTE_PATH=preferred_username
+      - GF_AUTH_GENERIC_OAUTH_NAME_ATTRIBUTE_PATH=name
+      - GF_AUTH_GENERIC_OAUTH_EMAIL_ATTRIBUTE_PATH=email
+      - GF_AUTH_GENERIC_OAUTH_GROUPS_ATTRIBUTE_PATH=groups
+      - GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH=contains(groups[*], 'admin') && 'GrafanaAdmin' || 'Viewer'
+      - GF_AUTH_GENERIC_OAUTH_ALLOW_ASSIGN_GRAFANA_ADMIN=true
+      - GF_AUTH_GENERIC_OAUTH_SIGNOUT_REDIRECT_URL=https://pocket.hughboi.cc/api/oidc/end-session
+    # GF_AUTH_GENERIC_OAUTH_CLIENT_ID / _CLIENT_SECRET, decrypted from grafana/oidc.env.sops by
+    # sops-deploy (made with scripts/pocket-id-client.sh, OUT=grafana/oidc.env.sops). Not required,
+    # so `docker compose config` in CI works without it; without it the Pocket ID button just fails.
+    env_file:
+      - path: ./grafana/oidc.env
+        required: false
+    volumes:
+      - /home/hughboi/data/grafana:/var/lib/grafana
+      # Git-tracked dashboard provisioning (file-based). Dashboards live in the
+      # repo and are loaded read-only; edits made in the UI to these are not saved
+      # back — change the JSON in the repo instead.
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards-provisioned:ro
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.grafana.entrypoints=http"
+      - "traefik.http.routers.grafana.rule=Host(`grafana.hughboi.cc`)"
+      - "traefik.http.middlewares.grafana-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.grafana.middlewares=grafana-https-redirect"
+      - "traefik.http.routers.grafana-secure.entrypoints=https"
+      - "traefik.http.routers.grafana-secure.rule=Host(`grafana.hughboi.cc`)"
+      - "traefik.http.routers.grafana-secure.tls=true"
+      - "traefik.http.routers.grafana-secure.service=grafana"
+      - "traefik.http.services.grafana.loadbalancer.server.port=3000"
+      - "traefik.docker.network=proxy"
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+        reservations:
+          memory: 128m
+    networks:
+      - promgraftail
+      - proxy
+
+  influxdb:
+    container_name: influxdb
+    image: influxdb:2.9.1                   # was 2.7  (latest 2.x, verified)
+    restart: unless-stopped
+    user: "1000"
+    security_opt:
+      - no-new-privileges:true
+      - apparmor:unconfined
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        tag: "{{.Name}}"
+        labels: "com.docker.compose.project,com.docker.compose.service"
+    environment:
+      # First-run auto-setup (only acts when the data dir is empty). Creates the
+      # org/bucket/admin token telegraf + Grafana authenticate with. Values from
+      # .env.sops. Deploy with ./scripts/sops-run.sh promgraftail up -d.
+      - DOCKER_INFLUXDB_INIT_MODE=setup
+      - DOCKER_INFLUXDB_INIT_USERNAME=${INFLUX_ADMIN_USER}
+      - DOCKER_INFLUXDB_INIT_PASSWORD=${INFLUX_ADMIN_PASSWORD}
+      - DOCKER_INFLUXDB_INIT_ORG=${INFLUX_ORG}
+      - DOCKER_INFLUXDB_INIT_BUCKET=${INFLUX_BUCKET}
+      - DOCKER_INFLUXDB_INIT_ADMIN_TOKEN=${INFLUX_TOKEN}
+      - INFLUXD_REPORTING_DISABLED=true   # no usage stats to InfluxData
+    volumes:
+      # FIX (#61): 2.x stores data at /var/lib/influxdb2, not /var/lib/influxdb.
+      # The old wrong path meant 2.x ran on a throwaway anonymous volume (fresh,
+      # un-set-up) -> telegraf 401. Bind the correct 2.x path under /data.
+      - /home/hughboi/data/influxdb2:/var/lib/influxdb2
+    ports:                                  # localhost-bound (Traefik reaches via proxy net) — #50
+      - "127.0.0.1:8086:8086"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.influxdb.entrypoints=http"
+      - "traefik.http.routers.influxdb.rule=Host(`influxdb.hughboi.cc`)"
+      - "traefik.http.middlewares.influxdb-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.influxdb.middlewares=influxdb-https-redirect"
+      - "traefik.http.routers.influxdb-secure.entrypoints=https"
+      - "traefik.http.routers.influxdb-secure.rule=Host(`influxdb.hughboi.cc`)"
+      - "traefik.http.routers.influxdb-secure.tls=true"
+      - "traefik.http.routers.influxdb-secure.middlewares=lan-and-tailscale"   # LAN + Tailscale only (audit S-03); defined on alertmanager below
+      - "traefik.http.routers.influxdb-secure.service=influxdb"
+      - "traefik.http.services.influxdb.loadbalancer.server.port=8086"
+      - "traefik.docker.network=proxy"
+    networks:
+      - promgraftail
+      - proxy
+
+  loki:
+    container_name: loki
+    image: grafana/loki:3.7.6               # latest stable; old logs wiped, fresh start
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    command: "-config.file=/etc/loki/config.yaml"
+    security_opt:
+      - no-new-privileges:true
+      - apparmor:unconfined
+    user: "1000:1000"
+    volumes:
+      - ./loki/config.yaml:/etc/loki/config.yaml:ro
+      - /home/hughboi/data/loki:/loki:rw
+    ports:                                  # localhost-bound (#50)
+      - "127.0.0.1:3100:3100"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.loki.entrypoints=http"
+      - "traefik.http.routers.loki.rule=Host(`loki.hughboi.cc`)"
+      - "traefik.http.middlewares.loki-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.loki.middlewares=loki-https-redirect"
+      - "traefik.http.routers.loki-secure.entrypoints=https"
+      - "traefik.http.routers.loki-secure.rule=Host(`loki.hughboi.cc`)"
+      - "traefik.http.routers.loki-secure.tls=true"
+      - "traefik.http.routers.loki-secure.service=loki"
+      # Only the senders and readers that need this address may connect (anyone else: 403):
+      # Alloy on Athena (pushes logs) and the Talos nodes (Talos Grafana reads "Loki (Docker hosts)").
+      # dock-prod's own Alloy, Grafana and the Vaultwarden vacuum playbook use loki:3100 /
+      # 127.0.0.1:3100 and never come through here. No password yet: that is part of #241.
+      - "traefik.http.routers.loki-secure.middlewares=loki-senders-only"
+      - "traefik.http.middlewares.loki-senders-only.ipallowlist.sourcerange=10.10.10.8/32,10.10.30.51/32,10.10.30.52/32,10.10.30.53/32,10.10.30.61/32,10.10.30.62/32,10.10.30.63/32"
+      - "traefik.http.services.loki.loadbalancer.server.port=3100"
+      - "traefik.docker.network=proxy"
+    deploy:
+      resources:
+        limits:
+          # Bumped 512m -> 1500m: Loki 3.7.6 (up from 3.4.2 in the migration) uses
+          # more memory, and the whole fleet's loki-driver ingest pushed it into a
+          # restart loop (hit 512m -> graceful exit -> restart, ~every minute).
+          memory: 1500m
+        reservations:
+          memory: 128m
+    networks:
+      - proxy
+      - promgraftail
+
+  prometheus:
+    container_name: prometheus
+    image: prom/prometheus:v3.13.2          # was :latest  (verified latest stable)
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    security_opt:
+      - no-new-privileges:true
+      - apparmor:unconfined
+    # The CENTRAL Prometheus (2026-10-22): scrapes the Docker hosts, Proxmox and the Talos nodes from
+    # outside the cluster, runs the uptime checks (blackbox), evaluates the alert rules in
+    # prometheus/rules/, and receives everything the Talos cluster's Prometheus pushes (remote write
+    # at https://metrics.hughboi.cc/api/v1/write, allowed only from the Talos nodes). 30 days kept.
+    command:
+      - --config.file=/etc/prometheus/prometheus.yaml
+      - --web.enable-remote-write-receiver
+      - --storage.tsdb.retention.time=30d
+      - --storage.tsdb.retention.size=40GB
+    volumes:
+      - ./prometheus/prometheus.yaml:/etc/prometheus/prometheus.yaml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro
+      - ./prometheus/uptime-targets.yaml:/etc/prometheus/uptime-targets.yaml:ro
+      # The metrics themselves. Until 2026-12-01 this was an unnamed volume, which a
+      # `docker compose down` or a removed container would have taken with it.
+      - prometheus_data:/prometheus
+    labels:
+      # Remote-write endpoint for the Talos cluster only. LAN-only name; Traefik sees the nodes' real
+      # IPs (published ports keep the source address), so the allow-list is the access control.
+      - "traefik.enable=true"
+      - "traefik.http.routers.metrics-write.entrypoints=https"
+      - "traefik.http.routers.metrics-write.rule=Host(`metrics.hughboi.cc`) && Path(`/api/v1/write`)"
+      - "traefik.http.routers.metrics-write.tls=true"
+      - "traefik.http.routers.metrics-write.tls.certresolver=cloudflare"
+      - "traefik.http.routers.metrics-write.middlewares=talos-nodes-only"
+      - "traefik.http.routers.metrics-write.service=metrics-write"
+      - "traefik.http.middlewares.talos-nodes-only.ipallowlist.sourcerange=10.10.30.51/32,10.10.30.52/32,10.10.30.53/32,10.10.30.61/32,10.10.30.62/32,10.10.30.63/32"
+      - "traefik.http.services.metrics-write.loadbalancer.server.port=9090"
+      # Read-only queries for the Talos cluster (same allow-list as the write route): the Talos
+      # Homepage shows numbers that only exist here (UniFi WAN throughput). Only the two query
+      # paths are routed: no admin API, no federation, nothing else of Prometheus is reachable.
+      - "traefik.http.routers.metrics-query.entrypoints=https"
+      - "traefik.http.routers.metrics-query.rule=Host(`metrics.hughboi.cc`) && (Path(`/api/v1/query`) || Path(`/api/v1/query_range`))"
+      - "traefik.http.routers.metrics-query.tls=true"
+      - "traefik.http.routers.metrics-query.tls.certresolver=cloudflare"
+      - "traefik.http.routers.metrics-query.middlewares=talos-nodes-only"
+      - "traefik.http.routers.metrics-query.service=metrics-write"
+      - "traefik.docker.network=proxy"
+    ports:                                  # localhost-bound (#50)
+      - "127.0.0.1:9070:9090"
+    deploy:
+      resources:
+        limits:
+          memory: 4g     # ~250k series pushed by the Talos cluster + this stack's own
+        reservations:
+          memory: 512m
+    networks:
+      - promgraftail
+      - proxy          # Traefik's metrics entrypoint (traefik:8082) + the remote-write route
+      # - proxy
+
+  # Central Alertmanager: every alert in the lab ends up here (this stack's rules and the Talos
+  # cluster's). Config: alertmanager/alertmanager.yaml; the Discord/healthchecks URLs are decrypted on
+  # deploy from alertmanager/*.sops. UI: https://alertmanager.hughboi.cc (LAN + Tailscale only).
+  # (An earlier Alertmanager here was retired 2026-10-22 for sending everything three times; this one
+  # follows docs/Notifications.md.)
+  alertmanager:
+    container_name: alertmanager
+    image: quay.io/prometheus/alertmanager:v0.34.1   # same version as the Talos one it replaces
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yaml
+      - --storage.path=/alertmanager
+      - --web.external-url=https://alertmanager.hughboi.cc
+      # HA pair with the Talos cluster's Alertmanager (10.10.30.74, Service alertmanager-peer).
+      - --cluster.listen-address=0.0.0.0:9094
+      - --cluster.advertise-address=10.10.10.10:9094
+      - --cluster.peer=10.10.30.74:9094
+      # Must match the label the Prometheus Operator gives the Talos side (namespace/name), or each
+      # Alertmanager drops the other's gossip (EOF / connection reset on join, 2026-11-07).
+      - --cluster.label=monitoring/kube-prometheus-stack-alertmanager
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    volumes:
+      - ./alertmanager/alertmanager.yaml:/etc/alertmanager/alertmanager.yaml:ro
+      # Same path as in the cluster (alertmanagerSpec.secrets), so both use one alertmanager.yaml.
+      - ./alertmanager/discord-webhook-url:/etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url:ro
+      - ./alertmanager/healthchecks-url:/etc/alertmanager/secrets/alertmanager-receivers/healthchecks-url:ro
+      - alertmanager_data:/alertmanager   # silences + notification log survive restarts
+    ports:
+      # Gossip with the Talos Alertmanager. On dock-prod's VLAN 10 address only (not its VLAN 40 NIC).
+      - "10.10.10.10:9094:9094/tcp"
+      - "10.10.10.10:9094:9094/udp"
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.alertmanager.entrypoints=https"
+      - "traefik.http.routers.alertmanager.rule=Host(`alertmanager.hughboi.cc`)"
+      - "traefik.http.routers.alertmanager.tls=true"
+      - "traefik.http.routers.alertmanager.tls.certresolver=cloudflare"
+      - "traefik.http.routers.alertmanager.middlewares=lan-and-tailscale"
+      - "traefik.http.middlewares.lan-and-tailscale.ipallowlist.sourcerange=10.10.0.0/16,100.64.0.0/10"
+      - "traefik.http.services.alertmanager.loadbalancer.server.port=9093"
+      - "traefik.docker.network=proxy"
+    networks:
+      - promgraftail
+      - proxy
+
+  # Uptime checks from OUTSIDE the cluster (moved from Talos 2026-10-22). Targets:
+  # prometheus/uptime-targets.yaml; how each check works: blackbox/blackbox.yaml.
+  blackbox:
+    container_name: blackbox
+    image: quay.io/prometheus/blackbox-exporter:v0.29.0   # same version Talos ran
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - --config.file=/etc/blackbox/blackbox.yaml
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"   # ping without NET_RAW (icmp module)
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    volumes:
+      - ./blackbox/blackbox.yaml:/etc/blackbox/blackbox.yaml:ro
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+    networks:
+      - promgraftail
+
+
+  # Promtail was sunset (2026-08) in favor of Grafana Alloy (below). Its old
+  # service definition + config are archived at apps/docker/sunset/promtail/.
+
+  # Grafana Alloy — this stack's log collector, replacing the (EOL) Promtail.
+  # Ships: dock-prod /var/log/*, every container's json-file log, the UniFi gateway's syslog
+  # (:1515, published as 1542) and the AdGuard query log (JSON). See config.alloy.
+  alloy:
+    container_name: alloy
+    image: grafana/alloy:v1.18.1
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    security_opt:
+      - no-new-privileges:true
+      - apparmor:unconfined
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - alloy_data:/var/lib/alloy/data
+      - /var/log:/var/log:ro
+      # Container logs of json-file services (config.alloy, "docker" block). Read-only log files;
+      # the Docker socket is still NOT mounted.
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /home/hughboi/data/adguard/work/data:/adguard-querylog:ro
+    ports:
+      - "127.0.0.1:12345:12345"   # Alloy UI (localhost only)
+      - "1542:1515/udp"           # UniFi gateway syslog (config.alloy, "unifi")
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.alloy.entrypoints=http"
+      - "traefik.http.routers.alloy.rule=Host(`alloy.hughboi.cc`)"
+      - "traefik.http.middlewares.alloy-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.alloy.middlewares=alloy-https-redirect"
+      - "traefik.http.routers.alloy-secure.entrypoints=https"
+      - "traefik.http.routers.alloy-secure.rule=Host(`alloy.hughboi.cc`)"
+      - "traefik.http.routers.alloy-secure.tls=true"
+      - "traefik.http.routers.alloy-secure.middlewares=lan-and-tailscale"   # LAN + Tailscale only (audit S-03); defined on alertmanager below
+      - "traefik.http.routers.alloy-secure.service=alloy"
+      - "traefik.http.services.alloy.loadbalancer.server.port=12345"
+      - "traefik.docker.network=proxy"
+    networks:
+      - promgraftail
+      - proxy
+
+  telegraf:
+    container_name: telegraf
+    image: telegraf:1.39.3                  # was 1.32.3  (verified latest stable)
+    restart: unless-stopped
+    user: telegraf:988
+    security_opt:
+      - no-new-privileges:true
+      - apparmor:unconfined
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        tag: "{{.Name}}"
+        labels: "com.docker.compose.project,com.docker.compose.service"
+    volumes:
+      - ./telegraf/telegraf.conf:/etc/telegraf/telegraf.conf:ro
+      - /:/hostfs:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./mibs:/usr/share/snmp/mibs
+    environment:
+      - HOST_ETC=/hostfs/etc
+      - HOST_PROC=/hostfs/proc
+      - HOST_SYS=/hostfs/sys
+      - HOST_VAR=/hostfs/var
+      - HOST_RUN=/hostfs/run
+      - HOST_MOUNT_PREFIX=/hostfs
+      # telegraf.conf uses token = "${INFLUX_TOKEN}" for influxdb_v2 output.
+      - INFLUX_TOKEN=${INFLUX_TOKEN}
+    networks:
+      - promgraftail
+
+  # Intel Arc A380 GPU exporter — home-built (see ./intel-gpu-exporter). Lives in
+  # this stack (no single app owns the GPU; it's shared by jellyfin + immich ML).
+  # Needs broad access to read GPU perf counters: privileged + /dev/dri + host PID.
+  # Per-container CPU, memory, network and disk numbers for every container on dock-prod, for
+  # Prometheus (job "cadvisor", dashboard "Docker containers"). Replaces Telegraf's Docker input
+  # and InfluxDB (#280). Reads the host read-only; privileged because cAdvisor needs it to read
+  # all cgroups and /dev/kmsg (out-of-memory kills). Not published and not behind Traefik.
+  cadvisor:
+    container_name: cadvisor
+    # Since v0.53.0 the images are on ghcr.io with a tag without the "v" (gcr.io/cadvisor/cadvisor
+    # stopped at 0.55.x).
+    image: ghcr.io/google/cadvisor:0.56.2
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    privileged: true
+    security_opt:
+      - no-new-privileges:true
+    devices:
+      - /dev/kmsg
+    # Kept cheap on purpose: it looks every 30 s (the default is every second), only at Docker
+    # containers, and the expensive metric groups are off. Its own cost shows on the dashboard
+    # (container "cadvisor").
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=30s
+      - --store_container_labels=false
+      - --whitelisted_container_labels=com.docker.compose.project,com.docker.compose.service
+      - --disable_metrics=percpu,sched,tcp,udp,advtcp,disk,hugetlb,referenced_memory,cpu_topology,resctrl,memory_numa,process,cpuset,perf_event
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    networks:
+      - promgraftail
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  # Per-VM and per-host numbers from the Proxmox API (dashboard "Proxmox VMs"). One exporter for
+  # both Proxmox installations: Prometheus names the host and the module (which token to use) in
+  # each scrape. pve.yaml holds the two read-only tokens; it is decrypted on deploy from
+  # pve.yaml.sops, which scripts/pve-monitor-token.sh writes. Details: pve-exporter/README.md.
+  pve-exporter:
+    container_name: pve-exporter
+    image: prompve/prometheus-pve-exporter:3.5.3
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    volumes:
+      # The file is pve.yaml here; inside the container it keeps the name the exporter looks for
+      # by default (/etc/prometheus/pve.yml: there is no flag in this service to point it elsewhere).
+      - ./pve-exporter/pve.yaml:/etc/prometheus/pve.yml:ro
+    networks:
+      - promgraftail
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+  intel-gpu-exporter:
+    container_name: intel-gpu-exporter
+    build:
+      context: ./intel-gpu-exporter
+      dockerfile: Dockerfile
+    image: homelab/intel-gpu-exporter:local
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    security_opt:
+      - no-new-privileges:true
+    privileged: true
+    pid: host
+    devices:
+      - /dev/dri:/dev/dri
+    networks:
+      - promgraftail
+
+
+volumes:
+  alloy_data:
+    name: promgraftail_alloy_data
+  alertmanager_data:
+    name: promgraftail_alertmanager_data
+  prometheus_data:
+    name: promgraftail_prometheus_data
+
+networks:
+  promgraftail:
+    name: promgraftail
+  proxy:
+    external: true

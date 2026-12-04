@@ -1,0 +1,315 @@
+---
+# Each Proxmox installation reaches PBS with a login of its own, not as root: a PBS user with one
+# token that can write new backups and read back its own and nothing else (role DatastoreBackup),
+# so a Proxmox host that is taken over cannot wipe its backups. Retention is PBS's own job
+# (proxmox/pbs-jobs.json). On the Proxmox side this is the storage "pbs", reached by name
+# (pbs.hughboi.cc, in /etc/hosts so backups do not need DNS) without a pinned fingerprint.
+# Replaces scripts/pve-pbs-storage.sh (2026-12-01).
+#
+#   installation  play runs on  PBS user        writes to
+#   pve-srv-1     pve-srv-1     pve-srv-1@pbs   the datastore's top level
+#   minipc        pve-srv-2     pve-minipc@pbs  namespace "talos"
+#
+# Tokens are named pve-YYYYMMDDHHMM (UTC, when made). A new one is made only where it is needed:
+# the storage is missing, logs in as someone else, or is not active; or on request
+# (-e rotate=true; quarterly from .gitea/workflows/scheduled.yaml, docs/5-security/rotation.tsv).
+#
+# Make before break, so a failure at any step leaves the working login in place:
+#   1. PBS: a new token next to the old one, with the same permission.
+#   2. Proxmox: the storage switches to the new token. pvesm checks the login before it saves, so
+#      a bad token is refused and the old setting stays.
+#   3. PBS, only for an installation whose storage switched: the backup groups owned by the old
+#      token (and, for pve-srv-1, by root@pam) are handed to the new one (PBS refuses a backup into
+#      a group someone else owns; the API's change-owner, not the files), then the user's other
+#      tokens are deleted.
+#   4. Proxmox: the storage is active and lists its backups.
+#   5. Athena: the date, when both installations went through (tasks/record-rotation.yaml).
+# Between 2 and 3 a backup into an existing group would be refused for a few seconds; the
+# scheduled run is at a time with no backups.
+#
+# The secret goes from PBS to Proxmox through Ansible's memory and stdin, never logged, not in git;
+# it then lives only in /etc/pve/priv/storage/pbs.pw. Commands that handle it hide their output,
+# and a separate step shows the error text if one fails (the error never contains the secret).
+# The storage "synology-pbs" on pve-srv-1 is not touched.
+#
+#   cd ansible
+#   ansible-playbook playbooks/proxmox/pbs-storage/main.yaml --check
+#   ansible-playbook playbooks/proxmox/pbs-storage/main.yaml
+#   ansible-playbook playbooks/proxmox/pbs-storage/main.yaml -e rotate=true
+
+- name: What each Proxmox installation has
+  hosts: pve-srv-1:pve-srv-2
+  gather_facts: false
+  vars_files: [vars/installations.yaml]
+  vars:
+    rotate: false
+  tasks:
+    - name: The storage's login
+      ansible.builtin.shell: >-
+        awk '$1 == "pbs:" && $2 == "{{ pbs_storage }}" {f=1; next} /^[a-z]+: /{f=0} f && $1 == "username" {print $2}' /etc/pve/storage.cfg
+      register: storage_user
+      changed_when: false
+      check_mode: false
+
+    - name: Is the storage active?
+      ansible.builtin.shell: pvesm status --storage {{ pbs_storage }} 2>/dev/null | awk 'NR > 1 {print $3}'
+      register: storage_state
+      changed_when: false
+      check_mode: false
+
+    - name: What this installation needs
+      ansible.builtin.set_fact:
+        inst: "{{ installations[inventory_hostname] }}"
+        storage_exists: "{{ storage_user.stdout | length > 0 }}"
+        login_ok: "{{ storage_user.stdout is match('^' ~ (installations[inventory_hostname].pbs_user | regex_escape) ~ '!' ~ pbs_token ~ '(-[0-9]+)?$') }}"
+
+    - name: Is a new token needed?
+      ansible.builtin.set_fact:
+        need_token: "{{ (rotate | bool) or not (login_ok | bool) or storage_state.stdout != 'active' }}"
+
+    - name: State
+      ansible.builtin.debug:
+        msg: "{{ inst.label }}: storage {{ pbs_storage }} logs in as {{ storage_user.stdout or '(missing)' }}, {{ storage_state.stdout or 'not there' }}; new token: {{ need_token }}"
+
+- name: PBS users, a new token, permissions
+  hosts: backup_servers
+  gather_facts: false
+  vars_files: [vars/installations.yaml]
+  vars:
+    # The installations (keys of `installations`) that need a new token, from the play above.
+    todo: "{% set t = [] %}{% for k in installations %}{% if hostvars[k].need_token | default(false) | bool %}{% set _ = t.append(k) %}{% endif %}{% endfor %}{{ t }}"
+  tasks:
+    - name: PBS has its certificate for {{ pbs_name }} (Proxmox checks it like a browser)
+      ansible.builtin.command: proxmox-backup-manager cert info
+      register: cert
+      changed_when: false
+      check_mode: false
+      failed_when: ("DNS:" ~ pbs_name) not in cert.stdout
+
+    - name: Users
+      ansible.builtin.command: proxmox-backup-manager user list --output-format json
+      register: users
+      changed_when: false
+      check_mode: false
+
+    - name: The datastore's folder
+      ansible.builtin.command: proxmox-backup-manager datastore list --output-format json
+      register: stores
+      changed_when: false
+      check_mode: false
+
+    - name: Remember it
+      ansible.builtin.set_fact:
+        ds_path: "{{ stores.stdout | from_json | selectattr('name', 'equalto', pbs_store) | map(attribute='path') | first }}"
+
+    - name: The new token's name (once, for every installation in this run)
+      ansible.builtin.set_fact:
+        new_token: "{{ pbs_token }}-{{ now(utc=true).strftime('%Y%m%d%H%M') }}"
+
+    - name: Create the missing users
+      ansible.builtin.command: >-
+        proxmox-backup-manager user create {{ installations[item].pbs_user }}
+        --comment "Proxmox {{ installations[item].label }}: backups (ansible/playbooks/proxmox/pbs-storage)"
+      loop: "{{ todo }}"
+      changed_when: true
+      when: installations[item].pbs_user not in (users.stdout | from_json | map(attribute='userid') | list)
+
+    - name: Namespaces
+      ansible.builtin.command:
+        cmd: proxmox-backup-debug api create /admin/datastore/{{ pbs_store }}/namespace --name {{ installations[item].ns }}
+        creates: "{{ ds_path }}/ns/{{ installations[item].ns }}"
+      loop: "{{ todo }}"
+      when: installations[item].ns | length > 0
+
+    - name: Permissions for the user
+      ansible.builtin.command: >-
+        proxmox-backup-manager acl update /datastore/{{ pbs_store }}{{ ('/' ~ installations[item].ns) if installations[item].ns else '' }}
+        {{ pbs_role }} --auth-id {{ installations[item].pbs_user }}
+      loop: "{{ todo }}"
+      changed_when: true
+
+    # The API returns {"tokenid": ..., "value": <secret>} as JSON (the CLI's generate-token has no
+    # JSON output). Output hidden; the next task shows only the error text if it failed.
+    - name: A new token
+      ansible.builtin.command: >-
+        proxmox-backup-debug api create /access/users/{{ installations[item].pbs_user }}/token/{{ new_token }}
+        --comment "Proxmox {{ installations[item].label }} (ansible/playbooks/proxmox/pbs-storage)" --output-format json
+      loop: "{{ todo }}"
+      register: new_tokens
+      changed_when: true
+      failed_when: false
+      no_log: true
+      when: not ansible_check_mode
+
+    - name: The new token was made
+      ansible.builtin.assert:
+        that: item.rc == 0
+        fail_msg: "{{ item.item }}: {{ item.stderr | default('') }}"
+        quiet: true
+      loop: "{{ new_tokens.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.rc is defined
+
+    - name: Permissions for the token
+      ansible.builtin.command: >-
+        proxmox-backup-manager acl update /datastore/{{ pbs_store }}{{ ('/' ~ installations[item].ns) if installations[item].ns else '' }}
+        {{ pbs_role }} --auth-id '{{ installations[item].pbs_user }}!{{ new_token }}'
+      loop: "{{ todo }}"
+      changed_when: true
+      when: not ansible_check_mode
+
+    - name: The secrets, per installation (for the next play)
+      ansible.builtin.set_fact:
+        token_secret: "{{ token_secret | default({}) | combine({item.item: (item.stdout | from_json).value}) }}"
+      loop: "{{ new_tokens.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item }}"
+      no_log: true
+      when: item.stdout is defined
+
+- name: The Proxmox storage switches to the new token
+  hosts: pve-srv-1:pve-srv-2
+  gather_facts: false
+  vars_files: [vars/installations.yaml]
+  tasks:
+    - name: The name resolves without DNS
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        line: "{{ pbs_addr }} {{ pbs_name }}"
+        regexp: '\s{{ pbs_name | regex_escape }}$'
+
+    # pvesm checks the login while it saves, so it gets the secret in the same call, on stdin; a
+    # login PBS refuses is not saved and the old one stays.
+    - name: Add or update the storage
+      ansible.builtin.shell: |
+        set -euo pipefail
+        read -r P
+        if {{ (storage_exists | bool) | ternary('true', 'false') }}; then
+          pvesm set {{ pbs_storage }} --username '{{ inst.pbs_user }}!{{ new_token }}' --password "$P"
+        else
+          pvesm add pbs {{ pbs_storage }} --server {{ pbs_name }} --datastore {{ pbs_store }} {{ ('--namespace ' ~ inst.ns) if inst.ns else '' }} \
+            --username '{{ inst.pbs_user }}!{{ new_token }}' --password "$P" --content backup --prune-backups keep-all=1
+        fi
+      args:
+        executable: /bin/bash
+        stdin: "{{ hostvars[groups['backup_servers'][0]].token_secret[inventory_hostname] }}"
+      vars:
+        new_token: "{{ hostvars[groups['backup_servers'][0]].new_token }}"
+      register: switch_r
+      changed_when: true
+      failed_when: false
+      no_log: true
+      when: need_token | bool and not ansible_check_mode
+
+    - name: The storage took the new token
+      ansible.builtin.assert:
+        that: switch_r.rc == 0
+        fail_msg: "{{ switch_r.stderr | default('') }} (the storage keeps its old login)"
+        quiet: true
+      when: switch_r.rc is defined
+
+    - name: Switched
+      ansible.builtin.set_fact:
+        switched: "{{ switch_r.rc | default(1) == 0 }}"
+
+- name: PBS hands the backups to the new token and deletes the old ones
+  hosts: backup_servers
+  gather_facts: false
+  vars_files: [vars/installations.yaml]
+  vars:
+    # Installations whose storage now uses the new token.
+    switched_insts: "{% set t = [] %}{% for k in installations %}{% if hostvars[k].switched | default(false) | bool %}{% set _ = t.append(k) %}{% endif %}{% endfor %}{{ t }}"
+  tasks:
+    - name: Backup groups and their owners
+      ansible.builtin.command: >-
+        proxmox-backup-debug api get /admin/datastore/{{ pbs_store }}/groups
+        {{ ('--ns ' ~ installations[item].ns) if installations[item].ns else '' }} --output-format json
+      loop: "{{ switched_insts }}"
+      register: groups_r
+      changed_when: false
+
+    - name: Per installation, its groups
+      ansible.builtin.set_fact:
+        groups_by_inst: "{{ groups_by_inst | default([]) + [{'inst': item.item, 'groups': item.stdout | from_json}] }}"
+      loop: "{{ groups_r.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    # Owned by any token of this user (an old one), or for pve-srv-1 by root@pam (from before it
+    # had a user of its own).
+    - name: Hand them to the new token
+      ansible.builtin.command: >-
+        proxmox-backup-debug api create /admin/datastore/{{ pbs_store }}/change-owner
+        --backup-type {{ item.1['backup-type'] }} --backup-id {{ item.1['backup-id'] }}
+        {{ ('--ns ' ~ installations[item.0.inst].ns) if installations[item.0.inst].ns else '' }}
+        --new-owner '{{ installations[item.0.inst].pbs_user }}!{{ new_token }}'
+      loop: "{{ groups_by_inst | default([]) | subelements('groups') }}"
+      loop_control:
+        label: "{{ item.0.inst }}: {{ item.1['backup-type'] }}/{{ item.1['backup-id'] }} (was {{ item.1.owner | default('?') }})"
+      changed_when: true
+      when: >-
+        item.1.owner | default('') != installations[item.0.inst].pbs_user ~ '!' ~ new_token and
+        ((item.1.owner | default('')).startswith(installations[item.0.inst].pbs_user ~ '!') or
+         (installations[item.0.inst].takeover | bool and item.1.owner | default('') == 'root@pam'))
+
+    - name: The users' tokens
+      ansible.builtin.command: proxmox-backup-manager user list-tokens {{ installations[item].pbs_user }} --output-format json
+      loop: "{{ switched_insts }}"
+      register: tokens_r
+      changed_when: false
+
+    - name: Per installation, its tokens
+      ansible.builtin.set_fact:
+        tokens_by_inst: "{{ tokens_by_inst | default([]) + [{'user': installations[item.item].pbs_user, 'tokens': item.stdout | from_json}] }}"
+      loop: "{{ tokens_r.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Delete every other token of the user
+      ansible.builtin.command: proxmox-backup-manager user delete-token {{ item.0.user }} {{ item.1.tokenid.split('!') | last }}
+      loop: "{{ tokens_by_inst | default([]) | subelements('tokens') }}"
+      loop_control:
+        label: "{{ item.1.tokenid }}"
+      changed_when: true
+      when: (item.1.tokenid.split('!') | last) != new_token
+
+- name: The storage is active and lists its backups
+  hosts: pve-srv-1:pve-srv-2
+  gather_facts: false
+  vars_files: [vars/installations.yaml]
+  tasks:
+    - name: Active, and how many backups it sees
+      ansible.builtin.shell: pvesm status --storage {{ pbs_storage }} | awk 'NR > 1 {print $3}'; pvesm list {{ pbs_storage }} 2>/dev/null | tail -n +2 | wc -l
+      register: after
+      changed_when: false
+      check_mode: false
+      failed_when: after.stdout_lines[0] | default('') != 'active'
+
+    - name: The login it uses now
+      ansible.builtin.shell: >-
+        awk '$1 == "pbs:" && $2 == "{{ pbs_storage }}" {f=1; next} /^[a-z]+: /{f=0} f && $1 == "username" {print $2}' /etc/pve/storage.cfg
+      register: user_now
+      changed_when: false
+      check_mode: false
+
+    - name: Done
+      ansible.builtin.debug:
+        msg: "{{ inst.label }}: storage {{ pbs_storage }} active as {{ user_now.stdout }}, {{ after.stdout_lines[1] | default('?') }} backup(s) visible"
+
+    # Set only here, after the storage was checked: a host that failed earlier never gets it.
+    - name: A new token is in use here
+      ansible.builtin.set_fact:
+        rotated_ok: "{{ switched | default(false) | bool }}"
+
+- name: Record the rotation (docs/5-security/rotation.tsv, pbs-backup-tokens)
+  hosts: mgmt
+  gather_facts: false
+  become: true
+  vars_files: [vars/installations.yaml]
+  tasks:
+    - name: Date on Athena, if both installations have a new token
+      ansible.builtin.include_tasks: ../tasks/record-rotation.yaml
+      vars:
+        rotation_secret: pbs-backup-tokens
+        rotation_done: "{% set n = namespace(ok=true) %}{% for k in installations %}{% if not (hostvars[k].rotated_ok | default(false) | bool) %}{% set n.ok = false %}{% endif %}{% endfor %}{{ n.ok }}"

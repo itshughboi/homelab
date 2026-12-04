@@ -1,0 +1,29 @@
+# Uptime checks (prometheus/uptime-targets.yaml), run from OUTSIDE the cluster by the blackbox
+# exporter on dock-prod. Same rules the Talos stack had (moved 2026-10-22).
+groups:
+  - name: uptime
+    rules:
+      - alert: EndpointDown
+        expr: probe_success{job="uptime"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $labels.group }}: {{ $labels.name }} is down'
+          description: '{{ $labels.instance }} has failed its {{ $labels.module }} check for 2 minutes.'
+      - alert: TLSCertificateExpiring
+        expr: probe_ssl_earliest_cert_expiry{job="uptime"} - time() < 7 * 86400
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.name }}: TLS certificate expires in {{ $value | humanizeDuration }}'
+          description: 'The certificate served by {{ $labels.instance }} expires within 7 days: renewal has been failing for weeks.'
+      - alert: TLSCertificateExpiryCritical
+        expr: probe_ssl_earliest_cert_expiry{job="uptime"} - time() < 2 * 86400
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $labels.name }}: TLS certificate expires in {{ $value | humanizeDuration }}'
+          description: 'The certificate served by {{ $labels.instance }} expires within 48 hours.'

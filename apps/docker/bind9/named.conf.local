@@ -1,0 +1,19 @@
+// Authoritative zones. Every client bind9 serves (allow-query in named.conf.options) gets these
+// plus full recursion from the root servers (no forwarders, DNSSEC-validated).
+// The IoT and Guest WiFi networks don't use bind9: their DHCP hands out AdGuard (10.10.10.10)
+// directly. Nothing forwards between AdGuard and bind9 in either direction.
+
+zone "hughboi.cc" {
+    type master;
+    file "/etc/bind/zones/db.hughboi.cc";
+    update-policy { grant tsig-key zonesub any; }; // dynamic updates (Terraform, ExternalDNS)
+};
+
+// PTR record file. Optional as with my setup the forward lookup resolves already
+zone "10.10.10.in-addr.arpa" {
+    type master;
+    file "/etc/bind/zones/db.10.10.10";
+};
+
+// zone "10.10.20.in-addr.arpa" — no db.10.10.20 zone file exists yet; add one before uncommenting
+// zone "10.10.30.in-addr.arpa" — no db.10.10.30 zone file exists yet; add one before uncommenting

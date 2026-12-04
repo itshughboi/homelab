@@ -1,0 +1,17 @@
+# Decrypts the SOPS files below at build time (Argo CD repo-server has ksops + the cluster key).
+apiVersion: viaduct.ai/v1
+kind: ksops
+metadata:
+  name: secrets
+  annotations:
+    config.kubernetes.io/function: |
+      exec:
+        path: ksops
+files:
+  - ./alertmanager-receivers.sops.yaml
+  - ./argocd-oidc.sops.yaml
+  - ./bind9-tsig.sops.yaml
+  - ./cloudflare-token-secret.sops.yaml
+  - ./grafana-admin.sops.yaml
+  - ./grafana-oidc.sops.yaml
+  - ./oauth2-proxy.sops.yaml

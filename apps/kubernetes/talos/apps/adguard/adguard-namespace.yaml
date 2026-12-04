@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: adguard
+  labels:
+    name: adguard
+    pod-security.kubernetes.io/enforce: restricted   # docs/9-talos/16-Pod-Security.md

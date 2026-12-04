@@ -1,0 +1,301 @@
+- Servers:
+
+    - pve-srv-1:
+        # by name: valid Let's Encrypt cert (PVE's own ACME) and Pocket ID login; the IP still works
+        href: https://pve-srv-1.hughboi.cc:8006
+        description: 10.10.10.1:8006
+        siteMonitor: https://10.10.10.1:8006
+        icon: proxmox.png
+        # Two widgets: Proxmox's own numbers, then temperatures from the host's node exporter
+        # (central Prometheus). "Disk" is the NVMe drive, or a SATA drive once the drivetemp module
+        # is loaded (playbooks/proxmox/thermal); no sensor shows "-".
+        widgets:
+            - type: proxmox
+              url: https://10.10.10.1:8006
+              username: {{HOMEPAGE_VAR_PROXMOX_USERNAME}}
+              password: {{HOMEPAGE_VAR_PROXMOX_PASSWORD}}
+              node: pve-srv-1
+              fields: ["vms", "resources.cpu", "resources.mem"]
+            - type: prometheusmetric
+              url: http://prometheus:9090
+              refreshInterval: 60000
+              metrics:
+                  - label: CPU
+                    query: max(node_hwmon_temp_celsius{instance="pve-srv-1"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~"coretemp|k10temp|zenpower"})
+                    format: {type: number, suffix: " °C", options: {maximumFractionDigits: 0}}
+                  - label: GPU
+                    query: max(node_hwmon_temp_celsius{instance="pve-srv-1"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~"amdgpu|i915|xe|radeon|nouveau"})
+                    format: {type: number, suffix: " °C", options: {maximumFractionDigits: 0}}
+                  - label: Disk
+                    query: max(node_hwmon_temp_celsius{instance="pve-srv-1"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~"nvme|drivetemp"})
+                    format: {type: number, suffix: " °C", options: {maximumFractionDigits: 0}}
+
+    - pve-srv-2:
+        href: https://10.10.10.2:8006
+        description: 10.10.10.2:8006
+        siteMonitor: https://10.10.10.2:8006
+        icon: proxmox.png
+        widgets:
+            - type: proxmox
+              url: https://10.10.10.2:8006
+              username: {{HOMEPAGE_VAR_PROXMOX_USERNAME}}
+              password: {{HOMEPAGE_VAR_PROXMOX_PASSWORD}}
+              node: pve-srv-2
+              fields: ["vms", "resources.cpu", "resources.mem"]
+            - type: prometheusmetric
+              url: http://prometheus:9090
+              refreshInterval: 60000
+              metrics:
+                  - label: CPU
+                    query: max(node_hwmon_temp_celsius{instance="pve-srv-2"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~"coretemp|k10temp|zenpower"})
+                    format: {type: number, suffix: " °C", options: {maximumFractionDigits: 0}}
+                  - label: GPU
+                    query: max(node_hwmon_temp_celsius{instance="pve-srv-2"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~"amdgpu|i915|xe|radeon|nouveau"})
+                    format: {type: number, suffix: " °C", options: {maximumFractionDigits: 0}}
+                  - label: Disk
+                    query: max(node_hwmon_temp_celsius{instance="pve-srv-2"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~"nvme|drivetemp"})
+                    format: {type: number, suffix: " °C", options: {maximumFractionDigits: 0}}
+
+    - pve-srv-3:
+        href: https://10.10.10.3:8006
+        description: 10.10.10.3:8006
+        siteMonitor: https://10.10.10.3:8006
+        icon: proxmox.png
+        widgets:
+            - type: proxmox
+              url: https://10.10.10.3:8006
+              username: {{HOMEPAGE_VAR_PROXMOX_USERNAME}}
+              password: {{HOMEPAGE_VAR_PROXMOX_PASSWORD}}
+              node: pve-srv-3
+              fields: ["vms", "resources.cpu", "resources.mem"]
+            - type: prometheusmetric
+              url: http://prometheus:9090
+              refreshInterval: 60000
+              metrics:
+                  - label: CPU
+                    query: max(node_hwmon_temp_celsius{instance="pve-srv-3"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~"coretemp|k10temp|zenpower"})
+                    format: {type: number, suffix: " °C", options: {maximumFractionDigits: 0}}
+                  - label: GPU
+                    query: max(node_hwmon_temp_celsius{instance="pve-srv-3"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~"amdgpu|i915|xe|radeon|nouveau"})
+                    format: {type: number, suffix: " °C", options: {maximumFractionDigits: 0}}
+                  - label: Disk
+                    query: max(node_hwmon_temp_celsius{instance="pve-srv-3"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~"nvme|drivetemp"})
+                    format: {type: number, suffix: " °C", options: {maximumFractionDigits: 0}}
+
+    - pve-srv-4:
+        href: https://10.10.10.4:8006
+        description: 10.10.10.4:8006
+        siteMonitor: https://10.10.10.4:8006
+        icon: proxmox.png
+        widgets:
+            - type: proxmox
+              url: https://10.10.10.4:8006
+              username: {{HOMEPAGE_VAR_PROXMOX_USERNAME}}
+              password: {{HOMEPAGE_VAR_PROXMOX_PASSWORD}}
+              node: pve-srv-4
+              fields: ["vms", "resources.cpu", "resources.mem"]
+            - type: prometheusmetric
+              url: http://prometheus:9090
+              refreshInterval: 60000
+              metrics:
+                  - label: CPU
+                    query: max(node_hwmon_temp_celsius{instance="pve-srv-4"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~"coretemp|k10temp|zenpower"})
+                    format: {type: number, suffix: " °C", options: {maximumFractionDigits: 0}}
+                  - label: GPU
+                    query: max(node_hwmon_temp_celsius{instance="pve-srv-4"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~"amdgpu|i915|xe|radeon|nouveau"})
+                    format: {type: number, suffix: " °C", options: {maximumFractionDigits: 0}}
+                  - label: Disk
+                    query: max(node_hwmon_temp_celsius{instance="pve-srv-4"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~"nvme|drivetemp"})
+                    format: {type: number, suffix: " °C", options: {maximumFractionDigits: 0}}
+
+- Management:
+
+    - Adguard:
+        href: https://adguard.hughboi.cc
+        #description: DNS
+        siteMonitor: https://adguard.hughboi.cc
+        icon: adguard-home.png
+
+    - Gitea:
+        href: https://gitea.hughboi.cc
+        siteMonitor: https://gitea.hughboi.cc
+        icon: gitea.png
+
+    - Pocket ID:
+        href: https://pocket.hughboi.cc
+        siteMonitor: https://pocket.hughboi.cc
+        icon: pocket-id-light.png
+
+    - Traefik:
+        href: https://traefik.hughboi.cc   # basic auth (no siteMonitor: it would show the 401 as down)
+        icon: traefik.png
+
+    - Unifi:
+        href: https://10.10.10.10:8443
+        siteMonitor: https://10.10.10.10:8443
+        icon: unifi.png
+        # Live WAN throughput + the gateway's last speed test, from the UniFi poller's metrics in
+        # the central Prometheus (same Docker network). Homepage's own unifi widget has no
+        # throughput. Refreshed every 15 s; Prometheus reads the poller every 15 s too.
+        widget:
+            type: prometheusmetric
+            url: http://prometheus:9090
+            refreshInterval: 15000
+            metrics:
+                - label: Down
+                  query: sum(unpoller_device_wan_receive_rate_bytes) * 8
+                  format: {type: bitrate}
+                - label: Up
+                  query: sum(unpoller_device_wan_transmit_rate_bytes) * 8
+                  format: {type: bitrate}
+                - label: Speedtest down
+                  query: max(unpoller_device_speedtest_download)
+                  format: {type: number, suffix: " Mbps", options: {maximumFractionDigits: 0}}
+                - label: Speedtest up
+                  query: max(unpoller_device_speedtest_upload)
+                  format: {type: number, suffix: " Mbps", options: {maximumFractionDigits: 0}}
+
+- Personal:
+
+    - ezBookKeeping:
+        href: https://bookkeeping.hughboi.cc
+        siteMonitor: https://bookkeeping.hughboi.cc
+        icon: ezbookkeeping.png
+
+    - Fasten Health:
+        href: https://fastenhealth.hughboi.cc
+        siteMonitor: https://fastenhealth.hughboi.cc
+        icon: fasten-health.svg
+
+    - FreshRSS:
+        href: https://freshrss.hughboi.cc
+        icon: freshrss.png
+        siteMonitor: https://freshrss.hughboi.cc
+
+    - Hoarder:
+        href: https://hoarder.hughboi.cc
+        siteMonitor: https://hoarder.hughboi.cc
+        icon: hoarder.png
+
+    - Mealie:
+        href: https://mealie.hughboi.cc
+        siteMonitor: https://mealie.hughboi.cc
+        icon: mealie.png
+
+    - SearXNG:
+        href: https://search.hughboi.cc
+        siteMonitor: https://search.hughboi.cc
+        icon: searxng.png
+
+    - Vaultwarden:
+        href: https://vaultwarden.hughboi.cc
+        siteMonitor: https://vaultwarden.hughboi.cc
+        icon: vaultwarden-light.png
+
+- Media:
+
+    - Immich:
+        href: https://immich.hughboi.cc
+        siteMonitor: https://immich.hughboi.cc
+        icon: immich.png
+
+    - Jellyfin:
+        href: https://jellyfin.hughboi.cc
+        icon: jellyfin.png
+        siteMonitor: https://jellyfin.hughboi.cc
+
+    - Paperless-ngx:
+        href: https://paperless.hughboi.cc
+        siteMonitor: https://paperless.hughboi.cc
+        icon: paperless.png
+
+    - Romm:
+        href: https://romm.hughboi.cc
+        siteMonitor: https://romm.hughboi.cc
+        icon: romm.png
+
+    - YT Archive:
+        href: https://yt.hughboi.cc
+        icon: youtube.png
+        siteMonitor: https://yt.hughboi.cc
+
+- Automation:
+
+    - Ntfy:
+        href: https://ntfy.hughboi.cc
+        siteMonitor: https://ntfy.hughboi.cc
+        icon: ntfy.png
+
+    - Semaphore:
+        href: https://semaphore.hughboi.cc
+        siteMonitor: https://semaphore.hughboi.cc
+        icon: semaphore.png
+
+    - Syncthing:
+        href: https://syncthing.hughboi.cc
+        siteMonitor: https://syncthing.hughboi.cc
+        icon: syncthing.svg
+
+- Monitoring:
+
+    - Grafana:
+        href: https://grafana.hughboi.cc
+        siteMonitor: https://grafana.hughboi.cc
+        icon: grafana.png
+
+    - InfluxDB:
+        href: https://influxdb.hughboi.cc
+        siteMonitor: https://influxdb.hughboi.cc
+        icon: influxdb.png
+
+    - Prometheus:
+        href: http://10.10.10.10:9070
+        siteMonitor: http://10.10.10.10:9070
+        icon: prometheus
+
+- Storage:
+
+    - File Quantum:
+        href: https://files.hughboi.cc
+        siteMonitor: https://files.hughboi.cc
+        icon: filebrowser.png
+
+    - PBS:
+        href: https://pbs.hughboi.cc
+        siteMonitor: https://10.10.10.6:8007
+        icon: proxmox.png
+
+    - Synology:
+        href: http://10.10.10.15:5000
+        siteMonitor: http://10.10.10.15:5000
+        icon: synology-dsm.png
+
+    - TrueNAS:
+        href: https://truenas.hughboi.cc
+        siteMonitor: https://10.10.10.5
+        icon: truenas.png
+
+- Calendar:
+
+    - _:
+        widget:
+            type: calendar
+            firstDayInWeek: sunday
+            view: agenda # optional - possible values monthly, agenda
+            maxEvents: 6
+            showTime: true
+            timezone: America/Denver
+            integrations:
+                - type: ical
+                  url: ${HOMEPAGE_VAR_GOOGLE_CALENDAR}
+                  name: Google
+                  color: zinc
+                  params: # optional - additional params for the service
+                    showName: true # optional - show name before event title in event line - defaults to false
+
+                - type: ical
+                  url: ${HOMEPAGE_VAR_ICLOUD_CALENDAR}
+                  name: iCloud
+                  color: zinc
+                  params: # optional - additional params for the service
+                    showName: true # optional - show name before event title in event line - defaults to false

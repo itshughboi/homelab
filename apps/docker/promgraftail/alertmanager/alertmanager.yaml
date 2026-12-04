@@ -1,0 +1,235 @@
+# Central Alertmanager (dock-prod, outside the cluster). Every alert in the lab ends up here: this
+# stack's own rules (prometheus/rules/) and the Talos cluster's (its Prometheus sends here).
+# HA pair (2026-11-07): the Talos cluster runs a second Alertmanager with THIS SAME FILE (Secret
+# alertmanager-config, apps/kubernetes/talos/platform/kustomization.yaml). They gossip on 9094 and
+# deduplicate, so alerts still go out when dock-prod is down. Secrets live at the same path in both:
+# /etc/alertmanager/secrets/alertmanager-receivers/<name>.
+# Policy (docs/Notifications.md): everything -> ntfy; warning/critical also -> Discord (works off the
+# network and when ntfy or the lab is down). The heartbeat (Watchdog) -> healthchecks.io: if it stops,
+# healthchecks.io alerts you. Talos's own Watchdog is dropped: "cluster gone" is detected here by
+# TalosMetricsMissing and the uptime checks instead.
+# Secrets (Discord webhook, healthchecks ping URL) are files in secrets/, SOPS-encrypted in git
+# (*.sops) and decrypted on deploy. ntfy needs no secret (anonymous publish on the LAN).
+# Check: amtool check-config alertmanager.yaml ; amtool config routes test --config.file=... severity=warning
+global:
+  resolve_timeout: 5m
+route:
+  receiver: ntfy
+  group_by:
+  - alertname
+  - cluster
+  - namespace
+  - instance
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 12h
+  routes:
+  - receiver: deadmanswitch
+    matchers:
+    - alertname="Watchdog"
+    - cluster!="talos"
+    group_wait: 0s
+    group_interval: 1m
+    repeat_interval: 50s
+  - receiver: 'null'
+    matchers:
+    - alertname="Watchdog"
+    - cluster="talos"
+  - receiver: 'null'
+    matchers:
+    - alertname="InfoInhibitor"
+  # Backups: urgent, repeated every 6 h until fixed (a missed backup must not go unnoticed), to
+  # the app's own ntfy topic (+ Discord). Anything without its own route (e.g. sqlite-dock-prod)
+  # lands in /backups. Adding an app: a route here + a receiver below.
+  - receiver: backup-backups
+    matchers:
+    - category="backup"
+    repeat_interval: 6h
+    routes:
+    - receiver: backup-vaultwarden
+      matchers: ['backup="vaultwarden"']
+    - receiver: backup-pocket-id
+      matchers: ['backup=~"pocket-id|pocket-id-check"']
+    - receiver: backup-restic
+      matchers: ['backup=~"restic.*"']
+    - receiver: backup-paperless
+      matchers: ['backup="paperless"']
+    - receiver: backup-romm
+      matchers: ['backup="romm"']
+    - receiver: backup-grimmory
+      matchers: ['backup="grimmory"']
+    - receiver: backup-ezbookkeeping
+      matchers: ['backup="ezbookkeeping"']
+    - receiver: backup-unifi
+      matchers: ['backup="unifi"']
+    - receiver: backup-mealie
+      matchers: ['backup="mealie"']
+    - receiver: backup-hoarder
+      matchers: ['backup="hoarder"']
+    - receiver: backup-gitea
+      matchers: ['backup="gitea"']
+    - receiver: backup-semaphore
+      matchers: ['backup="semaphore"']
+    - receiver: backup-bind9
+      matchers: ['backup="bind9"']
+    - receiver: backup-proxmox
+      matchers: ['backup=~"pve-config-.*"']
+    - receiver: backup-pbs
+      matchers: ['backup=~"pbs-.*"']
+  - receiver: ntfy-and-discord
+    matchers:
+    - severity=~"critical|warning"
+inhibit_rules:
+- source_matchers:
+  - severity="critical"
+  target_matchers:
+  - severity=~"warning|info"
+  equal:
+  - namespace
+  - alertname
+- source_matchers:
+  - severity="warning"
+  target_matchers:
+  - severity="info"
+  equal:
+  - namespace
+  - alertname
+- source_matchers:
+  - alertname="InfoInhibitor"
+  target_matchers:
+  - severity="info"
+  equal:
+  - namespace
+- target_matchers:
+  - alertname="InfoInhibitor"
+  equal: []
+receivers:
+- name: 'null'
+- name: ntfy
+  webhook_configs:
+  - url: https://ntfy.hughboi.cc/talos-alerts?tpl=yes&title=%5B%7B%7B.status%7D%7D%5D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7B.annotations.summary%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&tags=warning
+    send_resolved: true
+- name: ntfy-and-discord
+  webhook_configs:
+  - url: https://ntfy.hughboi.cc/talos-alerts?tpl=yes&title=%5B%7B%7B.status%7D%7D%5D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7B.annotations.summary%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&tags=rotating_light&priority=high
+    send_resolved: true
+  discord_configs:
+  - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
+    send_resolved: true
+# One receiver per backup topic: same message, different ntfy topic (URLs can't be templated).
+- name: backup-vaultwarden
+  webhook_configs:
+  - url: https://ntfy.hughboi.cc/vaultwarden?tpl=yes&title=%5B%7B%7B.status%7D%7D%5D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7B.annotations.summary%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&tags=rotating_light,floppy_disk&priority=urgent
+    send_resolved: true
+  discord_configs:
+  - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
+    send_resolved: true
+- name: backup-pocket-id
+  webhook_configs:
+  - url: https://ntfy.hughboi.cc/pocket-id?tpl=yes&title=%5B%7B%7B.status%7D%7D%5D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7B.annotations.summary%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&tags=rotating_light,floppy_disk&priority=urgent
+    send_resolved: true
+  discord_configs:
+  - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
+    send_resolved: true
+- name: backup-restic
+  webhook_configs:
+  - url: https://ntfy.hughboi.cc/restic?tpl=yes&title=%5B%7B%7B.status%7D%7D%5D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7B.annotations.summary%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&tags=rotating_light,floppy_disk&priority=urgent
+    send_resolved: true
+  discord_configs:
+  - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
+    send_resolved: true
+- name: backup-paperless
+  webhook_configs:
+  - url: https://ntfy.hughboi.cc/paperless?tpl=yes&title=%5B%7B%7B.status%7D%7D%5D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7B.annotations.summary%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&tags=rotating_light,floppy_disk&priority=urgent
+    send_resolved: true
+  discord_configs:
+  - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
+    send_resolved: true
+- name: backup-romm
+  webhook_configs:
+  - url: https://ntfy.hughboi.cc/romm?tpl=yes&title=%5B%7B%7B.status%7D%7D%5D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7B.annotations.summary%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&tags=rotating_light,floppy_disk&priority=urgent
+    send_resolved: true
+  discord_configs:
+  - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
+    send_resolved: true
+- name: backup-grimmory
+  webhook_configs:
+  - url: https://ntfy.hughboi.cc/grimmory?tpl=yes&title=%5B%7B%7B.status%7D%7D%5D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7B.annotations.summary%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&tags=rotating_light,floppy_disk&priority=urgent
+    send_resolved: true
+  discord_configs:
+  - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
+    send_resolved: true
+- name: backup-ezbookkeeping
+  webhook_configs:
+  - url: https://ntfy.hughboi.cc/ezbookkeeping?tpl=yes&title=%5B%7B%7B.status%7D%7D%5D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7B.annotations.summary%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&tags=rotating_light,floppy_disk&priority=urgent
+    send_resolved: true
+  discord_configs:
+  - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
+    send_resolved: true
+- name: backup-unifi
+  webhook_configs:
+  - url: https://ntfy.hughboi.cc/unifi?tpl=yes&title=%5B%7B%7B.status%7D%7D%5D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7B.annotations.summary%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&tags=rotating_light,floppy_disk&priority=urgent
+    send_resolved: true
+  discord_configs:
+  - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
+    send_resolved: true
+- name: backup-mealie
+  webhook_configs:
+  - url: https://ntfy.hughboi.cc/mealie?tpl=yes&title=%5B%7B%7B.status%7D%7D%5D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7B.annotations.summary%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&tags=rotating_light,floppy_disk&priority=urgent
+    send_resolved: true
+  discord_configs:
+  - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
+    send_resolved: true
+- name: backup-hoarder
+  webhook_configs:
+  - url: https://ntfy.hughboi.cc/hoarder?tpl=yes&title=%5B%7B%7B.status%7D%7D%5D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7B.annotations.summary%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&tags=rotating_light,floppy_disk&priority=urgent
+    send_resolved: true
+  discord_configs:
+  - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
+    send_resolved: true
+- name: backup-gitea
+  webhook_configs:
+  - url: https://ntfy.hughboi.cc/gitea?tpl=yes&title=%5B%7B%7B.status%7D%7D%5D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7B.annotations.summary%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&tags=rotating_light,floppy_disk&priority=urgent
+    send_resolved: true
+  discord_configs:
+  - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
+    send_resolved: true
+- name: backup-semaphore
+  webhook_configs:
+  - url: https://ntfy.hughboi.cc/semaphore?tpl=yes&title=%5B%7B%7B.status%7D%7D%5D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7B.annotations.summary%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&tags=rotating_light,floppy_disk&priority=urgent
+    send_resolved: true
+  discord_configs:
+  - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
+    send_resolved: true
+- name: backup-bind9
+  webhook_configs:
+  - url: https://ntfy.hughboi.cc/bind9?tpl=yes&title=%5B%7B%7B.status%7D%7D%5D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7B.annotations.summary%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&tags=rotating_light,floppy_disk&priority=urgent
+    send_resolved: true
+  discord_configs:
+  - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
+    send_resolved: true
+- name: backup-proxmox
+  webhook_configs:
+  - url: https://ntfy.hughboi.cc/proxmox?tpl=yes&title=%5B%7B%7B.status%7D%7D%5D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7B.annotations.summary%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&tags=rotating_light,floppy_disk&priority=urgent
+    send_resolved: true
+  discord_configs:
+  - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
+    send_resolved: true
+- name: backup-pbs
+  webhook_configs:
+  - url: https://ntfy.hughboi.cc/pbs?tpl=yes&title=%5B%7B%7B.status%7D%7D%5D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7B.annotations.summary%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&tags=rotating_light,floppy_disk&priority=urgent
+    send_resolved: true
+  discord_configs:
+  - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
+    send_resolved: true
+- name: backup-backups
+  webhook_configs:
+  - url: https://ntfy.hughboi.cc/backups?tpl=yes&title=%5B%7B%7B.status%7D%7D%5D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7B.annotations.summary%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&tags=rotating_light,floppy_disk&priority=urgent
+    send_resolved: true
+  discord_configs:
+  - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
+    send_resolved: true
+- name: deadmanswitch
+  webhook_configs:
+  - url_file: /etc/alertmanager/secrets/alertmanager-receivers/healthchecks-url
+    send_resolved: false

@@ -1,0 +1,24 @@
+# Log shipping: the two Alloys (dock-prod and Athena) are the only way container logs reach Loki.
+# On 2026-11-27 Athena's Alloy turned out to have dropped every batch for days (BIND refused its
+# DNS lookups) and nothing said so. These rules make that visible.
+# job="alloy" also matches the Talos cluster's Alloy pods (their metrics arrive by remote write
+# with the label cluster="talos"), so the same two rules cover all three places.
+groups:
+  - name: logs
+    rules:
+      - alert: LogShipperDown
+        expr: up{job="alloy"} == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Alloy on {{ $labels.host }}{{ if $labels.cluster }} ({{ $labels.cluster }} cluster, pod {{ $labels.pod }}){{ end }} is not answering'
+          description: 'Logs from there are not being shipped to Loki while it is down.'
+      - alert: LogsDropped
+        expr: increase(loki_write_dropped_entries_total{job="alloy"}[15m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Alloy on {{ $labels.host }}{{ if $labels.cluster }} ({{ $labels.cluster }} cluster, pod {{ $labels.pod }}){{ end }} is dropping logs'
+          description: '{{ $value | printf "%.0f" }} log lines could not be delivered to Loki in the last 15 minutes. On a Docker host look at: docker logs alloy (DNS for loki.hughboi.cc, the allow list on the Loki route, Loki itself). On Talos: kubectl -n monitoring logs <pod> and the cluster Loki.'

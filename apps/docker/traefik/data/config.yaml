@@ -1,0 +1,88 @@
+http:
+  # Per-backend TLS settings. unifi-selfsigned: the UniFi controller (8443) only has its own
+  # self-signed certificate; used via the label ...loadbalancer.serverstransport on the controller.
+  serversTransports:
+    unifi-selfsigned:
+      insecureSkipVerify: true
+    # TrueNAS (443) only has its own self-signed certificate too. Traefik shows the browser the
+    # real *.hughboi.cc certificate; the hop to the box stays on the LAN. (PBS left Traefik on
+    # 2026-11-30: pbs.hughboi.cc points at PBS itself, which has its own certificate.)
+    truenas-selfsigned:
+      insecureSkipVerify: true
+
+  middlewares:
+    gitea-https-redirect:
+      redirectscheme:
+        scheme: https
+    semaphore-https-redirect:
+      redirectscheme:
+        scheme: https
+
+  # Gitea and Semaphore run on Athena (10.10.10.8), not dock-prod — Traefik's Docker
+  # provider only discovers containers on this host, so both are routed here statically.
+  # Same for TrueNAS below: a name with a valid certificate, while https://<ip> keeps working
+  # directly. Its BIND record points at Traefik (10.10.10.10).
+  # (No http routers needed: the http entrypoint redirects everything to https.)
+  routers:
+    truenas-secure:
+      rule: "Host(`truenas.hughboi.cc`)"
+      entryPoints:
+        - https
+      service: truenas
+      tls:
+        certResolver: cloudflare
+        domains:
+          - main: hughboi.cc
+            sans:
+              - "*.hughboi.cc"
+    gitea-secure:
+      rule: "Host(`gitea.hughboi.cc`)"
+      entryPoints:
+        - https
+      service: gitea
+      tls:
+        certResolver: cloudflare
+        domains:
+          - main: hughboi.cc
+            sans:
+              - "*.hughboi.cc"
+    gitea:
+      rule: "Host(`gitea.hughboi.cc`)"
+      entryPoints:
+        - http
+      middlewares:
+        - gitea-https-redirect
+      service: gitea
+    semaphore-secure:
+      rule: "Host(`semaphore.hughboi.cc`)"
+      entryPoints:
+        - https
+      service: semaphore
+      tls:
+        certResolver: cloudflare
+        domains:
+          - main: hughboi.cc
+            sans:
+              - "*.hughboi.cc"
+    semaphore:
+      rule: "Host(`semaphore.hughboi.cc`)"
+      entryPoints:
+        - http
+      middlewares:
+        - semaphore-https-redirect
+      service: semaphore
+
+  services:
+    gitea:
+      loadBalancer:
+        servers:
+          - url: "http://10.10.10.8:3000"
+    semaphore:
+      loadBalancer:
+        servers:
+          - url: "http://10.10.10.8:3001"
+    truenas:
+      loadBalancer:
+        serversTransport: truenas-selfsigned
+        servers:
+          - url: "https://10.10.10.5"

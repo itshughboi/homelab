@@ -1,0 +1,39 @@
+# One Application per folder in apps/kubernetes/talos/apps/ - add a folder, get an app.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: talos-apps
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "10"
+spec:
+  goTemplate: true
+  # Removing (or renaming) an app folder must NOT delete the app and its volumes: a mistaken
+  # rename of apps/ would otherwise wipe every app. Retiring an app = move it to _sunset/, merge,
+  # then delete its namespace by hand (runbook 11.5).
+  syncPolicy:
+    preserveResourcesOnDeletion: true
+  generators:
+    - git:
+        repoURL: http://10.10.10.8:3000/hughboi/homelab.git
+        revision: main
+        directories:
+          - path: apps/kubernetes/talos/apps/*
+  template:
+    metadata:
+      name: "{{ .path.basename }}"
+    spec:
+      project: talos
+      source:
+        repoURL: http://10.10.10.8:3000/hughboi/homelab.git
+        targetRevision: main
+        path: "{{ .path.path }}"
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: "{{ .path.basename }}"
+      syncPolicy:
+        automated: {prune: true, selfHeal: true}
+        syncOptions: [ServerSideApply=true]
+        retry:
+          limit: 5
+          backoff: {duration: 30s, factor: 2, maxDuration: 10m}

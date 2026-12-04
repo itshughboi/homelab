@@ -1,0 +1,7 @@
+# Build context for apps/docker/docs/Dockerfile (BuildKit reads <Dockerfile>.dockerignore).
+# The context is the repo root, which on dock-prod also holds live app data (e.g.
+# apps/docker/ezbookkeeping/mysql-data): send only what the Hugo build needs.
+*
+!docs/
+docs/hugo/content/
+docs/hugo/public/

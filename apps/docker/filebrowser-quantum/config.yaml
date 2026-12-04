@@ -1,0 +1,48 @@
+# FileBrowser Quantum (checked against v1.3.3-stable: the binary loads this file and serves the
+# sources). Secrets are NOT here: the OIDC client id/secret and the break-glass admin password
+# come from .env.sops (FILEBROWSER_OIDC_CLIENT_ID, FILEBROWSER_OIDC_CLIENT_SECRET,
+# FILEBROWSER_ADMIN_PASSWORD), which the app reads from its environment.
+server:
+  port: 8080
+  database: /home/filebrowser/data/database.db
+  # One "source" per NAS folder (mounted read-only in compose.yaml). To add one: mount it on
+  # dock-prod, add the volume line in compose.yaml and an entry here.
+  sources:
+    - path: /srv/Homelab
+      name: Homelab
+      config:
+        defaultEnabled: true
+    - path: /srv/ISOs
+      name: ISOs
+      config:
+        defaultEnabled: true
+auth:
+  adminUsername: admin
+  methods:
+    # Local password login only for the break-glass "admin" account (password from .env.sops).
+    # Turn off (enabled: false) once Pocket ID login is proven, if you don't want a local login at all.
+    password:
+      enabled: true
+      minLength: 12
+    # Sign in with Pocket ID. Members of the Pocket ID group "admin" become admins here; everyone
+    # else who is allowed to use the client gets the read-only defaults below.
+    # NOTE: the app refuses to start if it can't reach the issuer at startup (Pocket ID down).
+    oidc:
+      enabled: true
+      issuerUrl: https://pocket.hughboi.cc
+      scopes: email openid profile groups
+      userIdentifier: preferred_username
+      createUser: true
+      adminGroup: admin
+      groupsClaim: groups
+# New users: look and download, nothing else. (The mounts are read-only anyway.)
+userDefaults:
+  permissions:
+    modify: false
+    create: false
+    delete: false
+    share: false
+    download: true
+    api: false
+frontend:
+  name: Files

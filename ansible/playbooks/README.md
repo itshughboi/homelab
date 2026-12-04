@@ -1,0 +1,133 @@
+# Playbooks
+
+Index of every live playbook, generated from the files themselves (2026-10-22). Retired ones are in
+[`_sunset/`](_sunset/) with a note on why. **Kinds:** *report* only reads and reports (safe any time);
+*config* changes a host towards a known state (safe to re-run, `--check --diff` first); **DEPLOY**
+changes running services; **DISRUPTIVE** reboots, snapshots or rewires something.
+
+**Tested** = what ran on 2026-10-22 against pve-srv-1, dock-prod and Athena: *real* = for real,
+*check* = `--check` dry run, *syntax* = `--syntax-check` only (deploys and disruptive ones, plus
+anything whose hosts don't exist yet). CI syntax-checks every playbook a PR touches, and fails if a playbook has no row here or a row points at a playbook that is gone (`scripts/ci/playbooks-index.sh`).
+
+Run any of them the same way (inventory, key and shared variables come from `ansible.cfg` and
+`inventories/`):
+
+```bash
+cd ansible
+ansible-playbook playbooks/<path> --check --diff      # preview
+ansible-playbook playbooks/<path> -l dock-prod        # one host
+```
+
+A playbook that is a Semaphore template (`../semaphore/templates.json`) can also be started from the repo root with `scripts/semaphore-run.sh TEMPLATE`. The templates on a timer are listed in `.gitea/workflows/scheduled.yaml`.
+
+
+## backup
+
+| Playbook | Hosts | Kind | What it does | Tested |
+|---|---|---|---|---|
+| [`backup/host-backups/main.yaml`](backup/host-backups/main.yaml) | `athena`, `proxmox` | config | Athena dumps (Gitea, Semaphore, BIND) and Proxmox host config, age-encrypted and pushed write-only to dock-prod for restic | ✅ applied to athena, pve-srv-1/2/3 (2026-10-25) |
+| [`backup/pbs-certificate/main.yaml`](backup/pbs-certificate/main.yaml) | `backup_servers`, `proxmox` | config | PBS's own Let's Encrypt certificate for `pbs.hughboi.cc`; the Proxmox storages reach PBS by name, without a pinned fingerprint. | new 2026-11-30 |
+| [`backup/pbs-sso/main.yaml`](backup/pbs-sso/main.yaml) | `backup_servers`, `mgmt` | config | Pocket ID login on PBS: the OIDC client in Pocket ID, the realm `Pocket` on PBS, the admin user. API key from SOPS (`proxmox/baseline-secrets.sops.yaml`). Quarterly with `rotate=true` (secret rotation, `.gitea/workflows/scheduled.yaml`). | new 2026-11-30 |
+| [`backup/pbs-freshness/main.yaml`](backup/pbs-freshness/main.yaml) | `pve-srv-1`, `pve-srv-2` | config | Hourly: newest PBS snapshot per VM → metrics, so stale VM backups alert | ✅ applied (2026-10-25) |
+| [`backup/pbs-restore-drill/main.yaml`](backup/pbs-restore-drill/main.yaml) | `pve-srv-1` | config | Weekly: restore the newest PBS backup of one VM (Athena) to scratch VM 9900, boot it with the network unplugged, wait for the guest agent, delete it; reports as `restore-drill-pbs`. | not run yet |
+
+
+## docker
+
+| Playbook | Hosts | Kind | What it does | Tested |
+|---|---|---|---|---|
+| [`docker/bind9-deploy/main.yaml`](docker/bind9-deploy/main.yaml) | `athena` | DEPLOY | Deploy BIND9 on Athena from git (apps/docker/bind9: named.conf*, compose.yaml), tested in a | syntax only |
+| [`docker/dns-records/main.yaml`](docker/dns-records/main.yaml) | `mgmt` | config | The static DNS records of `hughboi.cc` from `network/dns/hughboi.cc.tsv`: compare with the live zone, apply as one signed update with `-e apply=true`. | new 2026-11-30 |
+| [`docker/ci-cleanup/main.yaml`](docker/ci-cleanup/main.yaml) | `athena` | config | Weekly Docker cleanup on Athena, the CI host: unused images and build cache older than 7 days, leftover unnamed volumes | not run yet |
+| [`docker/compose-control/main.yaml`](docker/compose-control/main.yaml) | `docker` | DEPLOY | Stop (or tear down) a Docker Compose service on a remote host from Semaphore — | syntax only |
+| [`docker/compose-health/main.yaml`](docker/compose-health/main.yaml) | `docker` | report | Docker Compose fleet health check. | ✅ real |
+| [`docker/daemon-config/main.yaml`](docker/daemon-config/main.yaml) | `docker` | config | Docker daemon defaults and journald size on the Docker hosts, without restarting containers. | ✅ check (no changes) |
+| [`docker/db-dumps/main.yaml`](docker/db-dumps/main.yaml) | `dock-prod` | config | Nightly consistent dumps before restic: Postgres/MariaDB/MySQL/Mongo, Paperless export, named volumes, every SQLite db; per-app alerts | ✅ applied, all 12 apps ok (2026-10-25) |
+| [`docker/image-audit/main.yaml`](docker/image-audit/main.yaml) | `docker` | report | Docker image audit — finds containers running on :latest, untagged, or very old images. | ✅ real |
+| [`docker/image-prune/main.yaml`](docker/image-prune/main.yaml) | `docker` | config | Reclaim disk space from Docker images, safely: only removes images that are | ✅ check |
+| [`docker/image-update/main.yaml`](docker/image-update/main.yaml) | `docker` | config | Docker image update sweep. | ✅ check |
+| [`docker/host-settings/main.yaml`](docker/host-settings/main.yaml) | `dock-prod` | config | dock-prod's host-level settings the containers depend on: Intel Arc modprobe options and VA-API packages, kernel settings in `/etc/sysctl.d`, systemd-resolved's stub listener off. A changed modprobe file needs a reboot; the playbook does not reboot. | not recorded here |
+| [`docker/install-docker.yaml`](docker/install-docker.yaml) | `{{` | config |  | syntax only |
+| [`docker/nfs-mounts/main.yaml`](docker/nfs-mounts/main.yaml) | `docker` | config | The NFS mounts of the Docker hosts from one list (`mounts.yaml`): writes them into `/etc/fstab` as a marked block, mounts what is missing, reports what does not match | not recorded here |
+| [`docker/pocket-id-backup/main.yaml`](docker/pocket-id-backup/main.yaml) | `athena`, `dock-prod` | config | Pocket ID snapshots: dock-prod → Athena every 15 minutes, checked and test-restored daily. | ✅ check |
+| [`docker/postgres-maintenance/main.yaml`](docker/postgres-maintenance/main.yaml) | `docker` | config | PostgreSQL maintenance sweep across all Postgres containers. | ✅ check |
+| [`docker/repo-sync/main.yaml`](docker/repo-sync/main.yaml) | `docker` | config | Keep ~/homelab on each Docker host fast-forwarded to Gitea main (timer, every 15 min; fails loudly instead of going stale) | ✅ applied to dock-prod, athena |
+| [`docker/sops-deploy/main.yaml`](docker/sops-deploy/main.yaml) | `docker` | DEPLOY | Deploy a Docker Compose service on a remote host, with SOPS-encrypted secrets | syntax only |
+| [`docker/synology-mount/main.yaml`](docker/synology-mount/main.yaml) | `dock-prod` | config | The Synology "jellyfin" share on dock-prod (issue #138): credentials in a root-only file, mounted | ✅ check (no changes) |
+| [`docker/volume-backup/main.yaml`](docker/volume-backup/main.yaml) | `docker` | config | Back up named Docker volumes to TrueNAS NFS. | ✅ check |
+
+## network-tests
+
+| Playbook | Hosts | Kind | What it does | Tested |
+|---|---|---|---|---|
+| [`network-tests/arp-table/main.yaml`](network-tests/arp-table/main.yaml) | `all` | report | ARP / neighbor table audit. | ✅ check |
+| [`network-tests/bandwidth/main.yaml`](network-tests/bandwidth/main.yaml) | `iperf_server`, `iperf_clients` | report | iperf3 bandwidth test | syntax (fixed server address) |
+| [`network-tests/connectivity-matrix/main.yaml`](network-tests/connectivity-matrix/main.yaml) | `all` | report | Full-mesh connectivity matrix. | ✅ real (fixed) |
+| [`network-tests/interface-stats/main.yaml`](network-tests/interface-stats/main.yaml) | `all` | report | NIC interface statistics audit. | ✅ check |
+| [`network-tests/latency-jitter/main.yaml`](network-tests/latency-jitter/main.yaml) | `all` | report | Latency, jitter, and packet loss test using ping and hping3. | ✅ check |
+| [`network-tests/mtu-discovery/main.yaml`](network-tests/mtu-discovery/main.yaml) | `all` | report | Path MTU discovery. | ✅ real |
+| [`network-tests/port-scan/main.yaml`](network-tests/port-scan/main.yaml) | `all` | report | Port reachability scan using nmap. | ✅ check |
+| [`network-tests/traceroute/main.yaml`](network-tests/traceroute/main.yaml) | `all` | report | Traceroute path analysis — maps the path to each target with per-hop RTT. | ✅ check |
+
+## proxmox
+
+| Playbook | Hosts | Kind | What it does | Tested |
+|---|---|---|---|---|
+| [`proxmox/certificates/main.yaml`](proxmox/certificates/main.yaml) | `pve-srv-1`, `pve-srv-2`, `pve` | config | Let's Encrypt certificate for each Proxmox host's web UI: ACME account and Cloudflare DNS plugin per installation (token from SOPS), an order where none is valid for 20 more days. Replaced `scripts/pve-acme.sh`. | not run yet |
+| [`proxmox/pbs-storage/main.yaml`](proxmox/pbs-storage/main.yaml) | `pve-srv-1`, `pve-srv-2`, `backup_servers`, `mgmt` | config | Each Proxmox installation's own backup-only PBS user and token, and its storage `pbs` by name; a new token only where needed or with `rotate=true` (quarterly, secret rotation). Replaced `scripts/pve-pbs-storage.sh`. | run 2026-12-01 |
+| [`proxmox/sso/main.yaml`](proxmox/sso/main.yaml) | `pve-srv-1`, `pve-srv-2`, `mgmt` | config | Pocket ID login (realm `Pocket`) on both Proxmox installations: the OIDC client and its callback addresses, the realm (a new secret only when needed, then on both), the users and their roles; a new secret quarterly with `rotate=true` (secret rotation). Replaced `scripts/pve-sso.sh`. | run 2026-12-01 |
+| [`proxmox/jobs-apply/main.yaml`](proxmox/jobs-apply/main.yaml) | `pve-srv-1`, `pve-srv-2`, `backup_servers` | config | Applies `proxmox/backup-jobs.json` or `pbs-jobs.json` from main on the hosts and checks the live jobs match; started by the pipeline after a merge. | not run yet |
+| [`proxmox/cluster-update/main.yaml`](proxmox/cluster-update/main.yaml) | `pve_cluster` | DISRUPTIVE | Rolling cluster update for Proxmox nodes. | syntax only |
+| [`proxmox/automation-key/main.yaml`](proxmox/automation-key/main.yaml) | `proxmox`, `backup_servers` | config | Semaphore's SSH key on the Proxmox hosts and PBS only works from Athena (`from=` in root's authorized_keys). | new 2026-11-30 |
+| [`proxmox/notifications/main.yaml`](proxmox/notifications/main.yaml) | `pve-srv-1`, `pve-srv-2`, `backup_servers` | config | Proxmox notifications, the same on both installations: ntfy for everything, Discord for errors. A last play does the same for PBS. | new 2026-11-30 |
+| [`proxmox/thermal/main.yaml`](proxmox/thermal/main.yaml) | `proxmox` | config | Heat on the Proxmox hosts: CPU boost off on the hosts in `cpu_boost_off_hosts` (all four today), and the `drivetemp` module so SATA drives report their temperature. Ends with a report of every temperature sensor. | not recorded here |
+| [`proxmox/ui-port-443/main.yaml`](proxmox/ui-port-443/main.yaml) | `proxmox`, `backup_servers` | config | The web interface also answers on port 443: each host forwards it to 8006 / 8007 itself. | new 2026-11-30 |
+| [`proxmox/network-setup/main.yaml`](proxmox/network-setup/main.yaml) | `proxmox:!pve-srv-1` | DISRUPTIVE | Proxmox network setup — configures /etc/network/interfaces on a freshly installed | syntax only |
+| [`proxmox/repos/main.yaml`](proxmox/repos/main.yaml) | `proxmox` | config | No-subscription repo (deb822, trixie), enterprise repos off, full upgrade; reboots only with `-e pve_reboot=true` and never pve-srv-1 by accident. Replaces `proxmox-node-setup` (retired) | check on pve-srv-4 (2026-11-07) |
+| [`proxmox/node-exporter/main.yaml`](proxmox/node-exporter/main.yaml) | `proxmox` | config | Prometheus node exporter on the Proxmox hosts (central monitoring watches the hypervisor) | ✅ applied to pve-srv-1 |
+| [`proxmox/tailscale/main.yaml`](proxmox/tailscale/main.yaml) | `proxmox` | config | Tailscale on every Proxmox host (break-glass access; no routes, no Tailscale DNS); fixes pve-srv-1's dead repo line. Hosts not yet joined join unattended with the Tailscale OAuth client (`tailscale-oauth.sops.yaml`, tag:proxmox, no key expiry) or `TS_AUTHKEY=` | check on pve-srv-1/2/3 (2026-10-25) |
+| [`proxmox/root-password/main.yaml`](proxmox/root-password/main.yaml) | `proxmox` | config | Change root's password on the Proxmox hosts **and** the encrypted install password (`bootstrap/answers/root-password-hash.age`) from one hidden prompt. Runbook: docs/2-proxmox/pve/Root-Password.md | check on pve-srv-1/2/3; `chpasswd`-over-stdin proven with a test user (2026-10-25) |
+| [`proxmox/snapshot-all-vms/main.yaml`](proxmox/snapshot-all-vms/main.yaml) | `proxmox` | DISRUPTIVE | Snapshot all running VMs across all Proxmox nodes. | syntax only |
+| [`proxmox/snapshot-prune/main.yaml`](proxmox/snapshot-prune/main.yaml) | `proxmox` | config | Delete old pre-maintenance snapshots across all Proxmox nodes. | ✅ check |
+| [`proxmox/storage-report/main.yaml`](proxmox/storage-report/main.yaml) | `proxmox` | report | Proxmox storage pool usage report. | ✅ real |
+| [`proxmox/vm-inventory/main.yaml`](proxmox/vm-inventory/main.yaml) | `proxmox` | report | Generate a full VM/CT inventory report across all Proxmox nodes. | ✅ real |
+| [`proxmox/vm-startup-order/main.yaml`](proxmox/vm-startup-order/main.yaml) | `proxmox` | config | VM start/shutdown order and delays from `pve_vm_startup` in host_vars (checks each VM's name first; only changes what differs) | ✅ applied to pve-srv-1 (2026-10-25; dock-prod after its backup) |
+| [`proxmox/vm-template-refresh/main.yaml`](proxmox/vm-template-refresh/main.yaml) | `proxmox_primary` | DISRUPTIVE | Refresh Proxmox cloud-init VM template with latest Ubuntu cloud image. | syntax only |
+
+## ubuntu
+
+| Playbook | Hosts | Kind | What it does | Tested |
+|---|---|---|---|---|
+| [`ubuntu/add-ssh-key.yaml`](ubuntu/add-ssh-key.yaml) | `{{` | config |  | syntax only |
+| [`ubuntu/backup-report/main.yaml`](ubuntu/backup-report/main.yaml) | `docker` | config | The `backup-report` helper every backup job calls: textfile metrics for the backup alerts + urgent ntfy to the app's topic on failure | ✅ applied to dock-prod, athena (2026-10-25) |
+| [`ubuntu/audit-listening-ports/main.yaml`](ubuntu/audit-listening-ports/main.yaml) | `all` | report | Audit all TCP/UDP ports listening on non-loopback interfaces across all hosts. | ✅ check |
+| [`ubuntu/audit-users/main.yaml`](ubuntu/audit-users/main.yaml) | `all` | report | User and privilege audit across all hosts. | ✅ real |
+| [`ubuntu/check-ssh-config/main.yaml`](ubuntu/check-ssh-config/main.yaml) | `all` | report | SSH configuration audit across all hosts. | ✅ real (0 findings after ssh-baseline) |
+| [`ubuntu/config-drift/main.yaml`](ubuntu/config-drift/main.yaml) | `athena`, `pve-srv-1`, `pve-srv-2`, `backup_servers` | config | Hourly timer on Athena: `scripts/config-drift.sh` compares the live UniFi, Tailscale and DNS configuration, the Proxmox backup jobs and the PBS jobs with git (read-only) and writes the result as Prometheus metrics; puts a read-only, Athena-only SSH key on pve-srv-1, pve-srv-2 and PBS for the job checks | not recorded here |
+| [`ubuntu/core-install/install.yaml`](ubuntu/core-install/install.yaml) | `docker` | config |  | ✅ check |
+| [`ubuntu/disk-health/main.yaml`](ubuntu/disk-health/main.yaml) | `all` | report | Disk health check using smartmontools. | ✅ check |
+| [`ubuntu/disk-usage-report/main.yaml`](ubuntu/disk-usage-report/main.yaml) | `all` | report | Fleet disk-usage snapshot → one consolidated ntfy message. | ✅ real |
+| [`ubuntu/dns-client/main.yaml`](ubuntu/dns-client/main.yaml) | `docker`, `pve`, `backup_servers` | config | Servers (Docker hosts, Proxmox hosts, PBS) resolve through BIND9 only (10.10.10.8); AdGuard is for the Home network | ✅ check (no changes) |
+| [`ubuntu/drift-report/main.yaml`](ubuntu/drift-report/main.yaml) | `all` | report | Drift report: what on a host was configured outside the OS packages (cron, hand-made units, changed files in `/etc`, hand-installed software, containers not started from the repo). Saved to `/tmp/drift-report/<host>.txt` on the machine running Ansible. | not recorded here |
+| [`ubuntu/host-inventory/main.yaml`](ubuntu/host-inventory/main.yaml) | `all` | report | Host inventory report — generates a markdown snapshot of every host: | ✅ real |
+| [`ubuntu/journal-cleanup/main.yaml`](ubuntu/journal-cleanup/main.yaml) | `all` | config | Systemd journal cleanup. | ✅ check |
+| [`ubuntu/lynis-scan/main.yaml`](ubuntu/lynis-scan/main.yaml) | `all` | report | Lynis security hardening audit. | ✅ check |
+| [`ubuntu/nfs-health/main.yaml`](ubuntu/nfs-health/main.yaml) | `all` | report | NFS mount health check. | ✅ real |
+| [`ubuntu/reboot-machine-check.yaml`](ubuntu/reboot-machine-check.yaml) | `{{` | DISRUPTIVE |  | syntax only |
+| [`ubuntu/reboot-machine.yaml`](ubuntu/reboot-machine.yaml) | `{{` | DISRUPTIVE |  | syntax only |
+| [`ubuntu/setup-athena/main.yaml`](ubuntu/setup-athena/main.yaml) | `athena` | config | Bootstrap playbook for Athena (10.10.10.8) | ✅ check after path fix |
+| [`ubuntu/ssh-baseline/main.yaml`](ubuntu/ssh-baseline/main.yaml) | `docker:mgmt:proxmox:tailscale_gateway:backup_servers` | config | SSH baseline for every Linux host: keys only, no X11, 4 attempts (CIS value; 3 trips clients that offer severa | ✅ applied to dock-prod, athena, pve-srv-1 |
+| [`ubuntu/tailscale-apply/main.yaml`](ubuntu/tailscale-apply/main.yaml) | `mgmt` | config | Applies the Tailscale policy or DNS file from main to the live tailnet; started by the pipeline after a merge. | first run 2026-11-29 (see the note in the playbook) |
+| [`ubuntu/unifi-apply/main.yaml`](ubuntu/unifi-apply/main.yaml) | `mgmt` | config | Applies a UniFi file from main (networks, DHCP, Wi-Fi, firewall, clients) and checks the controller matches; started by the pipeline after a merge. | not run yet |
+| [`ubuntu/tailscale-gateway/main.yaml`](ubuntu/tailscale-gateway/main.yaml) | `tailscale_gateway` | config | The Tailscale subnet router: Tailscale installed, packet forwarding on, the routes from `network/tailscale/devices.tsv` advertised. | written 2026-11-29, not run yet |
+| [`ubuntu/ssl-cert-expiry/main.yaml`](ubuntu/ssl-cert-expiry/main.yaml) | `localhost` | report | TLS certificate expiry check. | ✅ check |
+| [`ubuntu/time-sync-check/main.yaml`](ubuntu/time-sync-check/main.yaml) | `all` | report | NTP time synchronization check. | ✅ real |
+| [`ubuntu/update/update.yaml`](ubuntu/update/update.yaml) | `all` | config |  | ✅ check |
+| [`ubuntu/vm-fwupd-off/main.yaml`](ubuntu/vm-fwupd-off/main.yaml) | `docker` | config | Firmware updates (fwupd) off on the Ubuntu VMs. A VM has no firmware fwupd can update ("0 local | ✅ check (no changes) |
+
+## vaultwarden
+
+| Playbook | Hosts | Kind | What it does | Tested |
+|---|---|---|---|---|
+| [`vaultwarden/backup.yaml`](vaultwarden/backup.yaml) | `vaultwarden_host` | config | Installs the daily Vaultwarden backup timer on dock-prod (consistent copy, age-encrypted, test-restored every run, alerts via backup-report) and runs it once | ✅ applied to dock-prod (2026-10-25) |
+| [`vaultwarden/db-vacuum.yaml`](vaultwarden/db-vacuum.yaml) | `vaultwarden_host` | config | Vaultwarden SQLite VACUUM Playbook | ✅ check |

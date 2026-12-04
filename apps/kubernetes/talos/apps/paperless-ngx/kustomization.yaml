@@ -1,0 +1,129 @@
+# paperless-ngx on Talos: the manifests in this folder plus the patches below.
+# Plain kustomize (Argo CD compatible). Build: kubectl kustomize .
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: paperless-ngx            # = the folder name = Argo CD's destination namespace
+resources:
+  - ingressroute.yaml
+  - namespace.yaml
+  - postgres.yaml
+  - redis.yaml
+  - storage.yaml
+  - support.yaml
+  - webserver.yaml
+# Newer of production (Docker) and the k3s manifest - never older than Docker
+images:
+  - name: gotenberg/gotenberg
+    newTag: "8.32"
+patches:
+  # Live Docker hostname under .talos.hughboi.cc; Traefik's default (lab CA) cert
+  - target: {kind: IngressRoute, name: paperless-ngx}
+    patch: |-
+      - op: replace
+        path: /spec/routes/0/match
+        value: Host(`paperless.talos.hughboi.cc`)
+      - op: replace
+        path: /spec/tls
+        value: {}
+  # Production TrueNAS NFS share (10.10.40.5:/mnt/truenas/paperless-data) - never mounted in the lab
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: PersistentVolume
+      metadata:
+        name: paperless-data
+  # stand-in for NFS share, 5Gi Longhorn
+  - target: {kind: PersistentVolumeClaim, name: paperless-data}
+    patch: |-
+      - op: replace
+        path: /spec/storageClassName
+        value: longhorn
+      - op: remove
+        path: /spec/volumeName
+      - op: replace
+        path: /spec/accessModes
+        value: [ReadWriteOnce]
+      - op: replace
+        path: /spec/resources/requests/storage
+        value: 5Gi
+  # Production TrueNAS NFS share (10.10.40.5:/mnt/truenas/paperless-media) - never mounted in the lab
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: PersistentVolume
+      metadata:
+        name: paperless-media
+  # stand-in for NFS share, 5Gi Longhorn
+  - target: {kind: PersistentVolumeClaim, name: paperless-media}
+    patch: |-
+      - op: replace
+        path: /spec/storageClassName
+        value: longhorn
+      - op: remove
+        path: /spec/volumeName
+      - op: replace
+        path: /spec/accessModes
+        value: [ReadWriteOnce]
+      - op: replace
+        path: /spec/resources/requests/storage
+        value: 5Gi
+  # lab size (was 10Gi)
+  - target: {kind: PersistentVolumeClaim, name: paperless-export}
+    patch: |-
+      - op: replace
+        path: /spec/resources/requests/storage
+        value: 5Gi
+  # lab size (was 10Gi)
+  - target: {kind: PersistentVolumeClaim, name: paperless-postgres}
+    patch: |-
+      - op: replace
+        path: /spec/resources/requests/storage
+        value: 5Gi
+  # Production TrueNAS NFS share (10.10.40.5:/mnt/truenas/paperless) - never mounted in the lab
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: PersistentVolume
+      metadata:
+        name: paperless-consume
+  # stand-in for NFS share, 5Gi Longhorn
+  - target: {kind: PersistentVolumeClaim, name: paperless-consume}
+    patch: |-
+      - op: replace
+        path: /spec/storageClassName
+        value: longhorn
+      - op: remove
+        path: /spec/volumeName
+      - op: replace
+        path: /spec/accessModes
+        value: [ReadWriteOnce]
+      - op: replace
+        path: /spec/resources/requests/storage
+        value: 5Gi
+  # App URLs point at the lab hostname
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: paperless-webserver
+        namespace: paperless-ngx
+      spec:
+        template:
+          spec:
+            containers:
+              - name: webserver
+                env:
+                  - name: PAPERLESS_URL
+                    value: https://paperless.talos.hughboi.cc
+  # Default for every workload: no legacy service-link env vars (FOO_PORT=tcp://...). Apps here
+  # reach each other by DNS, and several read <APP>_PORT as their own setting and crash.
+  - target: {kind: Deployment}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/enableServiceLinks
+        value: false
+generators:
+  - ksops.yaml
+# Default-deny ingress + the allows every app needs (traefik, monitoring, homepage, own namespace)
+components:
+  - ../../components/default-deny-ingress

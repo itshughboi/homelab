@@ -1,0 +1,63 @@
+# Cilium on Talos: kube-proxy replacement, talks to the API via KubePrism.
+# Install: helm upgrade --install cilium cilium/cilium -n kube-system --version <CILIUM_VERSION> -f values.yaml
+ipam:
+  mode: kubernetes
+kubeProxyReplacement: true
+
+# Native routing: every node is on the same L2 segment (10.10.30.0/24, VLAN 30), so pod traffic between
+# nodes goes straight over the LAN with a route per node's pod CIDR - no VXLAN tunnel. Measured
+# 2026-10-20 (w1 -> w2, iperf3): VXLAN 8.7 Gbit/s with 539 retransmits (pod MTU 9000 left no room
+# for the 50-byte VXLAN header), host network 18.3 Gbit/s.
+routingMode: native
+autoDirectNodeRoutes: true
+ipv4NativeRoutingCIDR: 10.244.0.0/16      # pod network: never masqueraded inside the cluster
+# eBPF instead of iptables for NAT and host routing ("Host Routing: BPF" in cilium status)
+bpf:
+  masquerade: true
+# Fair queueing + BBR congestion control for pod traffic (kernel >= 5.18; Talos 1.14 ships 6.18)
+bandwidthManager:
+  enabled: true
+  bbr: true
+k8sServiceHost: localhost
+k8sServicePort: 7445
+securityContext:
+  capabilities:
+    ciliumAgent: [CHOWN, KILL, NET_ADMIN, NET_RAW, IPC_LOCK, SYS_ADMIN, SYS_RESOURCE, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    cleanCiliumState: [NET_ADMIN, SYS_ADMIN, SYS_RESOURCE]
+cgroup:
+  autoMount:
+    enabled: false
+  hostRoot: /sys/fs/cgroup
+
+# LoadBalancer Services get IPs from lb-pool.yaml, announced via ARP.
+l2announcements:
+  enabled: true
+# NOTE: a no-op on this chart (1.20): with kubeProxyReplacement on, Cilium always handles Services
+# with spec.externalIPs and the chart writes no enable-external-ips setting (checked live
+# 2026-11-07: key absent from cilium-config). Kept false to state the intent. What actually
+# protects the LAN (audit S-07): lb-pool.yaml's L2 policy has externalIPs: false, so the nodes
+# never answer ARP for an address someone puts in spec.externalIPs (e.g. the gateway's), and
+# Cilium's CVE-2020-8554 mitigation (bpf.disableExternalIPMitigation, default false) is on.
+externalIPs:
+  enabled: false
+# L2 announcements use leases; raise client limits so they don't get throttled.
+k8sClientRateLimit:
+  qps: 20
+  burst: 40
+
+# Restart agents/operator when their config changes (checksum annotation). Without it a values
+# change updates the ConfigMap but the running agents keep the old datapath until restarted.
+rollOutCiliumPods: true
+operator:
+  replicas: 2
+  rollOutPods: true
+hubble:
+  # Certs from an in-cluster CronJob, not generated at template time (which is random on every
+  # render, so GitOps would always see a diff)
+  tls:
+    auto:
+      method: cronJob
+  relay:
+    enabled: true
+  ui:
+    enabled: true

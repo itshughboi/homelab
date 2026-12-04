@@ -1,0 +1,81 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tubearchivist
+  namespace: tube-archivist
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: tubearchivist
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: tubearchivist
+    spec:
+      # No runAsUser: TA (v0.5+) starts as root and drops to HOST_UID/HOST_GID itself; forcing
+      # uid 1000 hides its Python environment ("Couldn't import Django").
+      securityContext:
+        fsGroup: 1000
+      containers:
+        - name: tubearchivist
+          image: bbilly1/tubearchivist:v0.4.7
+          ports:
+            - containerPort: 8000
+          env:
+            - name: ES_URL
+              value: "http://elasticsearch:9200"
+            - name: REDIS_CON
+              value: "redis://redis:6379"
+            - name: HOST_UID
+              value: "1000"
+            - name: HOST_GID
+              value: "1000"
+            - name: TZ
+              value: "America/Denver"
+          envFrom:
+            - secretRef:
+                name: tube-archivist-env
+          resources:
+            requests:
+              cpu: 200m
+              memory: 512Mi
+            limits:
+              memory: 2Gi
+          volumeMounts:
+            - name: youtube
+              mountPath: /youtube
+            - name: cache
+              mountPath: /cache
+          readinessProbe:
+            httpGet:
+              path: /api/health/  # /api/ping/ requires auth since TA v0.5 (403)
+              httpHeaders:  # Django rejects the pod IP as Host (400); localhost is allowed
+                - name: Host
+                  value: localhost
+              port: 8000
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            failureThreshold: 10
+      volumes:
+        - name: youtube
+          persistentVolumeClaim:
+            claimName: tube-archivist-media
+        - name: cache
+          persistentVolumeClaim:
+            claimName: tube-archivist-cache
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tubearchivist
+  namespace: tube-archivist
+spec:
+  selector:
+    app: tubearchivist
+  ports:
+    - port: 8000
+      targetPort: 8000

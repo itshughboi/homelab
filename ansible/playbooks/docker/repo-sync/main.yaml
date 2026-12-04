@@ -1,0 +1,96 @@
+---
+# Keep each Docker host's checkout of this repo (~hughboi/homelab) current with Gitea's main.
+# Compose files and configs are read from that checkout; nothing else updated Athena's, which sat
+# 21 hours behind on 2026-10-22 (and a pull then failed half-way on root-owned files).
+#
+# A systemd timer fast-forwards it every 15 minutes. It never merges or discards anything: if the
+# checkout has local changes, isn't on main, or can't fast-forward, the unit FAILS, and the central
+# monitoring's HostSystemdUnitFailed alert tells you (instead of a silently stale checkout).
+# Deploys still happen only through deploy-on-merge; this only keeps the files on disk current.
+#
+#   ansible-playbook playbooks/docker/repo-sync/main.yaml        # both Docker hosts
+- name: Homelab checkout follows main
+  hosts: docker
+  gather_facts: false
+  become: true
+
+  vars:
+    repo_dir: /home/hughboi/homelab
+    repo_user: hughboi
+
+  tasks:
+    - name: Sync script
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/homelab-repo-sync
+        owner: root
+        group: root
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          # Managed by ansible/playbooks/docker/repo-sync. Fast-forward only; fails loudly otherwise.
+          set -eu
+          cd {{ repo_dir }}
+          branch=$(git symbolic-ref --short HEAD)
+          [ "$branch" = main ] || { echo "checkout is on $branch, not main"; exit 1; }
+          [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "checkout has local changes:"; git status --short --untracked-files=no | head; exit 1; }
+          before=$(git rev-parse --short HEAD)
+          git fetch -q origin main
+          git merge -q --ff-only origin/main
+          after=$(git rev-parse --short HEAD)
+          [ "$before" = "$after" ] || echo "updated $before -> $after"
+
+    - name: Service (runs as the checkout's owner)
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/homelab-repo-sync.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by ansible/playbooks/docker/repo-sync
+          [Unit]
+          Description=Fast-forward ~/homelab to Gitea main
+          After=network-online.target
+          Wants=network-online.target
+          [Service]
+          Type=oneshot
+          User={{ repo_user }}
+          ExecStart=/usr/local/sbin/homelab-repo-sync
+      notify: Reload systemd
+
+    - name: Timer (every 15 minutes)
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/homelab-repo-sync.timer
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by ansible/playbooks/docker/repo-sync
+          [Unit]
+          Description=Fast-forward ~/homelab every 15 minutes
+          [Timer]
+          OnBootSec=5min
+          OnUnitActiveSec=15min
+          RandomizedDelaySec=60
+          [Install]
+          WantedBy=timers.target
+      notify: Reload systemd
+
+    - name: Apply unit changes now
+      ansible.builtin.meta: flush_handlers
+
+    - name: Timer on
+      ansible.builtin.systemd:
+        name: homelab-repo-sync.timer
+        enabled: true
+        state: started
+
+    - name: Run once now
+      ansible.builtin.systemd:
+        name: homelab-repo-sync.service
+        state: started
+      changed_when: false
+
+  handlers:
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true

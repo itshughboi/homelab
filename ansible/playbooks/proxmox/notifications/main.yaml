@@ -1,0 +1,146 @@
+---
+# Proxmox notifications, the same on both installations: everything goes to ntfy (topic
+# "proxmox"), errors also to Discord, and the built-in "mail to root" is off (nobody reads it).
+# Backup jobs report through this, so without it a failed backup tells nobody: the mini-PC cluster
+# had only the mail default until 2026-11-30.
+#
+# The settings are files/notifications.cfg, written to /etc/pve/notifications.cfg as it is (the
+# values after "body" and "value=" are base64, the way Proxmox stores them: ntfy gets the message
+# as body and the title and severity as headers). One member of a cluster is enough: /etc/pve is
+# shared, so the play runs on pve-srv-1 and on pve-srv-2 for the mini PCs.
+# The one secret, Discord's webhook id and token, lives in /etc/pve/priv/notifications.cfg. Its
+# source is ansible/playbooks/proxmox/baseline-secrets.sops.yaml (scripts/proxmox-secrets.sh),
+# decrypted on the controller and written to every installation, pve-srv-1 included, never logged.
+# Until 2026-12-01 pve-srv-1 was the reference, so a rebuilt pve-srv-1 needed it re-typed in the UI.
+#
+# PBS has the same notification system and gets the same treatment in the last play, from
+# files/pbs-notifications.cfg: its job results go to the ntfy topic "pbs" with the real title and
+# message, errors also to Discord. Its own matcher is kept: everything except successful prune
+# jobs. Until 2026-11-30 its ntfy target sent a fixed title and no text ("PBS Alerts: triggered"),
+# and it still listed the retired Mailrise and Gotify. The Discord secret is the same one, from
+# the same SOPS file.
+#
+#   cd ansible
+#   ansible-playbook playbooks/proxmox/notifications/main.yaml
+# Test: Datacenter -> Notifications -> Ntfy -> Test, on each installation.
+#
+# /etc/pve does not allow chmod, so the files are written with the shell, not with copy.
+- name: Read the notification secrets (SOPS, on the controller)
+  hosts: proxmox_primary
+  gather_facts: false
+  become: false
+  vars:
+    ansible_become: false
+    baseline_secrets: "{{ playbook_dir }}/../baseline-secrets.sops.yaml"
+  tasks:
+    - name: The secrets file of the notification targets
+      ansible.builtin.command: sops -d --extract '["proxmox_notifications_priv"]' {{ baseline_secrets | quote }}
+      delegate_to: localhost
+      register: notif_secret
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: It has the Discord target
+      ansible.builtin.assert:
+        that: "'webhook: Discord' in notif_secret.stdout"
+        fail_msg: "no proxmox_notifications_priv with a Discord target in {{ baseline_secrets }} (scripts/proxmox-secrets.sh)"
+        quiet: true
+
+    - name: Kept for the plays below
+      ansible.builtin.set_fact:
+        notif_priv: {content: "{{ (notif_secret.stdout ~ '\n') | b64encode }}"}
+      no_log: true
+
+- name: Proxmox notifications
+  hosts: pve-srv-1:pve-srv-2
+  gather_facts: false
+  become: false
+  vars:
+    ansible_become: false
+    cfg: "{{ lookup('ansible.builtin.file', 'files/notifications.cfg') }}\n"
+    priv: "{{ hostvars[groups['proxmox_primary'][0]].notif_priv.content | b64decode }}"
+  tasks:
+    - name: Settings as they are
+      ansible.builtin.shell: cat /etc/pve/notifications.cfg 2>/dev/null || true
+      register: live
+      changed_when: false
+      check_mode: false
+
+    - name: Write the settings
+      ansible.builtin.shell: cat > /etc/pve/notifications.cfg
+      args:
+        stdin: "{{ cfg }}"
+        stdin_add_newline: false
+      changed_when: true
+      when: (live.stdout ~ "\n") != cfg
+
+    - name: Secrets as they are
+      ansible.builtin.shell: cat /etc/pve/priv/notifications.cfg 2>/dev/null || true
+      register: live_priv
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Write the secrets (from SOPS)
+      ansible.builtin.shell: umask 077; cat > /etc/pve/priv/notifications.cfg
+      args:
+        stdin: "{{ priv }}"
+        stdin_add_newline: false
+      changed_when: true
+      no_log: true
+      when: (live_priv.stdout | trim) != (priv | trim)
+
+    - name: Proxmox reads them back (targets and who gets what)
+      ansible.builtin.shell: >-
+        pvesh get /cluster/notifications/targets --output-format json;
+        pvesh get /cluster/notifications/matchers --output-format json
+      register: readback
+      changed_when: false
+      failed_when: "'Ntfy' not in readback.stdout"
+      check_mode: false
+
+    - name: Show
+      ansible.builtin.debug:
+        msg: "{{ readback.stdout_lines }}"
+
+- name: PBS notifications
+  hosts: backup_servers
+  gather_facts: false
+  become: false
+  vars:
+    ansible_become: false
+    priv: "{{ hostvars[groups['proxmox_primary'][0]].notif_priv.content | b64decode }}"
+  tasks:
+    - name: Settings
+      ansible.builtin.copy:
+        src: files/pbs-notifications.cfg
+        dest: /etc/proxmox-backup/notifications.cfg
+        owner: root
+        group: backup
+        mode: "0640"
+        backup: true
+
+    # The Discord section of the secrets, plus an empty section for Ntfy: a webhook target
+    # only exists for PBS if it has an entry in this file too, even one without secrets. Without
+    # it the target is silently skipped ("endpoint 'Ntfy' does not exist", first run 2026-11-30).
+    - name: Secrets (the Discord webhook, from SOPS)
+      ansible.builtin.copy:
+        dest: /etc/proxmox-backup/notifications-priv.cfg
+        owner: root
+        group: backup
+        mode: "0640"   # PBS's own services run as the user "backup" and must read it
+        content: "webhook: Ntfy\n\n{{ priv | regex_search('webhook: Discord\\n(?:[ \\t]+[^\\n]*\\n?)+') }}\n"
+      no_log: true
+
+    - name: PBS reads them back
+      ansible.builtin.command: proxmox-backup-debug api get /config/notifications/targets --output-format json
+      register: readback
+      changed_when: false
+      failed_when: "'Ntfy' not in readback.stdout or 'Discord' not in readback.stdout"
+      check_mode: false
+
+    - name: Send a test message to ntfy
+      ansible.builtin.command: proxmox-backup-debug api create /config/notifications/targets/Ntfy/test
+      changed_when: false
+      when: not ansible_check_mode

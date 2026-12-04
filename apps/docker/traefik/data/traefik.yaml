@@ -1,0 +1,68 @@
+api:
+  dashboard: true
+  # debug: true exposed Go's /debug/pprof profiler through the dashboard router (audit S-02).
+
+entryPoints:
+  http:
+    address: ":80"
+    http:
+      redirections:
+        entryPoint:
+          to: https
+          scheme: https
+  https:
+    address: ":443"
+    # (CrowdSec's bouncer middleware used to be attached to both entrypoints here: retired
+    # 2026-10-21, see apps/docker/sunset/crowdsec/README.md.)
+    # No read/write/idle timeout — needed for long-lived connections (large
+    # media transfers, websockets) through services like Immich/Jellyfin.
+    transport:
+      respondingTimeouts:
+        readTimeout: "0s"
+        writeTimeout: "0s"
+        idleTimeout: "0s"
+  # Prometheus metrics only. Not in the compose `ports:`, so it's reachable from the Docker
+  # `proxy` network (Prometheus joins it) but not from the LAN.
+  metrics:
+    address: ":8082"
+
+# Request metrics per entrypoint, router and service (Grafana: Infrastructure → Traefik).
+metrics:
+  prometheus:
+    entryPoint: metrics
+    addEntryPointsLabels: true
+    addRoutersLabels: true
+    addServicesLabels: true
+    buckets: [0.05, 0.1, 0.3, 1.0, 3.0, 10.0]
+
+# Backend certificates ARE verified (the default). HTTPS backends with only a self-signed
+# certificate (UniFi controller, PBS, TrueNAS) each get their own transport (config.yaml).
+# This used to be a global `insecureSkipVerify: true` for every backend (issue #3).
+
+providers:
+  docker:
+    endpoint: "unix:///var/run/docker.sock"
+    exposedByDefault: false
+  file:
+    filename: /config.yml
+
+certificatesResolvers:
+  cloudflare:
+    acme:
+      email: cloudflare@hughboi.cc
+      storage: acme.json
+      caServer: https://acme-v02.api.letsencrypt.org/directory # prod (default)
+      #caServer: https://acme-staging-v02.api.letsencrypt.org/directory # staging
+      dnsChallenge:
+        provider: cloudflare
+        #disablePropagationCheck: true #uncomment this if having issues pulling certs
+        resolvers:   # Quad9: the only outside DNS the firewall allows (docs/1-networking/DNS-Design.md)
+          - "9.9.9.9:53"
+          - "149.112.112.112:53"
+
+log:
+  level: "INFO"
+  filePath: "/var/log/traefik/traefik.log"
+# Access log to stdout: Docker ships it to Loki (searchable in Grafana) and caps the local copy.
+# It used to go to /var/log/traefik/access.log for CrowdSec to read, unrotated (724 MB by 2026-10-21).
+accessLog: {}

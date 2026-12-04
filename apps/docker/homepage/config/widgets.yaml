@@ -1,0 +1,3 @@
+# No info widgets: custom.js draws the host matrix at the top. The Glances chart that was the
+# fallback here went with Glances (retired 2026-12-02: it held dock-prod's Docker socket).
+[]

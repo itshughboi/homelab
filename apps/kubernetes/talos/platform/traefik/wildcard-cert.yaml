@@ -1,0 +1,12 @@
+# Traefik's default certificate (tlsStore in values.yaml): every IngressRoute with `tls: {}` is
+# served with it - no per-namespace secret copies (k3s needed Reflector for that).
+# Real Let's Encrypt wildcard via Cloudflare DNS-01 (platform/cert-manager/letsencrypt.yaml).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: talos-wildcard
+  namespace: traefik
+spec:
+  secretName: talos-wildcard-tls
+  dnsNames: [talos.hughboi.cc, "*.talos.hughboi.cc"]
+  issuerRef: {name: letsencrypt-production, kind: ClusterIssuer}

@@ -1,0 +1,165 @@
+---
+# Docker daemon defaults and journald size on the Docker hosts, without restarting containers.
+#
+#   ansible-playbook playbooks/docker/daemon-config/main.yaml            # both hosts
+#   ansible-playbook playbooks/docker/daemon-config/main.yaml -l athena  # one host
+#   add --check --diff to see the change first
+#
+# - Merges into the existing /etc/docker/daemon.json (keeps keys like dock-prod's
+#   default-address-pools, see docs/6-docker/Docker-Network-Pool-Incident.md):
+#     log-driver json-file + log-opts max-size/max-file: the default for containers with no
+#       logging block (CI job containers, `docker run`). Services in apps/docker set their own.
+#     live-restore: containers keep running while dockerd restarts or upgrades.
+# - `systemctl reload docker` applies live-restore immediately. The log defaults need a dockerd
+#   restart and then only apply to containers created after it: the next reboot does both. No
+#   container is restarted by this playbook.
+# - journald capped at journald_max_use (the default is 10% of the disk, up to 4 GB).
+# - docker.sock refresh: with live-restore, containers survive a dockerd restart, but one that
+#   bind-mounts /var/run/docker.sock keeps the OLD (deleted) socket file and can't talk to the new
+#   daemon. That broke the Gitea runner on 2026-10-22 (every CI job and deploy "failing after 0s"
+#   after Athena's restart), and would do the same to Traefik's Docker provider, Alloy, Homepage.
+#   A docker.service drop-in restarts exactly those containers right after dockerd (re)starts.
+
+- name: Docker daemon defaults and journald size
+  hosts: docker
+  gather_facts: false
+  become: true
+
+  vars:
+    docker_daemon_defaults:
+      log-driver: json-file
+      log-opts:
+        max-size: "20m"
+        max-file: "3"
+      live-restore: true
+    journald_max_use: 1G
+
+  tasks:
+    - name: Read the current daemon.json
+      ansible.builtin.slurp:
+        src: /etc/docker/daemon.json
+      register: daemon_json
+      failed_when: false
+
+    - name: Merge the defaults into it
+      ansible.builtin.set_fact:
+        daemon_config: >-
+          {{ ((daemon_json.content | b64decode | from_json) if daemon_json.content is defined else {})
+             | combine(docker_daemon_defaults, recursive=True) }}
+
+    - name: Write daemon.json
+      ansible.builtin.copy:
+        content: "{{ daemon_config | to_nice_json(indent=2) }}\n"
+        dest: /etc/docker/daemon.json
+        owner: root
+        group: root
+        mode: "0644"
+        backup: true
+        validate: dockerd --validate --config-file %s
+      notify: Reload dockerd
+
+    - name: Apply it before checking
+      ansible.builtin.meta: flush_handlers
+
+    - name: Live restore is on
+      ansible.builtin.command: docker info --format '{{ "{{" }}.LiveRestoreEnabled{{ "}}" }}'
+      register: live_restore
+      changed_when: false
+      failed_when: live_restore.stdout != 'true'
+
+    - name: Script that restarts containers holding a stale docker.sock
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/docker-sock-refresh
+        owner: root
+        group: root
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          # Managed by ansible/playbooks/docker/daemon-config. Runs after dockerd (re)starts
+          # (docker.service ExecStartPost). Restarts running containers that bind-mount
+          # /var/run/docker.sock and started over a minute before this dockerd: they hold the old
+          # socket file. The minute matters at boot: containers start a few seconds BEFORE dockerd
+          # reports itself up, and those have the right socket (Portainer was restarted needlessly
+          # in the first test, 2026-10-22).
+          daemon_start=$(date -d "$(systemctl show docker -p ActiveEnterTimestamp --value)" +%s 2>/dev/null)
+          [ -n "$daemon_start" ] || exit 0
+          for c in $(docker ps -q); do
+            docker inspect "$c" --format '{{ "{{" }}range .Mounts{{ "}}" }}{{ "{{" }}.Destination{{ "}}" }} {{ "{{" }}end{{ "}}" }}' | grep -q '/var/run/docker.sock' || continue
+            started=$(date -d "$(docker inspect "$c" --format '{{ "{{" }}.State.StartedAt{{ "}}" }}')" +%s)
+            if [ "$started" -lt $((daemon_start - 60)) ]; then
+              name=$(docker inspect "$c" --format '{{ "{{" }}.Name{{ "}}" }}')
+              logger -t docker-sock-refresh "restarting ${name#/}: it holds the previous dockerd's socket"
+              docker restart "$c" >/dev/null
+            fi
+          done
+          exit 0
+
+    - name: docker.service drop-in directory
+      ansible.builtin.file:
+        path: /etc/systemd/system/docker.service.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Run it whenever dockerd (re)starts
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/docker.service.d/10-sock-refresh.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by ansible/playbooks/docker/daemon-config (see docker-sock-refresh).
+          [Service]
+          ExecStartPost=-/usr/local/sbin/docker-sock-refresh
+      register: sock_dropin
+
+    - name: Pick up the drop-in (no dockerd restart)
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: sock_dropin is changed
+
+    - name: Journald drop-in directory
+      ansible.builtin.file:
+        path: /etc/systemd/journald.conf.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Cap the journal
+      ansible.builtin.copy:
+        dest: /etc/systemd/journald.conf.d/size.conf
+        content: |
+          # Managed by ansible/playbooks/docker/daemon-config
+          [Journal]
+          SystemMaxUse={{ journald_max_use }}
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart journald
+
+    - name: Apply it before measuring
+      ansible.builtin.meta: flush_handlers
+
+    - name: Journal size now
+      ansible.builtin.command: journalctl --disk-usage
+      register: journal_usage
+      changed_when: false
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: "live-restore {{ live_restore.stdout }}; {{ journal_usage.stdout }}"
+
+  handlers:
+    - name: Reload dockerd
+      # live-restore applies now; the log defaults at dockerd's next restart
+      ansible.builtin.systemd:
+        name: docker
+        state: reloaded
+
+    - name: Restart journald
+      # trims the journal to the new size
+      ansible.builtin.systemd:
+        name: systemd-journald
+        state: restarted

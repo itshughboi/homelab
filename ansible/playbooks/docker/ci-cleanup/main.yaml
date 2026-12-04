@@ -1,0 +1,114 @@
+---
+# Weekly Docker cleanup on Athena, the CI host.
+#
+#   ansible-playbook playbooks/docker/ci-cleanup/main.yaml --check   # what would change
+#   ansible-playbook playbooks/docker/ci-cleanup/main.yaml           # install the timer + run once
+#
+# The Gitea runner pulls a build image for CI jobs and leaves an unnamed volume behind for every
+# job. On 2026-11-24 Athena's 28 GB disk was 79 % full: 6.3 GB of images no container used and
+# 3,976 leftover volumes. This installs a weekly timer that removes:
+#   - images not used by any container (running or stopped) and older than 7 days. Images of the
+#     running services (Gitea, Semaphore, bind9, Alloy, the runner) are always in use, so they stay;
+#     a CI image that goes is pulled again by the next job that needs it.
+#   - the volumes the runner names per job (GITEA-ACTIONS-TASK-<n>_..., two per job) once no
+#     container uses them and they're over an hour old (so a job that is just starting keeps its
+#     own). The runner removes them after most jobs, but not all: 3,969 had piled up by
+#     2026-11-24. `docker volume prune` skips them because they have names.
+#   - unnamed volumes no container uses (Docker's default for `volume prune`; other named volumes stay).
+#   - build cache older than 7 days.
+# Only on Athena: on dock-prod an unused image may be one you mean to run again
+# (see image-prune/README.md), and nothing there churns images like CI does.
+# journald is already capped on both Docker hosts by docker/daemon-config (1 GB).
+
+- name: Weekly Docker cleanup on the CI host
+  hosts: athena
+  gather_facts: false
+  become: true
+
+  tasks:
+    - name: The cleanup script
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/docker-ci-cleanup
+        owner: root
+        group: root
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          # Managed by ansible/playbooks/docker/ci-cleanup. Weekly via docker-ci-cleanup.timer.
+          set -eu
+          echo "== before"; docker system df
+          docker image prune --all --force --filter "until=168h"
+          cutoff=$(date -d '1 hour ago' +%s)
+          docker volume ls --quiet --filter dangling=true | grep '^GITEA-ACTIONS-TASK-' | while read -r v; do
+            created=$(docker volume inspect --format '{{ "{{" }}.CreatedAt{{ "}}" }}' "$v")
+            [ "$(date -d "$created" +%s)" -lt "$cutoff" ] && echo "$v"
+          done > /tmp/ci-volumes || true
+          echo "CI job volumes removed: $(wc -l < /tmp/ci-volumes)"
+          xargs -r docker volume rm < /tmp/ci-volumes > /dev/null
+          rm -f /tmp/ci-volumes
+          docker volume prune --force
+          docker builder prune --force --filter "until=168h"
+          echo "== after"; docker system df
+
+    - name: The service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/docker-ci-cleanup.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by ansible/playbooks/docker/ci-cleanup
+          [Unit]
+          Description=Remove unused Docker images, volumes and build cache (CI leftovers)
+          After=docker.service
+          Requires=docker.service
+
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/local/sbin/docker-ci-cleanup
+      notify: Reload systemd
+
+    - name: The weekly timer
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/docker-ci-cleanup.timer
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by ansible/playbooks/docker/ci-cleanup
+          [Unit]
+          Description=Weekly Docker cleanup (CI leftovers)
+
+          [Timer]
+          OnCalendar=Sun 05:00
+          RandomizedDelaySec=30m
+          Persistent=true
+
+          [Install]
+          WantedBy=timers.target
+      notify: Reload systemd
+
+    - name: Apply unit changes before enabling
+      ansible.builtin.meta: flush_handlers
+
+    - name: Enable and start the timer
+      ansible.builtin.systemd:
+        name: docker-ci-cleanup.timer
+        enabled: true
+        state: started
+      when: not ansible_check_mode   # the unit doesn't exist yet in a --check run
+
+    - name: Run it once now
+      ansible.builtin.command: /usr/local/sbin/docker-ci-cleanup
+      register: cleanup
+      changed_when: true
+      when: not ansible_check_mode
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: "{{ cleanup.stdout_lines | default(['(check mode: nothing run)']) }}"
+
+  handlers:
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true

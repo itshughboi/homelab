@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Nightly consistent dumps on dock-prod (dock-prod-dumps.timer, 23:30 Denver, 30 min
+# before the midnight restic run). Managed by ansible/playbooks/docker/db-dumps.
+#
+# Why: restic copies /home/hughboi as files. A live database's files are not a consistent backup,
+# and Docker named volumes (/var/lib/docker/volumes) aren't in /home/hughboi at all. This writes
+# real dumps + volume archives into /home/hughboi/backups/dumps/<date>/, which restic then ships
+# to TrueNAS. Each item is checked right after it's made, and each app reports on its own through
+# backup-report (metrics + urgent ntfy to the app's topic on failure).
+#
+# Credentials are never on this host's command line: every dump runs inside its container and
+# reads the container's own env.
+set -uo pipefail
+OUT_ROOT=/home/hughboi/backups/dumps
+KEEP_DAYS=7
+MAX_AGE=$((26 * 3600))   # daily: stale after 26 h
+VOL=/var/lib/docker/volumes
+stamp=$(date +%Y-%m-%dT%H%M)
+out=$OUT_ROOT/$stamp
+umask 077
+mkdir -p "$out"
+declare -A app_err=()   # app -> error text ("" = all its steps ok)
+apps=()
+
+# run <app> <description> <command...>: one step; an app is ok only if all its steps are
+run() {
+  local app=$1 what=$2; shift 2
+  local err
+  [[ -v app_err[$app] ]] || { app_err[$app]=""; apps+=("$app"); }
+  if err=$("$@" 2>&1 >/dev/null); then
+    echo "ok   $app: $what"
+  else
+    app_err[$app]+="$what failed: ${err: -300}. "
+    echo "FAIL $app: $what: ${err: -300}" >&2
+  fi
+}
+
+pg() {          # pg <container> <file>: custom-format dump, then list it to prove it reads back
+  docker exec "$1" sh -c 'pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' > "$2" &&
+  [ -s "$2" ] && docker exec -i "$1" pg_restore --list < "$2" | grep "TABLE DATA" >/dev/null
+}
+mariadb() {     # mariadb <container> <dumpbin> <file>
+  docker exec "$1" sh -c "MYSQL_PWD=\"\$MYSQL_PASSWORD\" $2 -u\"\$MYSQL_USER\" --single-transaction --no-tablespaces --routines \"\$MYSQL_DATABASE\"" \
+    | gzip > "$3" && gzip -dc "$3" | tail -1 | grep -q "Dump completed"
+}
+mongo() {       # mongo <container> <file>
+  docker exec "$1" mongodump --quiet --archive --gzip > "$2" && [ "$(stat -c %s "$2")" -gt 10000 ]
+}
+voltar() {      # voltar <file> <volume>...: archive named volumes, then list the archive
+  local f=$1; shift
+  local args=()
+  for v in "$@"; do args+=(-C "$VOL/$v" --transform "s|^\\./|$v/|" .); done
+  tar -czf "$f" "${args[@]}" && tar -tzf "$f" >/dev/null
+}
+paperless_export() {   # Paperless's own, version-independent export (documents + metadata)
+  docker exec paperless-webserver document_exporter ../export --delete --no-progress-bar &&
+  tar -czf "$1" -C "$VOL/paperless-ngx_export/_data" . && tar -tzf "$1" | grep manifest.json >/dev/null
+}
+sqlite_all() {         # every SQLite db under /home/hughboi/data, copied with SQLite's online backup
+  python3 - "$out/sqlite" <<'PY'
+import os, sqlite3, sys
+dst_root = sys.argv[1]; os.makedirs(dst_root, exist_ok=True)
+skip = ("/vaultwarden/", "/pocket_id/", "/uptime_kuma/", "/data_corrupted")   # own jobs / retired
+bad = []
+for root, dirs, files in os.walk("/home/hughboi/data"):
+    if any(s in root + "/" for s in skip) or "/backups" in root:
+        continue
+    for f in files:
+        p = os.path.join(root, f)
+        if not f.endswith((".db", ".sqlite", ".sqlite3")) or os.path.getsize(p) > 2 * 1024**3:
+            continue
+        with open(p, "rb") as fh:
+            if fh.read(16) != b"SQLite format 3\x00":
+                continue
+        out = os.path.join(dst_root, p.removeprefix("/home/hughboi/data/").replace("/", "__"))
+        try:
+            src = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=30)
+            dst = sqlite3.connect(out); src.backup(dst)
+            ok = dst.execute("PRAGMA quick_check").fetchone()[0]
+            dst.close(); src.close()
+            if ok != "ok": bad.append(f"{p}: {ok}")
+        except Exception as e:
+            bad.append(f"{p}: {e}")
+if bad:
+    sys.exit("; ".join(bad))
+PY
+}
+
+run paperless      "postgres dump"     pg paperless-db "$out/paperless.pgdump"
+run immich-home    "postgres dump"     pg immich_postgres "$out/immich-home.pgdump"
+run immich-eros    "postgres dump"     pg immich_postgres-eros "$out/immich-eros.pgdump"
+run paperless      "document export"   paperless_export "$out/paperless-export.tar.gz"
+run paperless      "volumes"           voltar "$out/paperless-volumes.tar.gz" paperless-ngx_data paperless-ngx_media
+run romm           "mariadb dump"      mariadb romm-db mariadb-dump "$out/romm.sql.gz"
+run romm           "volumes"           voltar "$out/romm-volumes.tar.gz" romm_resources
+run grimmory       "mariadb dump"      mariadb grimmory-db mariadb-dump "$out/grimmory.sql.gz"
+run ezbookkeeping  "mysql dump"        mariadb ezbookkeeping-mysql mysqldump "$out/ezbookkeeping.sql.gz"
+run unifi          "mongo dump"        mongo unifi_mongo "$out/unifi.mongo.gz"
+run mealie         "volume"            voltar "$out/mealie.tar.gz" mealie_data
+run hoarder        "volume"            voltar "$out/hoarder.tar.gz" hoarder_data
+run sqlite-dock-prod "sqlite copies"   sqlite_all
+
+failed=()
+for app in "${apps[@]}"; do
+  # each app's failure goes to its own ntfy topic; the SQLite sweep goes to /backups
+  if [ "$app" = sqlite-dock-prod ]; then export NTFY_TOPIC=backups; else unset NTFY_TOPIC; fi
+  if [ -z "${app_err[$app]}" ]; then
+    backup-report "$app" ok "$MAX_AGE" >/dev/null
+  else
+    backup-report "$app" fail "$MAX_AGE" "${app_err[$app]}" >/dev/null
+    failed+=("$app")
+  fi
+done
+
+find "$OUT_ROOT" -mindepth 1 -maxdepth 1 -type d -mtime +"$KEEP_DAYS" -exec rm -rf {} +
+echo "dumps in $out: $(du -sh "$out" | cut -f1)"
+if [ ${#failed[@]} -gt 0 ]; then echo "failed: ${failed[*]}" >&2; exit 1; fi

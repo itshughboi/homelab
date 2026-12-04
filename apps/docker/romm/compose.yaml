@@ -1,0 +1,95 @@
+---
+services:
+  romm:
+    container_name: romm
+    image: rommapp/romm:5.0.0
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        tag: "{{.Name}}"
+        labels: "com.docker.compose.project,com.docker.compose.service"
+    depends_on:
+      romm-db:
+        condition: service_healthy
+    environment:
+      - DB_HOST=romm-db
+      - DB_NAME=romm
+      - DB_USER=romm-user
+      - DB_PASSWD=${DB_PASSWD}
+      - ROMM_AUTH_SECRET_KEY=${ROMM_AUTH_SECRET_KEY}
+      - IGDB_CLIENT_ID=${IGDB_CLIENT_ID}
+      - IGDB_CLIENT_SECRET=${IGDB_CLIENT_SECRET}
+      - STEAMGRIDDB_API_KEY=${STEAMGRIDDB_API_KEY}
+      - HASHEOUS_API_ENABLED=true
+      - RETROACHIEVEMENTS_API_KEY=${RETROACHIEVEMENTS_API_KEY}
+    volumes:
+      - romm_resources:/romm/resources
+      - romm_redis_data:/redis-data
+      - /mnt/truenas/romm/library:/romm/library
+      # User assets = saves, save states, screenshots. Moved out of the home dir
+      # into /data (romm data lives under /home/hughboi/data/romm).
+      - /home/hughboi/data/romm/assets:/romm/assets
+      - ./config.yaml:/romm/config/config.yml:ro   # config.yaml in git; RomM reads config.yml
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.romm.entrypoints=http"
+      - "traefik.http.routers.romm.rule=Host(`romm.hughboi.cc`)"
+      - "traefik.http.middlewares.romm-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.romm.middlewares=romm-https-redirect"
+      - "traefik.http.routers.romm-secure.entrypoints=https"
+      - "traefik.http.routers.romm-secure.rule=Host(`romm.hughboi.cc`)"
+      - "traefik.http.routers.romm-secure.tls=true"
+      - "traefik.http.routers.romm-secure.service=romm"
+      - "traefik.http.services.romm.loadbalancer.server.port=8080"
+      - "traefik.docker.network=proxy"
+    networks:
+      - proxy
+      - romm
+
+  romm-db:
+    container_name: romm-db
+    image: mariadb:11.8.6
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 300
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    environment:
+      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD}
+      - MYSQL_DATABASE=romm
+      - MYSQL_USER=romm-user
+      - MYSQL_PASSWORD=${DB_PASSWD}
+    volumes:
+      - romm_mysql_data:/var/lib/mysql
+    networks:
+      - romm
+
+
+volumes:
+  romm_resources:
+    name: romm_resources
+  romm_redis_data:
+    name: romm_redis_data
+  romm_mysql_data:
+    name: romm_mysql_data
+
+networks:
+  romm:
+    internal: true
+  proxy:
+    external: true

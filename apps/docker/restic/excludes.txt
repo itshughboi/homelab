@@ -1,0 +1,26 @@
+# What restic does NOT back up from dock-prod's /home/hughboi (mounted at /mnt/volumes).
+# restic is for Docker app data, configs, database dumps and the permanent archive. Media and
+# anything that rebuilds itself stays out. Why each line is here: README.md, "What's excluded".
+# Pattern rules: https://restic.readthedocs.io/en/stable/040_backup.html#excluding-files
+# ("*" never crosses a "/", so "/mnt/volumes/*.mp4" only matches files directly in the home dir;
+# Immich's own videos under data/immich are still backed up.)
+
+# Nugs downloads (concerts, headed for Jellyfin on TrueNAS) and their logs. The scripts are in
+# the Gitea repo hughboi/nugs_downloader.
+/mnt/volumes/nugs_downloader
+
+# Video and audio files sitting directly in the home dir (e.g. broken_restream_48183*.mp4):
+# media belongs on TrueNAS, not in restic.
+/mnt/volumes/*.mp4
+/mnt/volumes/*.mkv
+/mnt/volumes/*.mov
+/mnt/volumes/*.m4v
+/mnt/volumes/*.avi
+/mnt/volumes/*.webm
+/mnt/volumes/*.ts
+/mnt/volumes/*.flac
+/mnt/volumes/*.mp3
+
+# Rebuild themselves: VS Code remote server (reinstalls on connect) and caches.
+/mnt/volumes/.vscode-server
+/mnt/volumes/.cache

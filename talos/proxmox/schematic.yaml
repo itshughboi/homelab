@@ -1,0 +1,10 @@
+# Image Factory schematic. The ID is a hash of the customization below, so the
+# same content always gives the same ID. After changing it: re-run
+# talos-lab.sh (new ISO), update the installer image in lab/patches/common.yaml,
+# then roll nodes onto it with lab/scripts/upgrade.sh.
+customization:
+  systemExtensions:
+    officialExtensions:
+      - siderolabs/qemu-guest-agent   # Proxmox guest agent (IPs, clean shutdown)
+      - siderolabs/iscsi-tools        # iSCSI initiator: democratic-csi, Longhorn
+      - siderolabs/util-linux-tools   # fstrim/nsenter etc. Longhorn requires it

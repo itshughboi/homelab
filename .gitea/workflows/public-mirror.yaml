@@ -1,0 +1,67 @@
+name: Public mirror
+
+# Publishes the public copy of this repo to github.com/itshughboi/homelab, once a week. What is in it:
+# public/allowlist.txt; the export and its safety checks: scripts/public-export.sh (a refused export
+# publishes nothing). Each run that changed something is ONE new commit there ("Snapshot of homelab @
+# <sha>"): the private history never leaves. Success and failure both go to ntfy /ci.
+# Run by hand: Actions -> "Public mirror" -> Run workflow. Secret: PUBLIC_MIRROR_TOKEN, a GitHub
+# fine-grained token for that one repository (Contents: read and write), rotated yearly
+# (docs/5-security/rotation.tsv, public-mirror-token).
+on:
+  schedule:
+    - cron: "17 12 * * 0"   # Sundays 12:17 UTC (05:17 in Denver in winter, 06:17 in summer)
+  workflow_dispatch:
+
+jobs:
+  publish:
+    name: Export, check and publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install gitleaks
+        run: |
+          GITLEAKS_VERSION=8.21.0
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o gitleaks.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          tar xf gitleaks.tar.gz gitleaks
+          chmod +x gitleaks
+          sudo mv gitleaks /usr/local/bin/
+          rm gitleaks.tar.gz
+      - name: Export and check (refuses on anything secret or private)
+        run: bash scripts/public-export.sh "${RUNNER_TEMP:-/tmp}/public"
+      - name: Publish one snapshot commit
+        id: publish
+        env:
+          TOKEN: ${{ secrets.PUBLIC_MIRROR_TOKEN }}
+        run: |
+          set -euo pipefail
+          [ -n "${TOKEN}" ] || { echo "secret PUBLIC_MIRROR_TOKEN is not set"; exit 1; }
+          repo="${RUNNER_TEMP:-/tmp}/repo"
+          git clone --quiet --depth 1 "https://itshughboi:${TOKEN}@github.com/itshughboi/homelab.git" "$repo" \
+            || { echo "cannot clone github.com/itshughboi/homelab (token expired or without access?)"; exit 1; }
+          cd "$repo"
+          find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -a "${RUNNER_TEMP:-/tmp}/public/." .
+          git add -A
+          if git diff --cached --quiet; then
+            echo "no change since the last snapshot"; echo "pushed=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          git -c user.name=hughboi -c user.email=hughboi-mac@hughboi.cc commit --quiet \
+            -m "Snapshot of homelab @ ${GITHUB_SHA::8}" \
+            -m "Generated from the private repository by scripts/public-export.sh. Changes are made there, not here."
+          git branch -M main
+          git push --quiet origin main
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+          echo "published $(git diff --stat HEAD~1 2>/dev/null | tail -1 || echo 'the first snapshot')"
+      - name: Tell ntfy the public copy is updated
+        if: success() && steps.publish.outputs.pushed == 'true'
+        run: |
+          curl -sf -m 15 -H "Title: Public homelab updated (${GITHUB_SHA::8})" -H "Tags: white_check_mark" \
+            -H "Click: https://github.com/itshughboi/homelab" \
+            -d "A new snapshot of the homelab repo is on GitHub. Tap to open it." https://ntfy.hughboi.cc/ci || true
+      - name: Ping ntfy if it failed or was refused
+        if: failure()
+        run: |
+          curl -sf -m 15 -H "Title: Public mirror failed or refused (${GITHUB_SHA::8})" -H "Priority: high" -H "Tags: rotating_light" \
+            -H "Click: https://gitea.hughboi.cc/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_NUMBER}" \
+            -d "Nothing was published. Tap to open the run: a refused export names the file and the reason." https://ntfy.hughboi.cc/ci || true

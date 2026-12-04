@@ -1,0 +1,73 @@
+---
+# Prometheus node exporter on the Proxmox hosts (Debian package), so the central Prometheus on
+# dock-prod watches the hypervisors themselves: disk, memory, failed systemd units, clock (rules in
+# apps/docker/promgraftail/prometheus/rules/hosts.yaml). Added 2026-10-22: pve-srv-1 had none, while
+# running at ~98 % RAM. VM- and storage-level metrics come from pve-exporter (dock-prod).
+# Also installs lm-sensors and checks temperatures are exported (2026-11-07: pve-srv-3 overheated).
+#
+#   ansible-playbook playbooks/proxmox/node-exporter/main.yaml            # all Proxmox hosts
+#   ansible-playbook playbooks/proxmox/node-exporter/main.yaml -l pve-srv-1
+- name: Node exporter on the Proxmox hosts
+  hosts: proxmox
+  gather_facts: false
+
+  tasks:
+    - name: Install the node exporter (Debian package, enables + starts itself)
+      ansible.builtin.apt:
+        name: prometheus-node-exporter
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: lm-sensors (the `sensors` CLI, to read temperatures by hand; the exporter reads hwmon itself)
+      ansible.builtin.apt:
+        name: lm-sensors
+        state: present
+
+    # ipmitool (pulled in with the exporter's collectors) brings openipmi.service, which fails at
+    # every boot on hosts without a BMC (the mini PCs): a permanent HostSystemdUnitFailed alert.
+    - name: Is there an IPMI device?
+      ansible.builtin.stat:
+        path: /dev/ipmi0
+      register: ipmi_dev
+
+    - name: No IPMI hardware -> openipmi.service masked
+      ansible.builtin.systemd:
+        name: openipmi.service
+        masked: true
+        state: stopped
+      when: not ipmi_dev.stat.exists
+      failed_when: false   # unit not installed on this host: nothing to mask
+
+    - name: Clear its failed state
+      ansible.builtin.command: systemctl reset-failed openipmi.service
+      when: not ipmi_dev.stat.exists
+      changed_when: false
+      failed_when: false
+
+    - name: Running and enabled at boot
+      ansible.builtin.service:
+        name: prometheus-node-exporter
+        state: started
+        enabled: true
+
+    - name: Answers on :9100
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:9100/metrics"
+        return_content: false
+      delegate_to: localhost
+      become: false
+      register: metrics
+      retries: 5
+      delay: 3
+      until: metrics.status == 200
+
+    - name: Temperature sensors are exported (alerts in prometheus/rules/hosts.yaml, group temperatures)
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:9100/metrics"
+        return_content: true
+      delegate_to: localhost
+      become: false
+      register: hwmon
+      changed_when: false
+      failed_when: "'node_hwmon_temp_celsius' not in hwmon.content"

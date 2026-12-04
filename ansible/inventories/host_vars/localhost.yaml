@@ -1,0 +1,7 @@
+---
+# Ansible's implicit localhost: the controller, which is the Semaphore container on Athena (or
+# the Mac when a playbook is run by hand). Kept out of hosts.ini so it is not in the group `all`.
+# Playbooks that delegate_to: localhost (e.g. sops-deploy's SOPS decrypt tasks) run here; the
+# container has no sudo binary, so become stays off even where a play sets become: true.
+ansible_connection: local
+ansible_become: false

@@ -1,0 +1,159 @@
+---
+# Off-host backups for the hosts that only had a PBS image (which sits on pve-srv-1 with
+# everything else): Athena's databases and the Proxmox hosts' own config.
+#
+#   athena                 athena-dumps (23:15 Denver): Gitea (pg_dump + data), Semaphore
+#                          (mysqldump), BIND zones/config
+#   pve-srv-1, -2, -3, -4  pve-config-backup (00:45 Denver): /etc/pve, network, ssh, apt, ...
+#
+# Both age-encrypt (homelab + Mac keys) and push with rsync to dock-prod over SSH, using a key
+# that dock-prod only accepts as `rrsync -wo` into /home/hughboi/backups/<host> (write-only, that
+# folder only, no shell). restic then ships dock-prod's /home/hughboi to TrueNAS. Each job reports
+# through backup-report: urgent ntfy to the app's topic on failure, critical alert repeating every
+# 6 h if it fails or goes stale (26 h).
+#
+#   ansible-playbook playbooks/backup/host-backups/main.yaml            # install + one run each
+#   ansible-playbook playbooks/backup/host-backups/main.yaml -l athena
+- name: Off-host backups (Athena, Proxmox hosts)
+  hosts: athena:proxmox
+  gather_facts: false
+  become: true
+  vars:
+    ship_key: /root/.ssh/host-backups
+    ship_host: dock-prod
+    ship_dir: "/home/hughboi/backups/{{ inventory_hostname }}"
+    # age recipients: the homelab key and the Mac key (.sops.yaml)
+    backup_recipients:
+      - age1e77n2z4af6f3q9cq7n0855xuqwnzst0aezras5e5nypzgys2jglsv5h2lm
+      - age1zafqjaffl4h5ed5g3zkta68fng6uxd6uvh8ve6ra5tyftms3u4gsjk7sj3
+    job: "{{ 'athena-dumps' if inventory_hostname == 'athena' else 'pve-config-backup' }}"
+    job_time: "{{ '23:15:00' if inventory_hostname == 'athena' else '00:45:00' }}"
+  tasks:
+    - name: Tools
+      ansible.builtin.apt:
+        name: [age, rsync, curl]
+        state: present
+      when: inventory_hostname != 'athena'   # Athena has age from GitHub (/usr/local/bin)
+
+    - name: Textfile collector folder
+      ansible.builtin.file:
+        path: /var/lib/prometheus/node-exporter
+        state: directory
+        mode: "0755"
+
+    - name: backup-report helper
+      ansible.builtin.copy:
+        src: "{{ backup_report_src }}"
+        dest: /usr/local/sbin/backup-report
+        mode: "0755"
+
+    - name: ntfy server for backup-report
+      ansible.builtin.copy:
+        dest: /etc/backup-report.conf
+        mode: "0644"
+        content: |
+          # Managed by Ansible (ubuntu/backup-report and the backup playbooks)
+          NTFY_BASE={{ ntfy_base_url }}
+
+    - name: Job settings
+      ansible.builtin.copy:
+        dest: /etc/host-backups.conf
+        mode: "0600"
+        content: |
+          # Managed by ansible/playbooks/backup/host-backups
+          RECIPIENTS="{{ backup_recipients | join(' ') }}"
+          SHIP_DEST=hughboi@{{ hostvars[ship_host].ansible_host }}
+          SHIP_KEY={{ ship_key }}
+
+    - name: Push key (root on this host -> dock-prod, write-only)
+      ansible.builtin.command:
+        cmd: ssh-keygen -q -t ed25519 -N "" -C "host-backups@{{ inventory_hostname }}" -f {{ ship_key }}
+        creates: "{{ ship_key }}"
+
+    - name: Read the public key
+      ansible.builtin.slurp:
+        src: "{{ ship_key }}.pub"
+      register: ship_pub
+
+    - name: Its folder on dock-prod
+      ansible.builtin.file:
+        path: "{{ ship_dir }}"
+        state: directory
+        owner: hughboi
+        group: hughboi
+        mode: "0700"
+      delegate_to: "{{ ship_host }}"
+
+    - name: dock-prod accepts the key only as rrsync write-only into that folder
+      ansible.posix.authorized_key:
+        user: hughboi
+        key: "{{ ship_pub.content | b64decode | trim }}"
+        key_options: 'command="/usr/bin/rrsync -wo {{ ship_dir }}",restrict'
+        comment: "host-backups@{{ inventory_hostname }}"
+      delegate_to: "{{ ship_host }}"
+      throttle: 1   # every host edits the same authorized_keys: one at a time, or writes get lost
+
+    - name: Read dock-prod's host key (no trust-on-first-use)
+      ansible.builtin.slurp:
+        src: /etc/ssh/ssh_host_ed25519_key.pub
+      register: ship_hostkey
+      delegate_to: "{{ ship_host }}"
+
+    - name: Pin dock-prod's host key for root
+      ansible.builtin.known_hosts:
+        path: /root/.ssh/known_hosts
+        name: "{{ hostvars[ship_host].ansible_host }}"
+        key: "{{ hostvars[ship_host].ansible_host }} {{ (ship_hostkey.content | b64decode).split()[0:2] | join(' ') }}"
+
+    - name: Backup script
+      ansible.builtin.copy:
+        src: "files/{{ job }}"
+        dest: "/usr/local/sbin/{{ job }}"
+        mode: "0755"
+
+    - name: Units
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        mode: "0644"
+        content: "{{ item.content }}"
+      loop:
+        - name: "{{ job }}.service"
+          content: |
+            # Managed by ansible/playbooks/backup/host-backups
+            [Unit]
+            Description={{ job }} (encrypted, pushed to dock-prod)
+            # The timer is Persistent: after a host was off it fires at boot, and without this it
+            # ran before the network was up ("Network is unreachable" -> BackupFailed, a false
+            # critical alert on pve-srv-2/3 after the 2026-11-08 outage).
+            Wants=network-online.target
+            After=network-online.target
+            [Service]
+            Type=oneshot
+            Nice=10
+            ExecStart=/usr/local/sbin/{{ job }}
+        - name: "{{ job }}.timer"
+          content: |
+            # Managed by ansible/playbooks/backup/host-backups
+            [Unit]
+            Description=Daily {{ job }}
+            [Timer]
+            OnCalendar=*-*-* {{ job_time }} America/Denver
+            Persistent=true
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Enable the timer
+      ansible.builtin.systemd:
+        name: "{{ job }}.timer"
+        enabled: true
+        state: started
+        daemon_reload: true
+      when: not ansible_check_mode
+
+    - name: Run once now (fails the play if it fails)
+      ansible.builtin.systemd:
+        name: "{{ job }}.service"
+        state: started
+      when: not ansible_check_mode

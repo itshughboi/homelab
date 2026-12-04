@@ -1,0 +1,31 @@
+# adguard on Talos: the manifests in this folder plus the patches below.
+# Plain kustomize (Argo CD compatible). Build: kubectl kustomize .
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: adguard            # = the folder name = Argo CD's destination namespace
+resources:
+  - adguard-configmap.yaml
+  - adguard-deployment.yaml
+  - adguard-namespace.yaml
+  - adguard-pvc.yaml
+  - adguard-service.yaml
+  - ingressroute.yaml
+  - sso-middleware.yaml
+  - networkpolicy-lan.yaml
+patches:
+  # lab size (was 10Gi)
+  - target: {kind: PersistentVolumeClaim, name: adguard-pvc}
+    patch: |-
+      - op: replace
+        path: /spec/resources/requests/storage
+        value: 5Gi
+  # Default for every workload: no legacy service-link env vars (FOO_PORT=tcp://...). Apps here
+  # reach each other by DNS, and several read <APP>_PORT as their own setting and crash.
+  - target: {kind: Deployment}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/enableServiceLinks
+        value: false
+# Default-deny ingress + the allows every app needs (traefik, monitoring, homepage, own namespace)
+components:
+  - ../../components/default-deny-ingress

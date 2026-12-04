@@ -1,0 +1,53 @@
+# fasten-health on Talos: the manifests in this folder plus the patches below.
+# Plain kustomize (Argo CD compatible). Build: kubectl kustomize .
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: fasten-health            # = the folder name = Argo CD's destination namespace
+resources:
+  - deployment.yaml
+  - ingressroute.yaml
+  - namespace.yaml
+  - pvc.yaml
+  - service.yaml
+# Newer of production (Docker) and the k3s manifest - never older than Docker
+images:
+  - name: ghcr.io/fastenhealth/fasten-onprem
+    newTag: "main-v1.1.3"
+patches:
+  # Live Docker hostname under .talos.hughboi.cc; Traefik's default (lab CA) cert
+  - target: {kind: IngressRoute, name: fasten-health}
+    patch: |-
+      - op: replace
+        path: /spec/routes/0/match
+        value: Host(`fastenhealth.talos.hughboi.cc`)
+      - op: replace
+        path: /spec/tls
+        value: {}
+  # Default for every workload: no legacy service-link env vars (FOO_PORT=tcp://...). Apps here
+  # reach each other by DNS, and several read <APP>_PORT as their own setting and crash.
+  - target: {kind: Deployment}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/enableServiceLinks
+        value: false
+  # Production runs fasten-onprem v1.x, which needs FASTEN_ENCRYPTION_KEY (the k3s manifest,
+  # written for v0.0.8, passes no secret). Created by lab-secrets.sh.
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: fasten-health
+        namespace: fasten-health
+      spec:
+        template:
+          spec:
+            containers:
+              - name: fasten-health
+                envFrom:
+                  - secretRef:
+                      name: fasten-health-env
+generators:
+  - ksops.yaml
+# Default-deny ingress + the allows every app needs (traefik, monitoring, homepage, own namespace)
+components:
+  - ../../components/default-deny-ingress

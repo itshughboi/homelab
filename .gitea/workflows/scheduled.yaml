@@ -1,0 +1,118 @@
+name: Scheduled jobs
+
+# Routine jobs on a timer. Gitea decides WHEN (this file, in git); Semaphore does the work on the
+# hosts (it holds the SSH key), one task template per job (ansible/semaphore/templates.json).
+# A failed job is red here and pings ntfy. Run one by hand: Actions -> "Scheduled jobs" ->
+# Run workflow, and name the job.
+#
+# Times are UTC. Sunday 11:00 UTC is 04:00 in Denver (05:00 in summer). The quarterly run is on
+# the 15th of January, April, July and October at 17:00 UTC (10:00 / 11:00 in Denver): away from
+# the nightly backups and the Wednesday restore drill (12:00 Denver), which use the PBS login.
+#
+#   job                     when          changes anything?
+#   docker-image-prune      weekly        removes unused Docker images on dock-prod
+#   disk-health             weekly        no (reads SMART data on the Proxmox hosts; ntfy if a disk is failing)
+#   check-ssh-config        monthly       no (audit)
+#   audit-users             monthly       no (audit)
+#   audit-listening-ports   monthly       no (audit)
+#   ssh-baseline            weekly        puts the SSH settings back if a host drifted
+#   snapshot-prune          weekly        deletes old pre-maintenance VM snapshots (ansible-*)
+#   host-inventory          monthly       no (report)
+#   vm-inventory            monthly       no (report)
+#   lynis-scan              monthly       no (hardening audit)
+#   postgres-maintenance    monthly       VACUUM ANALYZE in every Postgres container
+#   proxmox-pbs-storage     quarterly     new PBS backup token on both Proxmox installations (rotate=true)
+#   proxmox-sso             quarterly     new Pocket ID client secret for Proxmox VE, on both (rotate=true)
+#   pbs-sso                 quarterly     new Pocket ID client secret for PBS (rotate=true)
+#
+# The quarterly jobs are secret rotation (docs/5-security/rotation.tsv, "automatic:"). Each one
+# writes the date on Athena when it went through, so nobody has to commit a date; a job that fails
+# is red here and pings ntfy, and if it keeps failing SecretRotationDue fires about two weeks
+# after the next run was due. The old secret stops working in the same run: a failure halfway
+# leaves the login broken until the job is run again (Actions -> Run workflow -> quarterly), which
+# makes a fresh secret from the start.
+#
+# Approved 2026-11-30. Still to come: OS updates (it can reboot hosts; scheduled after its
+# playbook has been read through) and the Vaultwarden database vacuum (after one run by hand).
+#
+# Not here on purpose: jobs that install their own timer on the host (backups, database dumps,
+# the drift check, repo-sync) already run by themselves.
+on:
+  schedule:
+    - cron: "0 11 * * 0"    # weekly: Sunday
+    - cron: "0 12 1 * *"    # monthly: the 1st
+    - cron: "0 17 15 1,4,7,10 *"    # quarterly: secret rotation
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "Template to run now (e.g. docker-image-prune), or: weekly, monthly, quarterly"
+        required: true
+
+jobs:
+  run:
+    name: ${{ matrix.template }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - {template: docker-image-prune, cadence: weekly}
+          - {template: disk-health, cadence: weekly}
+          - {template: ssh-baseline, cadence: weekly}
+          - {template: snapshot-prune, cadence: weekly}
+          - {template: check-ssh-config, cadence: monthly}
+          - {template: audit-users, cadence: monthly}
+          - {template: audit-listening-ports, cadence: monthly}
+          - {template: host-inventory, cadence: monthly}
+          - {template: vm-inventory, cadence: monthly}
+          - {template: lynis-scan, cadence: monthly}
+          - {template: postgres-maintenance, cadence: monthly}
+          - {template: proxmox-pbs-storage, cadence: quarterly, vars: rotate=true}
+          - {template: proxmox-sso, cadence: quarterly, vars: rotate=true}
+          - {template: pbs-sso, cadence: quarterly, vars: rotate=true}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Is this job due?
+        id: due
+        env:
+          EVENT: ${{ github.event_name }}
+          CRON: ${{ github.event.schedule }}
+          ASKED: ${{ github.event.inputs.job }}
+          TEMPLATE: ${{ matrix.template }}
+          CADENCE: ${{ matrix.cadence }}
+        run: |
+          run=false
+          if [ "$EVENT" = workflow_dispatch ]; then
+            { [ "$ASKED" = "$TEMPLATE" ] || [ "$ASKED" = "$CADENCE" ]; } && run=true
+          elif [ "$CADENCE" = quarterly ]; then
+            { [ "$CRON" = "0 17 15 1,4,7,10 *" ] || { [ -z "$CRON" ] && [ "$(date -u +%d)" = 15 ] && [ "$(date -u +%H)" = 17 ] && case "$(date -u +%m)" in 01|04|07|10) true ;; *) false ;; esac; }; } && run=true
+          elif [ "$CADENCE" = weekly ]; then
+            # The weekly trigger, or a runner that does not say which trigger fired on a Sunday.
+            { [ "$CRON" = "0 11 * * 0" ] || { [ -z "$CRON" ] && [ "$(date -u +%u)" = 7 ]; }; } && run=true
+          else
+            { [ "$CRON" = "0 12 1 * *" ] || { [ -z "$CRON" ] && [ "$(date -u +%d)" = 01 ]; }; } && run=true
+          fi
+          echo "run=$run" | tee -a "$GITHUB_OUTPUT"
+      - name: jq
+        if: steps.due.outputs.run == 'true'
+        run: command -v jq >/dev/null || { apt-get update -qq && apt-get install -y -qq jq; }
+      - name: Run it through Semaphore
+        if: steps.due.outputs.run == 'true'
+        env:
+          SEMAPHORE_URL: http://10.10.10.8:3001
+          SEMAPHORE_API_TOKEN: ${{ secrets.SEMAPHORE_API_TOKEN }}
+          # key=value variables for the template (the quarterly rotations: rotate=true); empty for the rest.
+          VARS: ${{ matrix.vars }}
+        # $VARS unquoted on purpose: zero or more key=value words.
+        run: bash scripts/semaphore-run.sh "${{ matrix.template }}" --show 40 $VARS
+      - name: Ping ntfy if it failed
+        if: failure()
+        run: |
+          curl -sf \
+            -H "Title: Scheduled job failed: ${{ matrix.template }}" \
+            -H "Priority: high" \
+            -H "Tags: rotating_light" \
+            -H "Click: https://gitea.hughboi.cc/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_NUMBER}" \
+            -d "${{ matrix.template }} (${{ matrix.cadence }}) failed. Tap to open the run." \
+            https://ntfy.hughboi.cc/ci

@@ -1,0 +1,206 @@
+---
+# Servers resolve through BIND9 only (10.10.10.8). AdGuard is for the Home network, never for servers,
+# and nothing plain-text goes to 9.9.9.9. Design: docs/1-networking/DNS-Design.md ("Target").
+#
+#   ansible-playbook playbooks/ubuntu/dns-client/main.yaml -l athena       # one host at a time
+#   ansible-playbook playbooks/ubuntu/dns-client/main.yaml -l dock-prod
+#   ansible-playbook playbooks/ubuntu/dns-client/main.yaml -l pve-srv-1
+#   ansible-playbook playbooks/ubuntu/dns-client/main.yaml -l pbs
+#   add --check --diff to see the change first
+#
+# Ubuntu hosts (systemd-resolved + netplan):
+# - /etc/systemd/resolved.conf.d/dns.conf: DNS=10.10.10.8, no FallbackDNS (it was 9.9.9.9 in plain
+#   text), search domain hughboi.cc
+# - netplan: the interface's DNS list = 10.10.10.8 only. DHCP hosts (Athena) ignore the DNS the
+#   DHCP server hands out (90-dns.yaml, use-dns: false). Static hosts (dock-prod): the nameservers
+#   in the netplan file, and cloud-init stops rewriting network config
+#   (99-disable-network-config.cfg), so a reboot can't bring back the old list.
+# - `netplan apply`, then checks: the link lists only 10.10.10.8, an internal name and an outside
+#   name resolve. Any failure restores the previous files and applies them again.
+# Proxmox hosts and PBS: /etc/resolv.conf = nameserver 10.10.10.8 (what node → System → DNS writes in
+#   either UI), then an internal and an outside name must resolve. PBS was added 2026-12-01: it
+#   still listed AdGuard and 9.9.9.9 after BIND.
+#
+# Until a second BIND exists (Le Potato, DNS-Design phase 6), Athena is these hosts' only DNS server.
+
+- name: Ubuntu servers resolve through BIND9 only
+  hosts: docker
+  gather_facts: true
+  become: true
+  serial: 1
+
+  vars:
+    bind_dns: 10.10.10.8
+    check_internal: gitea.hughboi.cc
+    check_external: debian.org
+    backup_dir: /root/dns-client-backup
+
+  tasks:
+    - name: Back up the current DNS config
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          mkdir -p {{ backup_dir }}
+          cp -a /etc/netplan {{ backup_dir }}/ 2>/dev/null || true
+          cp -a /etc/systemd/resolved.conf.d {{ backup_dir }}/ 2>/dev/null || true
+          ls /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg >/dev/null 2>&1 && touch {{ backup_dir }}/had-99-disable || true
+        executable: /bin/bash
+        creates: "{{ backup_dir }}/netplan"
+
+    - name: Read the netplan file
+      ansible.builtin.slurp:
+        src: /etc/netplan/50-cloud-init.yaml
+      register: netplan_main
+
+    - name: Work out the interface and whether it uses DHCP
+      ansible.builtin.set_fact:
+        dns_iface: "{{ ansible_facts.default_ipv4.interface }}"
+        netplan_doc: "{{ netplan_main.content | b64decode | from_yaml }}"
+        netplan_iface: "{{ (netplan_main.content | b64decode | from_yaml).network.ethernets[ansible_facts.default_ipv4.interface] | default({}) }}"
+
+    - name: DHCP or static
+      ansible.builtin.set_fact:
+        dns_dhcp: "{{ netplan_iface.dhcp4 | default(false) | bool }}"
+
+    - name: Change and verify, or roll back
+      block:
+        - name: Resolved - BIND only, no plain-text fallback
+          ansible.builtin.copy:
+            dest: /etc/systemd/resolved.conf.d/dns.conf
+            mode: "0644"
+            content: |
+              # Managed by ansible/playbooks/ubuntu/dns-client. Servers use BIND9 only.
+              [Resolve]
+              DNS={{ bind_dns }}
+              FallbackDNS=
+              Domains=hughboi.cc
+
+        - name: Netplan (DHCP host) - ignore DHCP's DNS servers, use BIND
+          ansible.builtin.copy:
+            dest: /etc/netplan/90-dns.yaml
+            mode: "0600"
+            content: |
+              # Managed by ansible/playbooks/ubuntu/dns-client. Servers use BIND9 only; the DHCP
+              # server's DNS list (which includes AdGuard and 9.9.9.9) is ignored.
+              network:
+                version: 2
+                ethernets:
+                  {{ dns_iface }}:
+                    dhcp4-overrides:
+                      use-dns: false
+                    nameservers:
+                      addresses: [{{ bind_dns }}]
+                      search: [hughboi.cc]
+          when: dns_dhcp
+
+        - name: Netplan (static host) - nameservers = BIND only
+          ansible.builtin.copy:
+            dest: /etc/netplan/50-cloud-init.yaml
+            mode: "0600"
+            content: "{{ netplan_doc | combine(dns_patch, recursive=True) | to_nice_yaml(indent=4) }}"
+          vars:
+            # built in Jinja: a plain YAML key "{{ dns_iface }}" would not be templated
+            dns_nameservers: {nameservers: {addresses: ["{{ bind_dns }}"], search: [hughboi.cc]}}
+            dns_patch: "{{ {'network': {'ethernets': {dns_iface: dns_nameservers}}} }}"
+          when: not dns_dhcp
+
+        - name: Cloud-init (static host) - stop rewriting the network config at boot
+          ansible.builtin.copy:
+            dest: /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg
+            mode: "0644"
+            content: |
+              # Managed by ansible/playbooks/ubuntu/dns-client: netplan is edited directly now.
+              network: {config: disabled}
+          when: not dns_dhcp
+
+        - name: Validate the netplan config
+          ansible.builtin.command: netplan generate
+          changed_when: false
+
+        - name: Apply netplan and restart resolved
+          ansible.builtin.shell:
+            cmd: netplan apply && systemctl restart systemd-resolved
+          changed_when: true
+
+        - name: Check - the link lists only BIND, and both names resolve
+          ansible.builtin.shell:
+            cmd: |
+              set -o pipefail
+              servers=$(resolvectl dns {{ dns_iface }} | sed 's/^[^:]*: *//')
+              global=$(resolvectl dns | awk -F': *' '/^Global/{print $2}')
+              [ "$servers" = "{{ bind_dns }}" ] || { echo "link DNS is '$servers'"; exit 1; }
+              [ -z "$global" ] || [ "$global" = "{{ bind_dns }}" ] || { echo "global DNS is '$global'"; exit 1; }
+              for n in {{ check_internal }} {{ check_external }}; do
+                resolvectl query --cache=no "$n" >/dev/null || { echo "cannot resolve $n"; exit 1; }
+              done
+              echo "ok: $servers; $(resolvectl query --cache=no {{ check_internal }} | head -1)"
+            executable: /bin/bash
+          register: dns_check
+          changed_when: false
+          retries: 3
+          delay: 5
+          until: dns_check.rc == 0
+
+        - name: Result
+          ansible.builtin.debug:
+            msg: "{{ dns_check.stdout }}"
+
+      rescue:
+        - name: Roll back to the previous DNS config
+          ansible.builtin.shell:
+            cmd: |
+              rm -f /etc/netplan/90-dns.yaml
+              cp -a {{ backup_dir }}/netplan/. /etc/netplan/
+              rm -rf /etc/systemd/resolved.conf.d && cp -a {{ backup_dir }}/resolved.conf.d /etc/systemd/ 2>/dev/null || mkdir -p /etc/systemd/resolved.conf.d
+              [ -f {{ backup_dir }}/had-99-disable ] || rm -f /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg
+              netplan apply && systemctl restart systemd-resolved
+            executable: /bin/bash
+          changed_when: true
+
+        - name: Fail the run
+          ansible.builtin.fail:
+            msg: "DNS change rolled back on {{ inventory_hostname }}: {{ dns_check.stdout | default('') }} {{ dns_check.stderr | default('') }}"
+
+- name: Proxmox hosts and PBS resolve through BIND9 only
+  hosts: pve:backup_servers
+  gather_facts: false
+  vars:
+    bind_dns: 10.10.10.8
+  tasks:
+    - name: Back up /etc/resolv.conf
+      ansible.builtin.copy:
+        src: /etc/resolv.conf
+        dest: /root/resolv.conf.before-dns-client
+        remote_src: true
+        force: false
+        mode: "0644"
+
+    - name: Change and verify, or roll back
+      block:
+        - name: /etc/resolv.conf - BIND only (same as node → System → DNS in the Proxmox UI)
+          ansible.builtin.copy:
+            dest: /etc/resolv.conf
+            mode: "0644"
+            content: |
+              search hughboi.cc
+              nameserver {{ bind_dns }}
+
+        - name: Check - an internal and an outside name resolve
+          ansible.builtin.shell:
+            cmd: getent hosts gitea.hughboi.cc && getent hosts debian.org
+          changed_when: false
+          register: pve_check
+          retries: 3
+          delay: 5
+          until: pve_check.rc == 0
+      rescue:
+        - name: Roll back /etc/resolv.conf
+          ansible.builtin.copy:
+            src: /root/resolv.conf.before-dns-client
+            dest: /etc/resolv.conf
+            remote_src: true
+            mode: "0644"
+
+        - name: Fail the run
+          ansible.builtin.fail:
+            msg: "DNS change rolled back on {{ inventory_hostname }}"

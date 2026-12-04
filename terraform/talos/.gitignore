@@ -1,0 +1,7 @@
+.terraform/
+*.tfplan
+# Every state file and every state backup holds the cluster's secrets in plain text. Only the
+# SOPS-encrypted copy is committed.
+*.tfstate
+*.tfstate.*
+!terraform.tfstate.sops.json

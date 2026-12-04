@@ -1,0 +1,27 @@
+[global]
+keyboard = "en-us"
+country = "us"
+fqdn = "pve-srv-2.hughboi.cc"
+mailto = "root@hughboi.cc"
+timezone = "America/Denver"
+root-password-hashed = "@ROOT_PASSWORD_HASH@"   # filled in at install time from root-password-hash.age (README "Secrets")
+root-ssh-keys = [
+  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOiFbiQZyO8eVxHFGGxSi6WldRYXHZCmP7wdGQ8N/Fd3 homelab-mac",
+  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIERM6kSim3ldDx26t/s3nJg3j4ALFPVFJuGjRymu7U1g homelab-athena"
+]
+
+[network]
+source = "from-answer"
+cidr = "10.10.10.2/24"
+dns = "10.10.10.8"                 # BIND on Athena, so internal names resolve from the start
+gateway = "10.10.10.254"
+# The port that gets the management IP: required with source = "from-answer" (without it the
+# installer fails with "no filter defined"). enp4s0 (c8:ff:bf:00:80:7d) is the cabled 2.5 GbE port,
+# seen at its first install on 2026-10-24; eno1 (...:7c) is the other one.
+filter.ID_NET_NAME_MAC = "*c8ffbf00807d"
+
+[disk-setup]
+filesystem = "ext4"
+# Install on the NVMe only. The 500 GB SATA disk is kept for Longhorn, and filter.ID_TYPE = "disk"
+# would match it too. disk-list and filter are mutually exclusive.
+disk-list = ["nvme0n1"]

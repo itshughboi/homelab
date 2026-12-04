@@ -1,0 +1,92 @@
+---
+services:
+  backup:
+    container_name: restic
+    image: mazzolino/restic:1.8.2
+    hostname: dock-prod
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      - PUID=3000
+      - PGID=3000
+      - RUN_ON_STARTUP=true
+      - BACKUP_CRON=0 */12 * * *
+      - RESTIC_REPOSITORY=/restic
+      - RESTIC_PASSWORD=${RESTIC_PASSWORD}
+      - RESTIC_BACKUP_SOURCES=/mnt/volumes
+      - RESTIC_COMPRESSION=auto
+      # what's left out and why: excludes.txt and README.md ("What's excluded")
+      - RESTIC_BACKUP_ARGS=--tag restic-proxmox --verbose --exclude-file /etc/restic/excludes.txt
+      # docs/Backup-Recovery.md "Data retention": recent history + one snapshot per year forever
+      - RESTIC_FORGET_ARGS=--keep-last 14 --keep-daily 14 --keep-weekly 8 --keep-monthly 24 --keep-yearly unlimited
+      # every 12 h, so stale after 14 h
+      - POST_COMMANDS_SUCCESS=backup-report restic-dock-prod ok 50400
+      - 'POST_COMMANDS_FAILURE=NTFY_TOPIC=restic backup-report restic-dock-prod fail 50400 "restic backup failed, see: docker logs restic"'
+      - TZ=${TZ}
+    volumes:
+      - /mnt/truenas/restic:/restic
+      - /mnt/truenas/restic/tmp-for-restore:/tmp-for-restore
+      - /home/hughboi:/mnt/volumes:ro
+      - ./excludes.txt:/etc/restic/excludes.txt:ro
+      # backup-report (ansible/files/backup-report): metrics for the central Prometheus + an
+      # urgent ntfy on failure. Installed by ansible/playbooks/ubuntu/backup-report.
+      - /usr/local/sbin/backup-report:/usr/local/bin/backup-report:ro
+      - /etc/backup-report.conf:/etc/backup-report.conf:ro
+      - /var/lib/prometheus/node-exporter:/var/lib/prometheus/node-exporter
+
+  prune:
+    container_name: restic-prune
+    image: mazzolino/restic:1.8.2
+    hostname: dock-prod
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      - RUN_ON_STARTUP=true
+      - PRUNE_CRON=0 0 4 * * *
+      - RESTIC_REPOSITORY=/restic
+      - RESTIC_PASSWORD=${RESTIC_PASSWORD}
+      - TZ=${TZ}
+    volumes:
+      - /mnt/truenas/restic:/restic
+
+  check:
+    container_name: restic-check
+    image: mazzolino/restic:1.8.2
+    hostname: dock-prod
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      - RUN_ON_STARTUP=false
+      - CHECK_CRON=0 15 5 * * *
+      - RESTIC_CHECK_ARGS=--read-data-subset=10%
+      # daily integrity check that reads 10% of the data: stale after 26 h
+      - POST_COMMANDS_SUCCESS=backup-report restic-check-dock-prod ok 93600
+      - 'POST_COMMANDS_FAILURE=NTFY_TOPIC=restic backup-report restic-check-dock-prod fail 93600 "restic check failed (repo damaged?), see: docker logs restic-check"'
+      - RESTIC_REPOSITORY=/restic
+      - RESTIC_PASSWORD=${RESTIC_PASSWORD}
+      - TZ=${TZ}
+    volumes:
+      - /mnt/truenas/restic:/restic
+      # backup-report (ansible/files/backup-report): metrics for the central Prometheus + an
+      # urgent ntfy on failure. Installed by ansible/playbooks/ubuntu/backup-report.
+      - /usr/local/sbin/backup-report:/usr/local/bin/backup-report:ro
+      - /etc/backup-report.conf:/etc/backup-report.conf:ro
+      - /var/lib/prometheus/node-exporter:/var/lib/prometheus/node-exporter

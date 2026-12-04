@@ -1,0 +1,44 @@
+# Longhorn on Talos: replicas live on the dedicated data disk that
+# talos/lab/patches/worker.yaml mounts at /var/mnt/longhorn on every worker.
+defaultSettings:
+  defaultDataPath: /var/mnt/longhorn
+  defaultReplicaCount: 2          # 3 workers, one per host: 2 copies survive any one host
+  storageMinimalAvailablePercentage: 10
+  upgradeChecker: false             # no version/usage reporting to longhorn.io
+  # When a node dies, Kubernetes evicts its pods after 5 min (the unreachable taint), but the old
+  # pod sticks in Terminating (the dead kubelet can't confirm it stopped) and its RWO volume stays
+  # attached there, so the replacement hangs in ContainerCreating (Multi-Attach). This lets
+  # Longhorn force-delete those pods and detach the volumes, so apps come back on another worker
+  # ~5-6 min after the failure. Seen 2026-11-07: pve-srv-3 hung, Homepage stayed down on w2.
+  nodeDownPodDeletionPolicy: delete-both-statefulset-and-deployment-pod
+  # LAB ONLY: ~56 app volumes (5 Gi cap) on 2 x 100 GB disks, thin-provisioned and nearly empty,
+  # so schedule up to 4x the disk. The disks themselves are thin LVs on the same pool as the
+  # production VMs - in production, size real disks for real data instead of over-provisioning.
+  storageOverProvisioningPercentage: 400
+persistence:
+  defaultClass: true
+  defaultClassReplicaCount: 2
+longhornUI:
+  replicas: 1
+# Argo CD renders the chart (no Helm upgrade), so the pre-upgrade hook would run on every sync
+metrics:
+  serviceMonitor:
+    enabled: true
+preUpgradeChecker:
+  jobEnabled: false
+networkPolicies:
+  # Since 1.13 the chart restricts longhorn-manager to Longhorn's own pods (restrictInternalTraffic,
+  # on by default), which silently drops Prometheus' scrapes of :9500. Allow just Prometheus.
+  metricsScrapeSources:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: prometheus
+defaultBackupStore:
+  # TrueNAS NFS share (dataset "The Archive/talos"); the space in the path is fine. A second target
+  # (S3 on TrueNAS) can be added as its own BackupTarget - each volume backs up to the target named
+  # in its backupTargetName (StorageClass parameter), "default" otherwise.
+  backupTarget: nfs://10.10.40.5:/mnt/The Archive/talos   # storage VLAN: needs the VLAN 40 NIC (issue #176)
+  pollInterval: 300

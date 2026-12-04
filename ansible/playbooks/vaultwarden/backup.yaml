@@ -1,0 +1,119 @@
+---
+# Vaultwarden backups on dock-prod: daily at 08:00 Denver, as a systemd timer on dock-prod itself
+# (no SSH, no n8n, no Semaphore schedule needed). Each run takes a consistent SQLite copy,
+# encrypts the data folder with age, test-restores it and reports through backup-report:
+# an urgent ntfy on failure, and a critical alert (repeating every 6 h) if it fails or goes
+# stale. Script: files/vaultwarden-backup. Restore: apps/docker/vaultwarden/README.md.
+#
+# Replaces the n8n workflow, which logged in with an SSH password and silently stopped on
+# 2026-10-22 when password SSH was turned off (ssh-baseline).
+#
+#   ansible-playbook playbooks/vaultwarden/backup.yaml          # install/update + one run now
+- name: Vaultwarden backups (dock-prod)
+  hosts: vaultwarden_host
+  gather_facts: false
+  become: true
+  vars:
+    backup_user: hughboi
+  tasks:
+    - name: Tools (sqlite3 for the copy and checks, age, rsync)
+      ansible.builtin.apt:
+        name: [sqlite3, age, rsync, curl]
+        state: present
+
+    - name: Textfile collector folder
+      ansible.builtin.file:
+        path: /var/lib/prometheus/node-exporter
+        state: directory
+        mode: "0755"
+
+    - name: backup-report helper
+      ansible.builtin.copy:
+        src: "{{ backup_report_src }}"
+        dest: /usr/local/sbin/backup-report
+        mode: "0755"
+
+    - name: ntfy server (each backup posts to its own app's topic, e.g. /vaultwarden)
+      ansible.builtin.copy:
+        dest: /etc/backup-report.conf
+        mode: "0644"
+        content: |
+          # Managed by Ansible (ubuntu/backup-report, vaultwarden/backup.yaml)
+          NTFY_BASE={{ ntfy_base_url }}
+
+    - name: Metrics file, writable by the job's user
+      ansible.builtin.file:
+        path: /var/lib/prometheus/node-exporter/backup_vaultwarden.prom
+        state: touch
+        owner: "{{ backup_user }}"
+        group: "{{ backup_user }}"
+        mode: "0644"
+        modification_time: preserve
+        access_time: preserve
+
+    - name: Backup folder, owner only
+      ansible.builtin.file:
+        path: /home/hughboi/data/vaultwarden/backups
+        state: directory
+        owner: "{{ backup_user }}"
+        group: "{{ backup_user }}"
+        mode: "0700"
+
+    - name: Backup script
+      ansible.builtin.copy:
+        src: files/vaultwarden-backup
+        dest: /usr/local/sbin/vaultwarden-backup
+        mode: "0755"
+
+    - name: Units
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        mode: "0644"
+        content: "{{ item.content }}"
+      loop:
+        - name: vaultwarden-backup.service
+          content: |
+            # Managed by ansible/playbooks/vaultwarden/backup.yaml
+            [Unit]
+            Description=Vaultwarden backup (encrypted, test-restored)
+            [Service]
+            Type=oneshot
+            User={{ backup_user }}
+            Nice=10
+            ExecStart=/usr/local/sbin/vaultwarden-backup
+        - name: vaultwarden-backup.timer
+          content: |
+            # Managed by ansible/playbooks/vaultwarden/backup.yaml
+            [Unit]
+            Description=Daily Vaultwarden backup
+            [Timer]
+            OnCalendar=*-*-* 08:00:00 America/Denver
+            Persistent=true
+            RandomizedDelaySec=5m
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Enable the timer
+      ansible.builtin.systemd:
+        name: vaultwarden-backup.timer
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Run one backup now (fails the play if it fails)
+      ansible.builtin.systemd:
+        name: vaultwarden-backup.service
+        state: started
+      when: not ansible_check_mode
+
+    - name: Result
+      ansible.builtin.command: journalctl -u vaultwarden-backup.service -n 3 --no-pager -o cat
+      register: vw_log
+      changed_when: false
+      check_mode: false
+
+    - name: Show it
+      ansible.builtin.debug:
+        msg: "{{ vw_log.stdout_lines }}"

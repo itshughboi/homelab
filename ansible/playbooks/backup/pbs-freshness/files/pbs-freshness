@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""PBS freshness (pve-srv-1, hourly, pbs-freshness.timer). Managed by
+ansible/playbooks/backup/pbs-freshness.
+
+Reads the newest PBS snapshot of each watched VM from the `pbs` storage and writes it as
+homelab_backup_* metrics (node_exporter textfile), so the central Prometheus raises BackupStale
+when a VM's newest backup is older than its max age. Instant failure messages come from Proxmox
+itself (notifications -> ntfy /proxmox, errors -> Discord).
+
+Watched VMs and their max age: /etc/pbs-freshness.json, {"<vmid>": [<name>, <max_age_s>]}.
+"""
+import json, os, subprocess, sys, time
+
+STORAGE = "pbs"
+OUT = "/var/lib/prometheus/node-exporter/backup_pbs.prom"
+watch = json.load(open("/etc/pbs-freshness.json"))
+node = subprocess.run(["hostname", "-s"], capture_output=True, text=True, check=True).stdout.strip()
+ok = 1
+try:
+    items = json.loads(subprocess.run(
+        ["pvesh", "get", f"/nodes/{node}/storage/{STORAGE}/content", "--content", "backup",
+         "--output-format", "json"], capture_output=True, text=True, check=True, timeout=120).stdout)
+except Exception as e:  # PBS unreachable: every VM keeps its old timestamp and goes stale
+    print(f"can't list {STORAGE}: {e}", file=sys.stderr)
+    items, ok = [], 0
+
+newest = {}
+for it in items:
+    vmid = str(it.get("vmid"))
+    newest[vmid] = max(newest.get(vmid, 0), int(it.get("ctime", 0)))
+
+prev = {}
+try:
+    for line in open(OUT):
+        if line.startswith("homelab_backup_last_success_timestamp_seconds"):
+            label = line.split('backup="')[1].split('"')[0]
+            prev[label] = int(float(line.rsplit(" ", 1)[1]))
+except FileNotFoundError:
+    pass
+
+now = int(time.time())
+# HELP/TYPE must match backup-report's exactly: node_exporter rejects differing help text
+HELP = {
+    "homelab_backup_last_success_timestamp_seconds": "Unix time of the last successful run.",
+    "homelab_backup_last_run_timestamp_seconds": "Unix time of the last run, successful or not.",
+    "homelab_backup_last_run_ok": "1 if the last run succeeded, 0 if it failed.",
+    "homelab_backup_max_age_seconds": "Alert when the last success is older than this.",
+}
+series = {m: [] for m in HELP}
+for vmid, (name, max_age) in sorted(watch.items()):
+    b = f"pbs-{name}"
+    ts = newest.get(vmid) or prev.get(b, 0)
+    for m, v in (("homelab_backup_last_success_timestamp_seconds", ts),
+                 ("homelab_backup_last_run_timestamp_seconds", now),
+                 ("homelab_backup_last_run_ok", ok), ("homelab_backup_max_age_seconds", max_age)):
+        series[m].append(f'{m}{{backup="{b}"}} {v}')
+    print(f"{b}: newest {time.strftime('%F %H:%M', time.localtime(ts)) if ts else 'none'}"
+          f" ({(now - ts) / 3600:.0f} h ago, max {max_age / 3600:.0f} h)")
+tmp = OUT + ".tmp"
+with open(tmp, "w") as f:
+    for m, help_text in HELP.items():
+        f.write(f"# HELP {m} {help_text}\n# TYPE {m} gauge\n" + "\n".join(series[m]) + "\n")
+os.chmod(tmp, 0o644)
+os.replace(tmp, OUT)
+sys.exit(0 if ok else 1)

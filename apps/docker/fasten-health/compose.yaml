@@ -1,0 +1,42 @@
+---
+services:
+  fasten-onprem:
+    container_name: fasten-health
+    image: ghcr.io/fastenhealth/fasten-onprem:main-v1.1.3
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+      - apparmor:unconfined
+    env_file:
+      - .env
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        tag: "{{.Name}}"
+        labels: "com.docker.compose.project,com.docker.compose.service"
+    volumes:
+      - /home/hughboi/data/fastenhealth/db:/opt/fasten/db
+      - /home/hughboi/data/fastenhealth/cache:/opt/fasten/cache
+      - /home/hughboi/data/fastenhealth/certs:/opt/fasten/certs/shared
+      - ./config.yaml:/opt/fasten/config/config.yaml:ro
+    ports:
+      - "8061:8080"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.fastenhealth.entrypoints=http"
+      - "traefik.http.routers.fastenhealth.rule=Host(`fastenhealth.hughboi.cc`)"
+      - "traefik.http.middlewares.fastenhealth-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.fastenhealth.middlewares=fastenhealth-https-redirect"
+      - "traefik.http.routers.fastenhealth-secure.entrypoints=https"
+      - "traefik.http.routers.fastenhealth-secure.rule=Host(`fastenhealth.hughboi.cc`)"
+      - "traefik.http.routers.fastenhealth-secure.tls=true"
+      - "traefik.http.services.fastenhealth.loadbalancer.server.port=8080"
+      - "traefik.docker.network=proxy"
+    networks:
+      - proxy
+
+networks:
+  proxy:
+    external: true

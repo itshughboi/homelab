@@ -1,0 +1,288 @@
+---
+# Log in to Proxmox VE with Pocket ID (realm "Pocket") on both installations: pve-srv-1, and the
+# mini-PC cluster (pve-srv-2/3/4; a realm set on one member applies to the whole cluster, so the
+# play runs on pve-srv-2 for it). Replaces scripts/pve-sso.sh (2026-12-01).
+#
+# What it does, each step only where it is missing:
+#   1. Pocket ID: the OIDC client "Proxmox VE" that only the group "admin" may use, with every
+#      address a login can start from (https://pve-srv-N.hughboi.cc, with and without :8006).
+#   2. Each installation: the realm Pocket with that client's ID and secret. Both installations
+#      share one client, and a new secret makes the old one invalid, so a new secret is made only
+#      when a realm is missing or points at another client, or on request (-e rotate=true), and
+#      then goes to BOTH in the same run. If either installation cannot be reached, nothing is
+#      changed (any_errors_fatal). The secret goes from Pocket ID to the hosts through Ansible's
+#      memory and stdin: never logged, never on a command line, not in git.
+#   3. Each installation: the users and their roles in pve_users (who may log in, with what).
+#   4. After a new secret on both: the date on Athena (tasks/record-rotation.yaml, sso-proxmox), so
+#      the quarterly rotation in .gitea/workflows/scheduled.yaml needs no commit.
+# root@pam stays as it is: the emergency login for when Pocket ID is down.
+#
+# The Pocket ID API key comes from ansible/playbooks/proxmox/baseline-secrets.sops.yaml
+# (scripts/proxmox-secrets.sh), decrypted on the controller.
+#   cd ansible
+#   ansible-playbook playbooks/proxmox/sso/main.yaml --check     # what it would do
+#   ansible-playbook playbooks/proxmox/sso/main.yaml
+# Then open https://pve-srv-1.hughboi.cc (by name: a login started from an IP address is refused).
+- name: Pocket ID login for Proxmox VE
+  hosts: pve-srv-1:pve-srv-2
+  gather_facts: false
+  any_errors_fatal: true
+  # The Pocket ID steps run once for both installations (run_once): the client and its secret are
+  # shared, and a secret made twice would leave one installation with an invalid one. That needs
+  # the linear strategy, so it is set here rather than left to the default.
+  strategy: linear
+  vars:
+    pocket_url: https://pocket.hughboi.cc
+    pocket_group: admin
+    client_name: Proxmox VE
+    client_callbacks:
+      - https://pve-srv-1.hughboi.cc
+      - https://pve-srv-1.hughboi.cc:8006
+      - https://pve-srv-2.hughboi.cc
+      - https://pve-srv-2.hughboi.cc:8006
+      - https://pve-srv-3.hughboi.cc
+      - https://pve-srv-3.hughboi.cc:8006
+      - https://pve-srv-4.hughboi.cc
+      - https://pve-srv-4.hughboi.cc:8006
+    realm: Pocket
+    # Options a NEW realm gets; an existing realm only gets its client ID and secret updated.
+    realm_create_options: --username-claim username --autocreate 0
+    # Who may log in, with what role on which path. The user's other roles on that path are removed,
+    # so this list is the whole truth for these users (Hughboi@Pocket: full control, decided
+    # 2026-12-01; it also had PVEAdmin until then).
+    pve_users:
+      - {user: Hughboi@Pocket, path: /, role: Administrator}
+    rotate: false
+    baseline_secrets: "{{ playbook_dir }}/../baseline-secrets.sops.yaml"
+
+  tasks:
+    - name: The Pocket ID API key (SOPS, on the controller)  # noqa: run-once[task]
+      ansible.builtin.command: sops -d --extract '["pocket_id_api_key"]' {{ baseline_secrets | quote }}
+      delegate_to: localhost
+      run_once: true
+      register: api_key
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Request headers
+      ansible.builtin.set_fact:
+        api_headers: {X-API-KEY: "{{ api_key.stdout | trim }}"}
+      no_log: true
+
+    - name: The realm on this installation (no secret in this)
+      ansible.builtin.shell: pvesh get /access/domains/{{ realm }} --output-format json 2>/dev/null || echo '{}'
+      register: realm_r
+      changed_when: false
+      check_mode: false
+
+    - name: Pocket ID groups  # noqa: run-once[task]
+      ansible.builtin.uri:
+        url: "{{ pocket_url }}/api/user-groups"
+        headers: "{{ api_headers }}"
+        return_content: true
+      delegate_to: localhost
+      run_once: true
+      register: groups_r
+      check_mode: false
+
+    - name: Pocket ID clients  # noqa: run-once[task]
+      ansible.builtin.uri:
+        url: "{{ pocket_url }}/api/oidc/clients?pagination%5Blimit%5D=100"
+        headers: "{{ api_headers }}"
+        return_content: true
+      delegate_to: localhost
+      run_once: true
+      register: clients_r
+      check_mode: false
+
+    - name: Pick out the group and the client
+      ansible.builtin.set_fact:
+        group_id: "{{ ((groups_r.json.data if groups_r.json is mapping else groups_r.json) | selectattr('name', 'equalto', pocket_group) | map(attribute='id') | list | first) }}"
+        client: "{{ ((clients_r.json.data if clients_r.json is mapping else clients_r.json) | selectattr('name', 'equalto', client_name) | list + [{}]) | first }}"
+
+    - name: Create the client  # noqa: run-once[task]
+      ansible.builtin.uri:
+        url: "{{ pocket_url }}/api/oidc/clients"
+        method: POST
+        headers: "{{ api_headers }}"
+        body_format: json
+        body: {name: "{{ client_name }}", callbackURLs: "{{ client_callbacks }}", logoutCallbackURLs: [], isPublic: false, pkceEnabled: false}
+        status_code: [200, 201]
+        return_content: true
+      delegate_to: localhost
+      run_once: true
+      register: created
+      when: client.id is not defined
+
+    - name: The client's ID
+      ansible.builtin.set_fact:
+        client_id: "{{ client.id | default(created.json.id | default('')) }}"
+
+    - name: The client as Pocket ID has it  # noqa: run-once[task]
+      ansible.builtin.uri:
+        url: "{{ pocket_url }}/api/oidc/clients/{{ client_id }}"
+        headers: "{{ api_headers }}"
+        return_content: true
+      delegate_to: localhost
+      run_once: true
+      register: client_r
+      check_mode: false
+      when: client_id | length > 0
+
+    - name: Every login address is on the client's callback list  # noqa: run-once[task]
+      ansible.builtin.uri:
+        url: "{{ pocket_url }}/api/oidc/clients/{{ client_id }}"
+        method: PUT
+        headers: "{{ api_headers }}"
+        body_format: json
+        body:
+          name: "{{ client_r.json.name }}"
+          callbackURLs: "{{ (client_r.json.callbackURLs | default([], true)) + (client_callbacks | difference(client_r.json.callbackURLs | default([], true))) }}"
+          logoutCallbackURLs: "{{ client_r.json.logoutCallbackURLs | default([], true) }}"
+          isPublic: "{{ client_r.json.isPublic | default(false) }}"
+          pkceEnabled: "{{ client_r.json.pkceEnabled | default(false) }}"
+        status_code: [200, 201, 204]
+      delegate_to: localhost
+      run_once: true
+      changed_when: true
+      when: client_r.json is defined and (client_callbacks | difference(client_r.json.callbackURLs | default([], true)) | length) > 0
+
+    - name: Only the group may use the client  # noqa: run-once[task]
+      ansible.builtin.uri:
+        url: "{{ pocket_url }}/api/oidc/clients/{{ client_id }}/allowed-user-groups"
+        method: PUT
+        headers: "{{ api_headers }}"
+        body_format: json
+        body: {userGroupIds: ["{{ group_id }}"]}
+        status_code: [200, 201, 204]
+      delegate_to: localhost
+      run_once: true
+      changed_when: false
+      when: client_id | length > 0
+
+    - name: Does this installation's realm use the client?
+      ansible.builtin.set_fact:
+        realm_ok: "{{ (realm_r.stdout | from_json).get('client-id', '') == client_id and client_id | length > 0 }}"
+        realm_exists: "{{ (realm_r.stdout | from_json).get('type', '') == 'openid' }}"
+
+    - name: Is a new secret needed (for both)?
+      ansible.builtin.set_fact:
+        need_secret: "{{ (rotate | bool) or (ansible_play_hosts | map('extract', hostvars, 'realm_ok') | map('bool') | reject | list | length) > 0 }}"
+
+    - name: New client secret (once, for both installations)  # noqa: run-once[task]
+      ansible.builtin.uri:
+        url: "{{ pocket_url }}/api/oidc/clients/{{ client_id }}/secret"
+        method: POST
+        headers: "{{ api_headers }}"
+        status_code: [200, 201]
+        return_content: true
+      delegate_to: localhost
+      run_once: true
+      register: secret_r
+      no_log: true
+      when: need_secret | bool
+
+    # ID and secret arrive on stdin and are read into variables on the host.
+    - name: Create or update the realm with the new secret
+      ansible.builtin.shell: |
+        set -euo pipefail
+        read -r id; read -r key
+        if {{ (realm_exists | bool) | ternary('true', 'false') }}; then
+          pveum realm modify {{ realm }} --client-id "$id" --client-key "$key"
+        else
+          pveum realm add {{ realm }} --type openid --issuer-url {{ pocket_url }} --client-id "$id" --client-key "$key" {{ realm_create_options }}
+        fi
+      args:
+        executable: /bin/bash
+        stdin: "{{ client_id }}\n{{ secret_r.json.secret }}"
+      changed_when: true
+      no_log: true
+      when: need_secret | bool
+
+    - name: Users
+      ansible.builtin.command: pveum user list --output-format json
+      register: users_r
+      changed_when: false
+      check_mode: false
+
+    - name: Add the missing users
+      ansible.builtin.command: pveum user add {{ item.user }} --comment "Pocket ID login (ansible/playbooks/proxmox/sso)"
+      loop: "{{ pve_users }}"
+      loop_control:
+        label: "{{ item.user }}"
+      changed_when: true
+      when: item.user not in (users_r.stdout | from_json | map(attribute='userid') | list)
+
+    - name: Permissions
+      ansible.builtin.command: pveum acl list --output-format json
+      register: acls_r
+      changed_when: false
+      check_mode: false
+
+    # Check mode skips the commands below, so a preview would only say "skipping". This says what
+    # they would do.
+    - name: What the user and role steps would change (preview)
+      ansible.builtin.debug:
+        msg: >-
+          {% set out = [] %}
+          {% for u in pve_users %}
+          {% if u.user not in (users_r.stdout | from_json | map(attribute='userid') | list) %}{% set _ = out.append('add user ' ~ u.user) %}{% endif %}
+          {% set mine = acls_r.stdout | from_json | selectattr('ugid', 'equalto', u.user) | selectattr('path', 'equalto', u.path) | map(attribute='roleid') | list %}
+          {% if u.role not in mine %}{% set _ = out.append('give ' ~ u.user ~ ' ' ~ u.role ~ ' on ' ~ u.path) %}{% endif %}
+          {% for r in mine if r != u.role %}{% set _ = out.append('remove ' ~ r ~ ' from ' ~ u.user ~ ' on ' ~ u.path) %}{% endfor %}
+          {% endfor %}
+          {{ out if out else 'nothing to change' }}
+      when: ansible_check_mode
+
+    - name: Give each user its role
+      ansible.builtin.command: pveum acl modify {{ item.path }} --users {{ item.user }} --roles {{ item.role }}
+      loop: "{{ pve_users }}"
+      loop_control:
+        label: "{{ item.user }}: {{ item.role }} on {{ item.path }}"
+      changed_when: true
+      when: >-
+        acls_r.stdout | from_json | selectattr('ugid', 'equalto', item.user) | selectattr('path', 'equalto', item.path)
+        | selectattr('roleid', 'equalto', item.role) | list | length == 0
+
+    # Every ACL entry of a listed user, minus the one role pve_users gives it on that path. An entry
+    # on a path pve_users does not mention for that user is left alone.
+    - name: Remove the roles a listed user has on its path besides the one in pve_users
+      ansible.builtin.command: pveum acl delete {{ item.path }} --users {{ item.ugid }} --roles {{ item.roleid }}
+      loop: "{{ acls_r.stdout | from_json | selectattr('ugid', 'in', pve_users | map(attribute='user') | list) | list }}"
+      loop_control:
+        label: "{{ item.ugid }}: {{ item.roleid }} on {{ item.path }}"
+      changed_when: true
+      when: >-
+        item.roleid != (pve_users | selectattr('user', 'equalto', item.ugid) | selectattr('path', 'equalto', item.path)
+        | map(attribute='role') | first | default(item.roleid))
+
+    - name: The realm answers with the client (a login address from Pocket ID)
+      ansible.builtin.command: >-
+        pvesh create /access/openid/auth-url --realm {{ realm }}
+        --redirect-url https://{{ inventory_hostname }}.hughboi.cc:8006 --output-format json
+      register: auth_url
+      changed_when: false
+      check_mode: false
+      failed_when: "'pocket.hughboi.cc' not in auth_url.stdout or ('client_id=' ~ client_id) not in auth_url.stdout"
+      when: not ansible_check_mode or realm_ok | bool
+
+    - name: Done
+      ansible.builtin.debug:
+        msg: "realm {{ realm }}: {{ 'new secret set' if need_secret | bool else 'already uses client ' ~ client_id }}. Log in at https://{{ inventory_hostname }}.hughboi.cc"
+
+    # Set only here, after the realm answered with the client.
+    - name: The new secret is in use here
+      ansible.builtin.set_fact:
+        rotated_ok: "{{ need_secret | bool and not ansible_check_mode }}"
+
+- name: Record the rotation (docs/5-security/rotation.tsv, sso-proxmox)
+  hosts: mgmt
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Date on Athena, if both installations have the new secret
+      ansible.builtin.include_tasks: ../tasks/record-rotation.yaml
+      vars:
+        rotation_secret: sso-proxmox
+        rotation_done: "{{ (hostvars['pve-srv-1'].rotated_ok | default(false) | bool) and (hostvars['pve-srv-2'].rotated_ok | default(false) | bool) }}"

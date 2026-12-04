@@ -1,0 +1,114 @@
+# Uptime checks, run by the central blackbox exporter on dock-prod (outside the cluster, so they still
+# work when Talos is down). Grafana: Uptime dashboard. Alerts: prometheus/rules/uptime.yaml.
+#
+# Add a check = add an entry:
+#   - targets: [https://example.hughboi.cc]
+#     labels: {name: Example, group: Applications, module: http_2xx}
+# Modules: blackbox/blackbox.yaml (http_2xx, http_2xx_insecure, tcp_connect, icmp, dns_authoritative,
+# dns_resolve, dns_encrypted). Prometheus re-reads this file every 5 minutes; no restart needed.
+# Ported from the Talos ScrapeConfig (platform/monitoring/uptime.yaml) on 2026-10-22. The "Talos apps"
+# group checks the cluster's apps from outside it: that's what you'd see as a user.
+# The Proxmox web UIs, by name and over HTTPS (not just "is the port open"): the check fails if
+# the certificate is invalid, and its expiry date is recorded, so TLSCertificateExpiring covers
+# the hosts' Let's Encrypt certificates (Proxmox renews them itself; ansible/playbooks/proxmox/certificates
+# sets them up; the mini PCs got theirs on 2026-11-28). Let's Encrypt sends no expiry mail any more: this is the warning.
+- targets: ['https://pve-srv-1.hughboi.cc:8006']
+  labels: {name: Hades (pve-srv-1), group: Servers, module: http_2xx}
+- targets: ['https://pve-srv-2.hughboi.cc:8006']
+  labels: {name: pve-srv-2, group: Servers, module: http_2xx}
+- targets: ['https://pve-srv-3.hughboi.cc:8006']
+  labels: {name: pve-srv-3, group: Servers, module: http_2xx}
+- targets: ['https://pve-srv-4.hughboi.cc:8006']
+  labels: {name: pve-srv-4, group: Servers, module: http_2xx}
+# PBS the same way since 2026-11-30 (its own Let's Encrypt certificate, ansible/playbooks/backup/
+# pbs-certificate; 443 is forwarded to 8007 on the host): by name, so the certificate is checked.
+- targets: ['https://pbs.hughboi.cc:8007']
+  labels: {name: PBS, group: Servers, module: http_2xx}
+- targets: [10.10.10.10]
+  labels: {name: dock-prod, group: Servers, module: icmp}
+- targets: [10.10.10.8]
+  labels: {name: Athena, group: Servers, module: icmp}
+- targets: [10.10.10.5]
+  labels: {name: TrueNAS, group: Servers, module: icmp}
+# The subnet router: all remote access runs through it. Checked on SSH because that is the one
+# port the firewall lets Management reach on the Tailscale network (no rule to add).
+- targets: ['10.10.80.10:22']
+  labels: {name: Tailscale gateway, group: Servers, module: tcp_connect}
+- targets: ['10.10.10.8:53']
+  labels: {name: bind9 zone (hughboi.cc), group: DNS, module: dns_authoritative}
+- targets: ['10.10.10.8:53']
+  labels: {name: bind9 recursion, group: DNS, module: dns_resolve}
+- targets: ['10.10.10.10:53']
+  labels: {name: AdGuard, group: DNS, module: dns_resolve}
+- targets: ['10.10.10.10:5335']
+  labels: {name: Unbound, group: DNS, module: dns_resolve}
+- targets: ['10.10.10.8:53']
+  labels: {name: bind9 egress encrypted, group: DNS, module: dns_encrypted}
+- targets: ['10.10.10.10:53']
+  labels: {name: AdGuard egress encrypted, group: DNS, module: dns_encrypted}
+- targets: ['https://adguard.hughboi.cc']
+  labels: {name: AdGuard, group: Applications, module: http_2xx}
+- targets: ['https://gitea.hughboi.cc']
+  labels: {name: Gitea, group: Applications, module: http_2xx}
+- targets: ['https://grafana.hughboi.cc']
+  labels: {name: Grafana, group: Applications, module: http_2xx}
+- targets: ['https://home.hughboi.cc']
+  labels: {name: Homepage, group: Applications, module: http_2xx}
+- targets: ['https://immich.hughboi.cc']
+  labels: {name: Immich, group: Applications, module: http_2xx}
+- targets: ['https://eros.hughboi.cc']
+  labels: {name: Immich (Eros), group: Applications, module: http_2xx}
+- targets: ['https://hoarder.hughboi.cc']
+  labels: {name: Hoarder, group: Applications, module: http_2xx}
+- targets: ['https://paperless.hughboi.cc']
+  labels: {name: Paperless-ngx, group: Applications, module: http_2xx}
+- targets: ['https://yt.hughboi.cc']
+  labels: {name: Tube Archivist, group: Applications, module: http_2xx}
+- targets: ['https://ntfy.hughboi.cc']
+  labels: {name: ntfy, group: Applications, module: http_2xx}
+- targets: ['https://pocket.hughboi.cc']
+  labels: {name: Pocket ID, group: Applications, module: http_2xx}
+- targets: ['https://search.hughboi.cc']
+  labels: {name: SearXNG, group: Applications, module: http_2xx}
+- targets: ['https://syncthing.hughboi.cc']
+  labels: {name: Syncthing, group: Applications, module: http_2xx}
+- targets: ['https://traefik.hughboi.cc']
+  labels: {name: Traefik, group: Applications, module: http_401}   # basic auth: 401 = up and protected
+- targets: ['https://vaultwarden.hughboi.cc']
+  labels: {name: Vaultwarden, group: Applications, module: http_2xx}
+- targets: ['https://argocd.talos.hughboi.cc']
+  labels: {name: Argo CD, group: Talos platform, module: http_2xx_insecure}
+- targets: ['https://grafana.talos.hughboi.cc']
+  labels: {name: Grafana, group: Talos platform, module: http_2xx_insecure}
+- targets: ['https://prometheus.talos.hughboi.cc']
+  labels: {name: Prometheus, group: Talos platform, module: http_2xx_insecure}
+- targets: ['https://longhorn.talos.hughboi.cc']
+  labels: {name: Longhorn, group: Talos platform, module: http_2xx_insecure}
+- targets: ['https://headlamp.talos.hughboi.cc']
+  labels: {name: Headlamp, group: Talos platform, module: http_2xx_insecure}
+- targets: ['https://hubble.talos.hughboi.cc']
+  labels: {name: Hubble, group: Talos platform, module: http_2xx_insecure}
+- targets: ['https://home.talos.hughboi.cc']
+  labels: {name: Homepage, group: Talos platform, module: http_2xx_insecure}
+- targets: ['https://adguard.talos.hughboi.cc']
+  labels: {name: AdGuard, group: Talos apps, module: http_2xx_insecure}
+- targets: ['https://bookkeeping.talos.hughboi.cc']
+  labels: {name: ezBookkeeping, group: Talos apps, module: http_2xx_insecure}
+- targets: ['https://fastenhealth.talos.hughboi.cc']
+  labels: {name: Fasten Health, group: Talos apps, module: http_2xx_insecure}
+- targets: ['https://freshrss.talos.hughboi.cc']
+  labels: {name: FreshRSS, group: Talos apps, module: http_2xx_insecure}
+- targets: ['https://mealie.talos.hughboi.cc']
+  labels: {name: Mealie, group: Talos apps, module: http_2xx_insecure}
+- targets: ['https://hoarder.talos.hughboi.cc']
+  labels: {name: Hoarder, group: Talos apps, module: http_2xx_insecure}
+- targets: ['https://paperless.talos.hughboi.cc']
+  labels: {name: Paperless-ngx, group: Talos apps, module: http_2xx_insecure}
+- targets: ['https://yt.talos.hughboi.cc']
+  labels: {name: Tube Archivist, group: Talos apps, module: http_2xx_insecure}
+- targets: ['https://romm.talos.hughboi.cc']
+  labels: {name: RomM, group: Talos apps, module: http_2xx_insecure}
+- targets: ['https://search.talos.hughboi.cc']
+  labels: {name: SearXNG, group: Talos apps, module: http_2xx_insecure}
+- targets: ['https://syncthing.talos.hughboi.cc']
+  labels: {name: Syncthing, group: Talos apps, module: http_2xx_insecure}

@@ -1,0 +1,125 @@
+---
+# Heat on the Proxmox hosts: two small, reversible settings.
+#
+#   ansible-playbook playbooks/proxmox/thermal/main.yaml -l pve-srv-4 --check     # what would change
+#   ansible-playbook playbooks/proxmox/thermal/main.yaml -l pve-srv-4             # one host first
+#   ansible-playbook playbooks/proxmox/thermal/main.yaml                          # all
+#
+# 1. CPU boost off on the hosts in cpu_boost_off_hosts (the mini PCs, and pve-srv-1 since 2026-11-24:
+#    it stays a server for now and idled around 82 C with boost on). Boost lets cores run above their base
+#    frequency for short bursts, which is where most of the extra heat under load comes from. Off
+#    costs some peak speed and nothing else. It does NOT fix a hot idle: 80+ degrees with no load is
+#    a cooling problem (fan, dust, paste). Applied now and at every boot by cpu-boost-off.service.
+#    Undo: remove the host from cpu_boost_off_hosts and run again (the unit is removed, boost back on).
+# 2. The drivetemp kernel module on every host, so SATA drives report their temperature like NVMe
+#    drives do (pve-srv-4 has two SATA SSDs and showed no drive temperature at all). Harmless on
+#    hosts without SATA drives.
+#
+# Ends with a report per host: CPU driver, boost state, and every temperature sensor.
+
+- name: Thermal settings on the Proxmox hosts
+  hosts: proxmox
+  gather_facts: false
+  vars:
+    cpu_boost_off_hosts: [pve-srv-1, pve-srv-2, pve-srv-3, pve-srv-4]
+    boost_off: "{{ inventory_hostname in cpu_boost_off_hosts }}"
+  tasks:
+    - name: drivetemp loads at boot
+      ansible.builtin.copy:
+        dest: /etc/modules-load.d/drivetemp.conf
+        mode: "0644"
+        content: |
+          # Managed by ansible/playbooks/proxmox/thermal: SATA drive temperatures in hwmon
+          drivetemp
+
+    - name: drivetemp is loaded now
+      community.general.modprobe:
+        name: drivetemp
+        state: present
+
+    - name: The script that switches boost
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/cpu-boost
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          # Managed by ansible/playbooks/proxmox/thermal. Usage: cpu-boost on|off|status
+          # Where the switch is depends on the CPU driver: acpi-cpufreq has one global file,
+          # amd-pstate has one per core (and, on some kernels, a global one). intel_pstate has one
+          # global file that works the other way round: no_turbo=1 means boost off.
+          v=1; [ "$1" = off ] && v=0
+          nt=/sys/devices/system/cpu/intel_pstate/no_turbo
+          files=$(ls /sys/devices/system/cpu/cpufreq/boost /sys/devices/system/cpu/amd_pstate/cpb_boost \
+                     /sys/devices/system/cpu/cpu*/cpufreq/boost 2>/dev/null)
+          if [ "$1" = status ]; then
+            [ -n "$files" ] || [ -f "$nt" ] || { echo "no boost switch on this CPU"; exit 0; }
+            [ -f "$nt" ] && { [ "$(cat "$nt")" = 1 ] && echo "off (intel_pstate)" || echo "on (intel_pstate)"; }
+            [ -n "$files" ] && for f in $files; do cat "$f"; done | sort | uniq -c | awk '{print ($2==1?"on":"off")" in "$1" place(s)"}'
+            exit 0
+          fi
+          [ -n "$files" ] || [ -f "$nt" ] || { echo "no boost switch on this CPU"; exit 0; }
+          [ -f "$nt" ] && { echo $((1 - v)) > "$nt" 2>/dev/null || true; }
+          for f in $files; do echo "$v" > "$f" 2>/dev/null || true; done
+          exec "$0" status
+
+    - name: Boost off at every boot
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/cpu-boost-off.service
+        mode: "0644"
+        content: |
+          # Managed by ansible/playbooks/proxmox/thermal
+          [Unit]
+          Description=CPU boost off (heat)
+          After=multi-user.target
+
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/usr/local/sbin/cpu-boost off
+          ExecStop=/usr/local/sbin/cpu-boost on
+
+          [Install]
+          WantedBy=multi-user.target
+      when: boost_off | bool
+
+    - name: Boost off now, and enabled for the next boot
+      ansible.builtin.systemd_service:
+        name: cpu-boost-off.service
+        state: started
+        enabled: true
+        daemon_reload: true
+      when: boost_off | bool
+
+    - name: Hosts not in the list - is the unit there?
+      ansible.builtin.stat:
+        path: /etc/systemd/system/cpu-boost-off.service
+      register: unit
+      when: not (boost_off | bool)
+
+    - name: Hosts not in the list - stop it (boost back on) and remove it
+      ansible.builtin.shell:
+        cmd: |
+          systemctl disable --now cpu-boost-off.service
+          rm -f /etc/systemd/system/cpu-boost-off.service
+          systemctl daemon-reload
+        executable: /bin/bash
+      when: not (boost_off | bool) and unit.stat.exists
+      changed_when: true
+
+    - name: Report
+      ansible.builtin.shell:
+        cmd: |
+          echo "driver: $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_driver 2>/dev/null || echo unknown)   boost: $(/usr/local/sbin/cpu-boost status | tr '\n' ' ')"
+          for h in /sys/class/hwmon/hwmon*; do
+            n=$(cat "$h/name"); t=$(cat "$h"/temp*_input 2>/dev/null | sort -n | tail -1)
+            [ -n "$t" ] && echo "  $n: $((t / 1000)) C (hottest sensor)"
+          done
+        executable: /bin/bash
+      register: report
+      changed_when: false
+      check_mode: false
+      failed_when: false
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: "{{ report.stdout_lines }}"

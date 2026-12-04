@@ -1,0 +1,51 @@
+---
+# Firmware updates (fwupd) off on the Ubuntu VMs. A VM has no firmware fwupd can update ("0 local
+# devices supported" on dock-prod, "No devices are updatable" on Athena), but Ubuntu still runs
+# fwupd-refresh.timer about twice an hour to download LVFS metadata from the internet. When that
+# download times out (6 of ~168 runs in a week on each VM) the oneshot unit is left "failed", and
+# the Talos Prometheus raises NodeSystemdServiceFailed (2026-10-21 12:14).
+#
+#   ansible-playbook playbooks/ubuntu/vm-fwupd-off/main.yaml            # dock-prod + athena
+#   add --check --diff first to preview
+#
+# Physical hosts (Proxmox) keep fwupd: their firmware is real. Undo on a VM:
+#   systemctl unmask fwupd-refresh.timer fwupd.service && systemctl enable --now fwupd-refresh.timer
+
+- name: Turn off firmware update checks on VMs
+  hosts: docker
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Stop and mask the refresh timer, its service and the daemon
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+        masked: true
+      loop:
+        - fwupd-refresh.timer
+        - fwupd-refresh.service
+        - fwupd.service
+
+    # Masking a running timer leaves the timer itself "failed" too, so clear all three
+    - name: Clear the leftover failed state (so the alert resolves now)
+      ansible.builtin.command: systemctl reset-failed fwupd-refresh.timer fwupd-refresh.service fwupd.service
+      register: reset
+      changed_when: false
+      failed_when: false
+
+    - name: Check - nothing fwupd is failed or scheduled
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          systemctl --failed --no-legend | grep -i fwupd && exit 1
+          [ "$(systemctl is-enabled fwupd-refresh.timer || true)" = masked ] || { echo "timer not masked"; exit 1; }
+          [ "$(systemctl is-active fwupd-refresh.timer || true)" != active ] || { echo "timer still active"; exit 1; }
+          echo "ok: fwupd-refresh.timer masked and inactive, nothing fwupd failed"
+        executable: /bin/bash
+      register: fw_check
+      changed_when: false
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: "{{ fw_check.stdout }}"

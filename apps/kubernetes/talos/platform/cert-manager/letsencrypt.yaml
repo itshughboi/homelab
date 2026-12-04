@@ -1,0 +1,43 @@
+# Let's Encrypt via Cloudflare DNS-01 (same as production's k3s/Docker setup). The token is the
+# cloudflare-token-secret Secret (cert-manager namespace), SOPS-encrypted in
+# platform/cloudflare-token-secret.sops.yaml (listed in platform/ksops.yaml). Create/rotate it with:
+#   apps/kubernetes/talos/secret.sh put platform cert-manager cloudflare-token-secret cloudflare-token
+# Token: Zone/DNS/Edit + Zone/Zone/Read on hughboi.cc only (its own token, not production's).
+# Use letsencrypt-staging to test changes (untrusted certs, generous rate limits).
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-staging
+spec:
+  acme:
+    server: https://acme-staging-v02.api.letsencrypt.org/directory
+    email: claude@hughboi.cc
+    privateKeySecretRef:
+      name: letsencrypt-staging
+    solvers:
+      - dns01:
+          cloudflare:
+            apiTokenSecretRef:
+              name: cloudflare-token-secret
+              key: cloudflare-token
+        selector:
+          dnsZones: ["hughboi.cc"]
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-production
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    email: claude@hughboi.cc
+    privateKeySecretRef:
+      name: letsencrypt-production
+    solvers:
+      - dns01:
+          cloudflare:
+            apiTokenSecretRef:
+              name: cloudflare-token-secret
+              key: cloudflare-token
+        selector:
+          dnsZones: ["hughboi.cc"]

@@ -1,0 +1,116 @@
+---
+services:
+  gitea:
+    container_name: gitea
+    image: gitea/gitea:1.26
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        tag: "{{.Name}}"
+        labels: "com.docker.compose.project,com.docker.compose.service"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - USER_UID=1000
+      - USER_GID=1000
+      - GITEA__database__DB_TYPE=postgres
+      - GITEA__database__HOST=postgres:5432
+      - GITEA__database__NAME=${POSTGRES_DB}
+      - GITEA__database__USER=${POSTGRES_USER}
+      - GITEA__database__PASSWD=${POSTGRES_PASSWORD}
+      # Webhooks may go to the internet (Gitea's default) and to the Talos cluster (VLAN 30): Argo CD's
+      # push webhook (argocd.talos.hughboi.cc -> 10.10.30.71). Gitea blocks private addresses otherwise.
+      - GITEA__webhook__ALLOWED_HOST_LIST=external,10.10.30.0/24
+    volumes:
+      - /home/hughboi/data/gitea:/data
+      - /etc/timezone:/etc/timezone:ro
+      - /etc/localtime:/etc/localtime:ro
+    ports:
+      - "222:22"   # Git SSH — required for git push over SSH
+      - "3000:3000"   # HTTP — Traefik on dock-prod routes here by static IP (see traefik/data/config.yaml)
+    networks:
+      - gitea
+
+  postgres:
+    container_name: gitea-postgres
+    image: postgres:16-alpine
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 300
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        tag: "{{.Name}}"
+        labels: "com.docker.compose.project,com.docker.compose.service"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "${POSTGRES_USER}", "-d", "${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    environment:
+      - POSTGRES_DB=${POSTGRES_DB}
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+    volumes:
+      - db:/var/lib/postgresql/data
+    networks:
+      - gitea
+
+  runner:
+    container_name: gitea-runner
+    image: docker.io/gitea/act_runner:0.4.0
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        tag: "{{.Name}}"
+        labels: "com.docker.compose.project,com.docker.compose.service"
+    depends_on:
+      gitea:
+        condition: service_started
+    environment:
+      - CONFIG_FILE=/config.yml
+      # Same-host routing gap: gitea.hughboi.cc resolves to Athena itself, but nothing
+      # listens on 443 here — only dock-prod's Traefik terminates TLS for that hostname.
+      # Reach Gitea over the Docker network by service name instead (both containers
+      # share the 'gitea' network), skipping the public hostname/TLS hop entirely.
+      - GITEA_INSTANCE_URL=http://gitea:3000
+      - GITEA_RUNNER_REGISTRATION_TOKEN=${REGISTRATION_TOKEN}
+      - GITEA_RUNNER_NAME=Hermes
+    volumes:
+      - ./config.yaml:/config.yml   # config.yaml in git; the runner is told CONFIG_FILE=/config.yml above
+      - /home/hughboi/data/gitea/runner:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - gitea
+
+
+volumes:
+  db:
+    name: gitea_db
+
+networks:
+  # NOT internal — `internal: true` blocks more than internet egress, it also
+  # suppresses the NAT/port-forwarding rules that make `ports:` publishing work
+  # on any service attached to it (learned the hard way: gitea's 3000/22 ports
+  # never bound to the host with internal: true set here). The `ports:` list
+  # under the gitea service is what actually limits its host-facing surface —
+  # postgres has no ports: entry, so it's unreachable from outside regardless.
+  gitea:
+    # Pinned to the name Compose already gave it (<project>_<network>), so nothing is recreated
+    # and the runner's config.yaml can name it reliably whatever directory compose runs from.
+    name: gitea_gitea

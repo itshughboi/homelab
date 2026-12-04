@@ -1,0 +1,67 @@
+acl "tailscale" {
+    100.64.0.0/10;  // Covers full Tailnet
+};
+
+// Docker networks on Athena itself. Containers here reach BIND from their Docker address (no NAT
+// on the same host): the Gitea runner's CI jobs (172.18.x) and Alloy (172.20.x, found 2026-11-27:
+// it was refused, could not look up loki.hughboi.cc and dropped its logs). Docker picks these
+// subnets from 172.17-172.31, so the whole block is allowed; no VLAN uses 172.x, and nothing
+// outside Athena can arrive from it.
+acl "athena-docker" {
+    172.16.0.0/12;
+};
+acl "home-vlans" {
+    10.10.10.0/24;   // Management
+    10.10.20.0/24;   // OOB
+    10.10.30.0/24;   // Talos
+    10.10.80.0/24;   // Tailscale subnet router
+    10.10.81.0/24;   // WireGuard (paused)
+};
+
+// Root trust anchors, explicit: the 2023 bind9 image only has KSK-2017 built in, and the root zone
+// has been signed with KSK-2024 since 2026-10-11 - a lost managed-keys.bind would
+// fail every DNSSEC validation. initial-key = RFC 5011-managed, so future rollovers are followed.
+trust-anchors {
+    . initial-key 257 3 8 "AwEAAaz/tAm8yTn4Mfeh5eyI96WSVexTBAvkMgJzkKTOiW1vkIbzxeF3+/4RgWOq7HrxRixHlFlExOLAJr5emLvN7SWXgnLh4+B5xQlNVz8Og8kvArMtNROxVQuCaSnIDdD5LKyWbRd2n9WGe2R8PzgCmr3EgVLrjyBxWezF0jLHwVN8efS3rCj/EWgvIWgb9tarpVUDK/b58Da+sqqls3eNbuv7pr+eoZG+SrDK6nWeL3c6H5Apxz7LjVc1uTIdsIXxuOLYA4/ilBmSVIzuDWfdRUfhHdY6+cn8HFRm+2hM8AnXGXws9555KrUB5qihylGa8subX2Nn6UwNR1AkUTV74bU=";  // KSK keytag 20326, DS verified against IANA root-anchors.xml
+    . initial-key 257 3 8 "AwEAAa96jeuknZlaeSrvyAJj6ZHv28hhOKkx3rLGXVaC6rXTsDc449/cidltpkyGwCJNnOAlFNKF2jBosZBU5eeHspaQWOmOElZsjICMQMC3aeHbGiShvZsx4wMYSjH8e7Vrhbu6irwCzVBApESjbUdpWWmEnhathWu1jo+siFUiRAAxm9qyJNg/wOZqqzL/dL/q8PkcRU5oUKEpUge71M3ej2/7CPqpdVwuMoTvoB+ZOT4YeGyxMvHmbrxlFzGOHOijtzN+u1TQNatX2XBuzZNQ1K+s2CXkPIZo7s6JgZyvaBevYtxPvYLw4z9mR7K2vaF18UYH9Z9GNUUeayffKC73PYc=";  // KSK keytag 38696, DS verified against IANA root-anchors.xml
+};
+
+// Metrics for the bind-exporter container (compose.yaml). Loopback only: both containers use
+// the host network, so nothing off-box can reach the raw statistics.
+statistics-channels {
+    inet 127.0.0.1 port 8053 allow { 127.0.0.1; };
+};
+
+options {
+    directory "/etc/bind";
+
+allow-query {            // If not on this list, Bind will **refuse** the query
+        tailscale;
+        home-vlans;
+        athena-docker;
+    };
+
+    recursion yes;       // answers recursive queries (allow-recursion) by forwarding, see below
+    allow-recursion { home-vlans; tailscale; athena-docker; };
+    // Zone transfers (AXFR) only with the TSIG key (ExternalDNS, Terraform). Without this, anyone
+    // allowed to query could download every internal name and IP.
+    allow-transfer { key "tsig-key"; };
+    dnssec-validation yes;      // with the explicit trust-anchors above ('auto' = stale built-in key)
+
+    // Outside names: forward only, never walk the tree ourselves (plain text to every root, TLD and
+    // authoritative server). First the Unbound sidecar on this host (unbound.conf, 127.0.0.1:5335),
+    // then dock-prod's Unbound: both forward to Quad9 over DNS-over-TLS on reused connections.
+    // DNSSEC is still validated here. Not BIND's own DoT: it opens a TLS session per query, 345 ms
+    // per cold lookup vs 151 ms through Unbound (measured 2026-10-20). docs/1-networking/DNS-Design.md
+    forwarders {
+        127.0.0.1 port 5335;
+        10.10.10.10 port 5335;
+    };
+    forward only;
+
+    // Log every query (client, name, type): stderr -> Loki -> Grafana "DNS" dashboard, kept 7 days
+    // (it's browsing history). Pause it: docker exec bind9 rndc querylog off
+    querylog yes;
+    listen-on { any; };          // Listen on all available interfaces (IPv4)
+    listen-on-v6 { any; };       // Listen on all available interfaces (IPv6)
+};

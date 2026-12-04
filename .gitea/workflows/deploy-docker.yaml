@@ -1,0 +1,43 @@
+name: Deploy Docker services (manual re-run)
+
+# Normal deploys run INSIDE the CI workflow (.gitea/workflows/ci.yaml, job deploy-docker), after
+# every check passed for the merged commit. This workflow only exists to re-run a deploy by hand
+# (Actions -> "Deploy Docker services (manual re-run)" -> Run workflow), e.g. after a failed run:
+# give the commit range, e.g. before = the previous main, after = main.
+on:
+  workflow_dispatch:
+    inputs:
+      before:
+        description: "Deploy changes after this commit (sha)"
+        required: true
+      after:
+        description: "Up to this commit (sha or main)"
+        required: true
+        default: main
+
+jobs:
+  deploy:
+    name: Deploy changed services
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # needs the "before" commit to diff against
+
+      - name: Deploy each changed service via Semaphore
+        env:
+          # Athena's Semaphore directly (see the deploy-docker job in ci.yaml for why). Not a secret.
+          SEMAPHORE_URL: http://10.10.10.8:3001
+          SEMAPHORE_API_TOKEN: ${{ secrets.SEMAPHORE_API_TOKEN }}
+        run: bash scripts/deploy-on-merge.sh "${{ inputs.before }}" "$(git rev-parse '${{ inputs.after }}')"
+
+      - name: Ping ntfy if the deploy failed
+        if: failure()
+        run: |
+          curl -sf \
+            -H "Title: Deploy failed: ${GITHUB_REPOSITORY} (${GITHUB_SHA::8})" \
+            -H "Priority: high" \
+            -H "Tags: rotating_light" \
+            -H "Click: https://gitea.hughboi.cc/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_NUMBER}" \
+            -d "Manual deploy of ${GITHUB_SHA::8} failed. Tap to open the run." \
+            https://ntfy.hughboi.cc/ci

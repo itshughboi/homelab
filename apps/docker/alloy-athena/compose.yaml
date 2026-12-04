@@ -1,0 +1,80 @@
+---
+# Alloy on Athena: collects the container logs of this host (bind9, gitea, semaphore, ...) and
+# pushes them to Loki on dock-prod. It is the only way logs leave this host (the Docker Loki
+# plugin is retired): if it is down, or BIND9 refuses its lookups, logs are dropped. Config: config.alloy.
+# Also cAdvisor: the per-container numbers of this host for Prometheus on dock-prod. The folder
+# keeps its name; it is Athena's monitoring agents.
+services:
+  alloy:
+    container_name: alloy
+    image: grafana/alloy:v1.18.1        # keep in step with apps/docker/promgraftail
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        tag: "{{.Name}}"
+        labels: "com.docker.compose.project,com.docker.compose.service"
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./config.alloy:/etc/alloy/config.alloy:ro
+      - alloy_data:/var/lib/alloy/data
+      # Read-only log files of json-file containers; the Docker socket is NOT mounted.
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+    ports:
+      # Metrics for Prometheus on dock-prod (job "alloy", alerts LogShipperDown / LogsDropped).
+      # Also serves Alloy's read-only status page. Management network only.
+      - "10.10.10.8:12345:12345"
+    dns:
+      - 10.10.10.8   # BIND only (docs/1-networking/DNS-Design.md)
+
+  # Per-container CPU, memory, network and disk of this host (dashboard "Docker containers",
+  # alerts in promgraftail/prometheus/rules/containers.yaml). Same image and settings as the one on
+  # dock-prod (apps/docker/promgraftail/compose.yaml): keep the two in step. Privileged and
+  # read-only on the host; it takes no input from anything but the scrape.
+  cadvisor:
+    container_name: cadvisor
+    image: ghcr.io/google/cadvisor:0.56.2
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        tag: "{{.Name}}"
+        labels: "com.docker.compose.project,com.docker.compose.service"
+    privileged: true
+    security_opt:
+      - no-new-privileges:true
+    devices:
+      - /dev/kmsg
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=30s
+      - --store_container_labels=false
+      - --whitelisted_container_labels=com.docker.compose.project,com.docker.compose.service
+      - --disable_metrics=percpu,sched,tcp,udp,advtcp,disk,hugetlb,referenced_memory,cpu_topology,resctrl,memory_numa,process,cpuset,perf_event
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    ports:
+      # For Prometheus on dock-prod (job "cadvisor"). Management network only.
+      - "10.10.10.8:18080:8080"
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+volumes:
+  alloy_data:
+    name: alloy-athena_alloy_data   # explicit, so a project rename can't swap in an empty volume (#55)

@@ -1,0 +1,350 @@
+/* dock-prod Homepage look: the same palette, cards and "Bento" panels as the Talos dashboard
+   (apps/kubernetes/talos/apps/homepage/config/custom.css), without its Kubernetes/Longhorn tiles.
+   Class names are Homepage v1.13's; re-check them when bumping the image.
+   No backdrop-filter anywhere, and no background photo (settings.yaml): both were slow to paint. */
+
+:root {
+  --bg: #0b1120;
+  --card: rgb(255 255 255 / 0.035);
+  --card-hover: rgb(255 255 255 / 0.07);
+  --edge: rgb(255 255 255 / 0.07);
+  --edge-hover: rgb(255 255 255 / 0.16);
+  --text-dim: rgb(203 213 225 / 0.6);
+  --bubble: #111a2e;
+  --panel: rgb(255 255 255 / 0.022);
+  --panel-edge: rgb(255 255 255 / 0.065);
+  --tile: rgb(255 255 255 / 0.04);
+}
+
+/* ---------- Background: a dark gradient ---------- */
+html,
+body {
+  background: var(--bg) !important;
+  overflow-x: hidden;
+}
+#page_wrapper {
+  min-height: 100vh;
+  background:
+    radial-gradient(1100px 520px at 8% -8%, rgb(56 189 248 / 0.10), transparent 60%),
+    radial-gradient(900px 480px at 96% 0%, rgb(129 140 248 / 0.12), transparent 60%),
+    radial-gradient(1000px 600px at 50% 110%, rgb(45 212 191 / 0.06), transparent 60%),
+    var(--bg);
+}
+
+/* ---------- Top bar ---------- */
+#information-widgets {
+  border-bottom: 1px solid var(--edge) !important;
+  padding-bottom: 1rem;
+}
+#widgets-wrap {
+  align-items: center;
+  row-gap: 0.5rem;
+}
+#information-widgets-right {
+  flex-grow: 0 !important;
+  margin: 0 0 0 auto !important;
+}
+#information-widgets-right span {
+  color: var(--text-dim) !important;
+}
+
+/* ---------- Groups ---------- */
+.service-group-name {
+  font-size: 0.7rem !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-dim) !important;
+}
+/* group header: a coloured dot per group in place of the icon */
+#layout-groups .service-group-icon { display: none !important; }
+#layout-groups .service-group-name::before {
+  content: ""; width: 7px; height: 7px; border-radius: 99px; margin: auto 0.55rem auto 0.1rem;
+  background: var(--g, #94a3b8); box-shadow: 0 0 10px var(--g, #94a3b8);
+}
+/* one colour per group, picked by a service that lives in it (same colours as the Talos page) */
+.services-group:has(li[data-name="pve-srv-1"])      { --g: #f59e0b; }  /* Servers */
+.services-group:has(li[data-name="Gitea"])          { --g: #a78bfa; }  /* Management */
+.services-group:has(li[data-name="Vaultwarden"])    { --g: #60a5fa; }  /* Personal */
+.services-group:has(li[data-name="Immich"])         { --g: #f472b6; }  /* Media */
+.services-group:has(li[data-name="Home Assistant"]) { --g: #34d399; }  /* Automation */
+.services-group:has(li[data-name="Grafana"])        { --g: #fb923c; }  /* Monitoring */
+.services-group:has(li[data-name="TrueNAS"])        { --g: #8cb8a2; }  /* Storage */
+
+/* ---------- Bento layout: every group is a panel in one 12-column grid ----------
+   Servers on top, full width, four hosts across; the other groups three across, tiles two across. */
+#layout-groups {
+  display: grid !important;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 16px;
+  margin: 1.25rem 2rem 4rem !important;
+  align-items: stretch !important;
+}
+#layout-groups > .services-group {
+  grid-column: span 4;
+  min-width: 0;
+  margin: 0 !important;
+  padding: 14px 14px 12px !important;
+  background: var(--panel);
+  border: 1px solid var(--panel-edge);
+  border-radius: 20px;
+  flex: none !important;
+}
+#layout-groups > .services-group:has(li[data-name="pve-srv-1"]) { grid-column: span 12; }
+#layout-groups .services-list {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 8px !important;
+  margin-top: 10px !important;
+}
+#layout-groups .services-group:has(li[data-name="pve-srv-1"]) .services-list {
+  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+}
+
+/* ---------- Cards ---------- */
+#layout-groups li.service { min-width: 0; }
+.service-card {
+  margin: 0 !important;
+  height: 100% !important;
+  padding: 2px !important;
+  background: var(--tile) !important;
+  border: 1px solid var(--edge);
+  border-radius: 12px !important;
+  box-shadow: none !important;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.service-card:hover {
+  background: var(--card-hover) !important;
+  border-color: var(--edge-hover);
+}
+.service-icon { width: 2.6rem !important; }
+.service-icon img,
+.service-icon > div,
+.service-icon svg { width: 1.5rem !important; height: 1.5rem !important; }
+.service-name {
+  font-weight: 500;
+  padding: 0.45rem 2.2rem 0.45rem 0.4rem !important;   /* right: room for the status dot */
+  font-size: 0.82rem;
+  line-height: 1.1rem;
+  min-width: 0;
+}
+.service-description {
+  color: var(--text-dim) !important;
+  font-size: 0.68rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* status dot: small, with a glow */
+#layout-groups .service-tags .site-monitor-status { padding: 0.55rem !important; }
+#layout-groups .service-tags .rounded-full.h-3 { width: 0.5rem !important; height: 0.5rem !important; box-shadow: 0 0 8px currentColor; }
+
+/* stat blocks (Proxmox, storage and app widgets): quiet number, tiny label */
+#layout-groups .service-container { gap: 4px; padding: 0 6px 6px; flex-wrap: wrap; }
+#layout-groups .service-block {
+  margin: 0 !important; min-width: 0; flex: 1 1 0;
+  background: rgb(0 0 0 / 0.18) !important; border-radius: 8px !important; padding: 0.35rem 0.2rem !important;
+}
+#layout-groups .service-block > div:first-child { font-size: 0.9rem !important; font-weight: 500 !important; }
+#layout-groups .service-block > div:last-child { font-size: 0.6rem !important; letter-spacing: 0.08em; opacity: 0.55; font-weight: 600 !important; }
+
+/* ---------- Narrower windows and phones ---------- */
+@media (max-width: 1500px) {
+  #layout-groups > .services-group { grid-column: span 6; }
+  #layout-groups > .services-group:has(li[data-name="pve-srv-1"]) { grid-column: span 12; }
+}
+@media (max-width: 1100px) {
+  #layout-groups { margin: 1rem 1rem 4rem !important; gap: 12px; }
+  #layout-groups .services-group:has(li[data-name="pve-srv-1"]) .services-list { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  #information-widgets-right { display: none !important; }
+}
+@media (max-width: 760px) {
+  #layout-groups > .services-group { grid-column: span 12 !important; }
+}
+@media (max-width: 640px) {
+  #layout-groups { margin: 0.75rem 0.75rem 5rem !important; }
+  #layout-groups > .services-group { padding: 12px 10px 10px !important; border-radius: 16px; }
+  #layout-groups .services-group:has(li[data-name="pve-srv-1"]) .services-list { grid-template-columns: 1fr !important; }
+  #layout-groups .service-description { display: none; }
+  #information-widgets { padding: 0 0.75rem 0.75rem !important; }
+}
+
+/* ---------- Bookmarks panel (opened by the button custom.js adds) ---------- */
+#bookmarks {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 60;
+  width: min(360px, 88vw);
+  margin: 0 !important;
+  padding: 1.25rem 1rem 5rem;
+  display: block !important;
+  overflow-y: auto;
+  background: #0e1628;
+  border-left: 1px solid var(--edge);
+  box-shadow: -24px 0 48px rgb(0 0 0 / 0.5);
+  transform: translateX(105%);
+  transition: transform 0.25s ease;
+}
+body.bm-open #bookmarks {
+  transform: none;
+}
+#bookmarks > * {
+  flex-basis: 100% !important;
+  width: 100% !important;
+  max-width: none !important;
+}
+#bookmarks .bookmark-group-name {
+  font-size: 0.75rem !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-dim) !important;
+}
+#bookmarks li > a,
+#bookmarks li > div {
+  border-radius: 0.6rem !important;
+  overflow: hidden;
+  background: var(--card) !important;
+  border: 1px solid var(--edge);
+}
+#bm-toggle {
+  position: fixed;
+  right: 4rem;            /* left of Homepage's own refresh button */
+  bottom: 1.6rem;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 0.85rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  color: rgb(226 232 240 / 0.85);
+  background: #131d33;
+  border: 1px solid var(--edge-hover);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+  cursor: pointer;
+}
+#bm-toggle:hover {
+  background: #18243f;
+}
+body.bm-open #bm-toggle {
+  color: #fff;
+  border-color: rgb(255 255 255 / 0.3);
+}
+
+
+/* =====================================================================================
+   HOST MATRIX (custom.js draws #hl-matrix above the top bar): the same panel as the Talos
+   dashboard's cluster matrix, with the hosts instead of cluster nodes.
+   Wide: hosts are columns, CPU / MEM / DISK are rows, firing alerts and the clock on the right.
+   Half window: that side panel becomes a footer line, the number sits above its bar.
+   Phone: the same cells flow the other way: one row per host, one column per metric.
+   The built-in top bar (Glances chart) is hidden only once the matrix has drawn
+   (body.hlm-on), so a script failure leaves it in place.
+   ===================================================================================== */
+body.hlm-on #information-widgets { display: none !important; }
+#hl-matrix {
+  display: flex; gap: 16px; align-items: stretch;
+  margin: 1.25rem 2rem 0; padding: 12px 16px;
+  background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 20px;
+  color: rgb(226 232 240 / 0.9); font-size: 0.78rem;
+}
+#hl-matrix .hlm-grid {
+  flex: 1 1 0; min-width: 0; display: grid; align-items: center;
+  grid-auto-flow: column; grid-template-rows: repeat(4, auto);
+  grid-template-columns: 3.4rem; grid-auto-columns: minmax(0, 1fr);
+  column-gap: 14px; row-gap: 8px;
+}
+#hl-matrix .hlm-label { font-size: 0.68rem; font-weight: 600; letter-spacing: 0.14em; color: var(--text-dim); }
+#hl-matrix .hlm-r-docker { --a: #6fb7c4; }   /* dock-prod */
+#hl-matrix .hlm-r-mgmt { --a: #a78bfa; }     /* Athena */
+#hl-matrix .hlm-r-pve { --a: #d9a35f; }      /* Proxmox hosts */
+#hl-matrix .hlm-name {
+  display: flex; align-items: center; gap: 7px; min-width: 0;
+  font-size: 0.82rem; font-weight: 600; letter-spacing: 0.04em; color: var(--a); text-decoration: none;
+}
+#hl-matrix .hlm-name::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 99px; background: var(--a); }
+#hl-matrix .hlm-name:hover { text-decoration: underline; }
+#hl-matrix .hlm-name.hlm-down { color: #f87171; }
+#hl-matrix .hlm-name.hlm-down::before { background: #f87171; }
+#hl-matrix .hlm-cell { display: flex; align-items: center; gap: 8px; min-width: 0; }
+#hl-matrix .hlm-bar { flex: 1 1 0; height: 5px; border-radius: 99px; background: rgb(255 255 255 / 0.08); overflow: hidden; }
+#hl-matrix .hlm-bar > i { display: block; height: 100%; border-radius: 99px; background: var(--a); opacity: 0.75; }
+#hl-matrix .hlm-disk .hlm-bar > i { background: #8cb8a2; }
+#hl-matrix .hlm-hot .hlm-bar > i { background: #f87171; opacity: 0.9; }
+#hl-matrix .hlm-val { flex: none; width: 2.3rem; text-align: right; font-variant-numeric: tabular-nums; }
+#hl-matrix .hlm-none .hlm-val { width: auto; color: rgb(203 213 225 / 0.45); }
+#hl-matrix .hlm-pool {
+  flex: none; width: 13.5rem; display: flex; flex-direction: column; justify-content: center; gap: 2px;
+  padding-left: 16px; border-left: 1px solid rgb(255 255 255 / 0.1); color: inherit; text-decoration: none;
+}
+#hl-matrix .hlm-pool-label { font-size: 0.68rem; font-weight: 600; letter-spacing: 0.14em; color: #8cb8a2; }
+#hl-matrix .hlm-pool-big { font-size: 1.25rem; font-weight: 500; line-height: 1.5rem; }
+#hl-matrix .hlm-pool-big small { font-size: 0.75rem; font-weight: 400; color: var(--text-dim); }
+#hl-matrix .hlm-pool-sub, #hl-matrix .hlm-clock { color: var(--text-dim); font-size: 0.74rem; }
+#hl-matrix .hlm-clock { margin-top: 4px; }
+
+@media (max-width: 1100px) {
+  #hl-matrix { flex-direction: column; gap: 10px; margin: 1rem 1rem 0; padding: 12px 14px; }
+  #hl-matrix .hlm-grid { column-gap: 10px; grid-template-columns: 2.6rem; }
+  #hl-matrix .hlm-cell { flex-direction: column-reverse; align-items: stretch; gap: 3px; }
+  #hl-matrix .hlm-bar { flex: none; }
+  #hl-matrix .hlm-val { width: auto; text-align: left; }
+  #hl-matrix .hlm-pool {
+    width: auto; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 4px 10px;
+    padding: 9px 0 0; border-left: 0; border-top: 1px solid rgb(255 255 255 / 0.1);
+  }
+  #hl-matrix .hlm-pool-big { font-size: 0.82rem; line-height: 1.2rem; }
+  #hl-matrix .hlm-clock { margin: 0 0 0 auto; }
+}
+@media (max-width: 640px) {
+  #hl-matrix { margin: 0.75rem 0.75rem 0; border-radius: 16px; }
+  #hl-matrix .hlm-grid {
+    grid-auto-flow: row; grid-template-rows: none; grid-auto-columns: auto;
+    grid-template-columns: 4.2rem repeat(3, minmax(0, 1fr)); column-gap: 12px; row-gap: 10px;
+  }
+  #hl-matrix .hlm-cell { flex-direction: row; align-items: center; gap: 7px; }
+  #hl-matrix .hlm-bar { flex: 1 1 0; }
+  #hl-matrix .hlm-val { width: 2.2rem; text-align: right; }
+  #hl-matrix .hlm-clock { display: none; }
+}
+
+/* =====================================================================================
+   TILE TEXT vs STATUS DOT / DOCKER BADGE (2026-11-14, written against the real markup)
+   The title is a chain of flex items: .service-title > a.service-title-text > .service-name.
+   Unless every link of that chain may shrink (min-width: 0), a long one-line description pushes
+   the whole title wider than the card and the text runs under the dot and the badge. With the
+   chain fixed, the 2.2rem kept free on the right of .service-name is honoured and the
+   description ends in "…" instead.
+   ===================================================================================== */
+#layout-groups .service-title { min-width: 0; }
+#layout-groups .service-title-text { min-width: 0; }
+#layout-groups .service-name { min-width: 0; overflow-wrap: anywhere; }
+#layout-groups .service-description { max-width: 100%; }
+
+/* =====================================================================================
+   UNIFI TILE: fills what is left of the Management panel; live throughput on the first
+   row, the gateway's last speed test on the second. The panel is as tall as its neighbour
+   (grid stretch), so the chain group > disclosure panel > list > tile is made to pass that
+   height down; on a narrow screen, where panels are only as tall as their content, the tile
+   is simply two rows of two.
+   ===================================================================================== */
+#layout-groups > .services-group:has(li[data-name="Unifi"]) { display: flex; flex-direction: column; }
+#layout-groups > .services-group:has(li[data-name="Unifi"]) > [id^="headlessui-disclosure-panel"] { flex: 1 1 auto; display: flex !important; flex-direction: column; }
+#layout-groups > .services-group:has(li[data-name="Unifi"]) .services-list { flex: 1 1 auto; grid-template-rows: auto auto minmax(0, 1fr); }
+li.service[data-name="Unifi"] .service-card { display: flex; flex-direction: column; }
+#layout-groups li.service[data-name="Unifi"] .service-container {
+  flex: 1 1 auto; display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(4.2rem, 1fr);
+  gap: 6px !important; padding: 2px 6px 6px !important;
+}
+#layout-groups li.service[data-name="Unifi"] .service-block { margin: 0 !important; padding: 0.6rem 0.4rem !important; }
+#layout-groups li.service[data-name="Unifi"] .service-block > div:first-child { font-size: 1.35rem !important; line-height: 1.7rem; font-weight: 400 !important; }
+#layout-groups li.service[data-name="Unifi"] .service-block > div:last-child { font-size: 0.66rem !important; }
+
+/* dock-prod specifics for the two sections above */
+li.service[data-name="Unifi"] { grid-column: 1 / -1; }   /* full panel width; it is the 4th row in Management */
+#layout-groups > .services-group:has(li[data-name="Unifi"]) .services-list { grid-template-rows: repeat(3, auto) minmax(0, 1fr); }
+#hl-matrix .hlm-pool-label { color: #fb923c; }           /* the side panel shows alerts here, not storage */
+#hl-matrix .hlm-pool-big.hlm-ok { color: #34d399; }

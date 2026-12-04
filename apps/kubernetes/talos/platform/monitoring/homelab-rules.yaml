@@ -1,0 +1,176 @@
+# Homelab-specific alerts. kube-prometheus-stack already ships the generic Kubernetes/node set
+# (KubePodCrashLooping, KubePodNotReady, KubeDeploymentReplicasMismatch, KubeJobFailed,
+# NodeMemoryHighUtilization, NodeCPUHighUsage, NodeFilesystemAlmostOutOfSpace, ...), so this file
+# only adds what it doesn't cover: a fast NodeDown, an early disk warning, cert-manager, Longhorn,
+# and stuck PVCs. Don't re-add stock alerts here - you'd get every notification twice.
+# Exception: the stock KubeJobFailed is switched off (values.yaml, defaultRules.disabled) and
+# replaced by the version in group "jobs" below.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: homelab-alerts
+  namespace: monitoring
+spec:
+  groups:
+    - name: nodes
+      rules:
+        - alert: NodeDown
+          expr: up{job="node-exporter"} == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Node {{ $labels.instance }} is down"
+            description: "Node exporter on {{ $labels.instance }} has been unreachable for 2 minutes (KubeNodeNotReady takes 15)."
+
+        - alert: NodeDiskUsageHigh
+          expr: (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes) * 100 > 85
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Disk usage high on {{ $labels.instance }}"
+            description: "Filesystem {{ $labels.mountpoint }} on {{ $labels.instance }} is {{ $value | printf \"%.1f\" }}% full."
+
+    # cert-manager metrics are scraped from the cert-manager pod, so the Certificate's own
+    # namespace is exported_namespace (namespace is always cert-manager).
+    - name: certificates
+      rules:
+        - alert: CertificateExpiringSoon
+          expr: certmanager_certificate_expiration_timestamp_seconds - time() < 14 * 24 * 3600
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "Certificate {{ $labels.exported_namespace }}/{{ $labels.name }} expiring soon"
+            description: "Certificate {{ $labels.exported_namespace }}/{{ $labels.name }} expires in less than 14 days (cert-manager renews at 30, so renewal has been failing)."
+
+        - alert: CertificateExpiryCritical
+          expr: certmanager_certificate_expiration_timestamp_seconds - time() < 3 * 24 * 3600
+          for: 1h
+          labels:
+            severity: critical
+          annotations:
+            summary: "Certificate {{ $labels.exported_namespace }}/{{ $labels.name }} expiring in 3 days"
+            description: "Certificate {{ $labels.exported_namespace }}/{{ $labels.name }} expires in less than 3 days - renewal has failed."
+
+        - alert: CertificateNotReady
+          expr: certmanager_certificate_ready_status{condition="True"} == 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Certificate {{ $labels.exported_namespace }}/{{ $labels.name }} is not ready"
+            description: "cert-manager certificate {{ $labels.exported_namespace }}/{{ $labels.name }} (issuer {{ $labels.issuer_name }}) has been not ready for 10 minutes."
+
+    - name: longhorn
+      rules:
+        # (LonghornVolumeActualSpaceUsedWarning was removed 2026-11-24. Longhorn's "actual size"
+        # counts the blocks a snapshot still holds plus the ones written since, so any volume with a
+        # backup snapshot and churning data (Prometheus) read 108-124 % "full" while its filesystem
+        # was not. How full a volume's filesystem is: the stock KubePersistentVolumeFillingUp. Real
+        # disk space on the nodes: LonghornNodeStorageFull below.)
+
+        - alert: LonghornVolumeDegraded
+          expr: longhorn_volume_robustness == 2
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Longhorn volume {{ $labels.volume }} is degraded"
+            description: "Longhorn volume {{ $labels.volume }} is in a degraded state - one or more replicas may be unavailable."
+
+        - alert: LonghornVolumeFaulted
+          expr: longhorn_volume_robustness == 3
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Longhorn volume {{ $labels.volume }} is faulted"
+            description: "Longhorn volume {{ $labels.volume }} is faulted - data may be at risk."
+
+        - alert: LonghornNodeStorageFull
+          expr: (1 - longhorn_node_storage_reservable_bytes / longhorn_node_storage_capacity_bytes) * 100 > 85
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Longhorn node {{ $labels.node }} storage is {{ $value | printf \"%.1f\" }}% used"
+            description: "Longhorn storage node {{ $labels.node }} is running low on available space."
+
+    # Scheduled backups are CronJobs (Longhorn's recurring jobs too): alert when one hasn't succeeded
+    # for more than a day, whatever the reason (job failing, not scheduled, CronJob deleted).
+    # PAUSED 2026-11-30: failing since 2026-11-28, probably because the TrueNAS pool it writes to is nearly full. Back on when the 40 TB pool is in:
+    # both backup jobs are off (etcd-backup.yaml, longhorn/recurring-jobs.yaml), so the alert on them is too.
+    # Uncomment together with them.
+    # - name: backups
+    #   rules:
+    #     - alert: BackupJobMissing
+    #       expr: |
+    #         time() - max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{cronjob=~"etcd-backup|backup-daily"}) > 26 * 3600
+    #       for: 30m
+    #       labels:
+    #         severity: warning
+    #       annotations:
+    #         summary: "{{ $labels.namespace }}/{{ $labels.cronjob }}: no successful backup for over a day"
+    #         description: "The last successful run of {{ $labels.cronjob }} was {{ $value | humanizeDuration }} ago. Check the job's pods/logs; for Longhorn, the backup target."
+
+    # The stock KubeJobFailed fires for as long as a failed Job object exists, and a CronJob keeps
+    # its last failed Job until the next failure, so one bad night re-alerted every 12 h for two
+    # weeks (etcd-backup and backup-daily, failed 2026-11-11, later runs fine). This version only
+    # looks at Jobs created in the last 24 h: you hear about a failure, then it resolves by itself.
+    # Backups that keep failing are caught by BackupJobMissing above.
+    - name: jobs
+      rules:
+        - alert: KubeJobFailed
+          expr: |
+            kube_job_failed{job="kube-state-metrics", condition="true"} > 0
+              and on (namespace, job_name) (time() - kube_job_created < 24 * 3600)
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Job {{ $labels.namespace }}/{{ $labels.job_name }} failed"
+            description: "Job {{ $labels.namespace }}/{{ $labels.job_name }} failed in the last 24 h. kubectl -n {{ $labels.namespace }} logs job/{{ $labels.job_name }}; delete the Job once looked at. The alert resolves by itself a day after the Job was created."
+
+    - name: kubernetes
+      rules:
+        - alert: KubernetesPVCPending
+          expr: kube_persistentvolumeclaim_status_phase{phase="Pending"} == 1
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} stuck pending"
+            description: "PersistentVolumeClaim {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} has been in Pending state for 10 minutes - check Longhorn or StorageClass."
+
+    # GitOps health: Argo CD's application-controller metrics (platform/argocd/values.yaml,
+    # controller.metrics). A merge that Argo CD can't apply used to show only in the Argo CD UI.
+    - name: argocd
+      rules:
+        - alert: ArgoCdAppOutOfSync
+          # Only apps that sync themselves: cilium is manual on purpose and is OutOfSync until you
+          # press Sync after a merge.
+          expr: max by (name, sync_status) (argocd_app_info{autosync_enabled="true", sync_status!="Synced"}) == 1
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Argo CD app {{ $labels.name }} is {{ $labels.sync_status }} for 30 min"
+            description: "Auto-sync hasn't brought {{ $labels.name }} in line with git. Argo CD -> {{ $labels.name }} -> Last Sync / App Diff shows why (failed hook, invalid manifest, immutable field...)."
+        - alert: ArgoCdAppUnhealthy
+          expr: max by (name, health_status) (argocd_app_info{health_status!~"Healthy|Progressing"}) == 1
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Argo CD app {{ $labels.name }} is {{ $labels.health_status }}"
+            description: "Argo CD reports {{ $labels.name }} as {{ $labels.health_status }} for 15 min. Open the app in Argo CD to see which resource is unhealthy."
+        - alert: ArgoCdSyncFailed
+          expr: sum by (name) (increase(argocd_app_sync_total{phase=~"Error|Failed"}[30m])) > 0
+          for: 0m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Argo CD sync of {{ $labels.name }} failed"
+            description: "At least one sync of {{ $labels.name }} ended in Error/Failed in the last 30 min. Argo CD -> {{ $labels.name }} -> Sync status shows the message."

@@ -1,0 +1,97 @@
+---
+# Applies a Tailscale file from main to the live tailnet: the access policy
+# (network/tailscale/policy.hujson) or the DNS settings (network/tailscale/dns.json).
+# Run by Semaphore (template "tailscale-apply") when a merge to main changes one of those files
+# (.gitea/workflows/ci.yaml, job apply-tailscale, via scripts/apply-on-merge.sh). By hand:
+#
+#   cd ansible
+#   ansible-playbook playbooks/ubuntu/tailscale-apply/main.yaml -e what=policy
+#   ansible-playbook playbooks/ubuntu/tailscale-apply/main.yaml -e what=dns
+#
+# It runs on Athena, as hughboi, in the checkout the hourly drift check also uses (~/homelab):
+# pull main, then scripts/tailscale-<what>.sh --apply with the OAuth client from
+# network/tailscale/apply-secrets.sops.yaml, which only Athena can decrypt. The write secret is
+# never in Gitea, in CI or on the command line. The scripts refuse to apply from anything but an
+# up-to-date main. Device tags are not applied here: Tailscale only lets a person set those.
+- name: Apply a Tailscale file from main
+  hosts: mgmt
+  gather_facts: false
+  become: false
+  vars:
+    # The inventory sets ansible_become=yes for every host, and an inventory variable beats the
+    # play's "become: false". Without this line the tasks ran as root: sops looked for root's age
+    # key and git pull left root-owned files in the checkout (first run, 2026-11-29).
+    ansible_become: false
+    what: ""   # policy | dns
+    sha: ""    # optional: the merged commit; the checkout must contain it
+    repo: "/home/{{ ansible_user }}/homelab"
+    apply_secrets: network/tailscale/apply-secrets.sops.yaml
+
+  tasks:
+    - name: what is policy or dns
+      ansible.builtin.assert:
+        that: what in ['policy', 'dns']
+        fail_msg: "run with -e what=policy or -e what=dns"
+        quiet: true
+
+    - name: Running as the checkout's owner, not root
+      ansible.builtin.command: id -un
+      register: whoami
+      changed_when: false
+      failed_when: whoami.stdout != ansible_user
+
+    - name: The checkout is on main  # noqa: command-instead-of-module
+      ansible.builtin.command: git -C {{ repo | quote }} rev-parse --abbrev-ref HEAD
+      register: branch
+      changed_when: false
+      failed_when: branch.stdout != 'main'
+
+    - name: Pull main  # noqa: command-instead-of-module
+      ansible.builtin.command: git -C {{ repo | quote }} pull --ff-only
+      register: pull
+      changed_when: "'Already up to date' not in pull.stdout"
+
+    - name: The checkout contains the merged commit  # noqa: command-instead-of-module
+      ansible.builtin.command: git -C {{ repo | quote }} merge-base --is-ancestor {{ sha | quote }} HEAD
+      changed_when: false
+      when: sha | length > 0
+
+    # The secrets go from sops into the script's environment inside one shell: not into Ansible
+    # variables, not into the task log. The script prints no secret.
+    - name: Apply
+      ansible.builtin.shell: |
+        set -euo pipefail
+        cd {{ repo | quote }}
+        TAILSCALE_CLIENT_ID=$(sops -d --extract '["tailscale_policy_client_id"]' {{ apply_secrets | quote }})
+        TAILSCALE_CLIENT_SECRET=$(sops -d --extract '["tailscale_policy_client_secret"]' {{ apply_secrets | quote }})
+        export TAILSCALE_CLIENT_ID TAILSCALE_CLIENT_SECRET
+        scripts/tailscale-{{ what }}.sh --apply </dev/null
+      args:
+        executable: /bin/bash
+      register: out
+      changed_when: "'applied' in out.stdout"
+
+    - name: What the script said
+      ansible.builtin.debug:
+        msg: "{{ out.stdout_lines }}"
+
+    # Tailscale re-formats the policy when it saves it, and the script rewrites the file to match.
+    # On Athena that would leave a changed checkout that the next pull trips over, so it is put
+    # back; the difference is shown so it can be committed from the Mac.
+    - name: Did Tailscale re-format the policy file?  # noqa: command-instead-of-module
+      ansible.builtin.command: git -C {{ repo | quote }} diff --stat -- network/tailscale
+      register: reformatted
+      changed_when: false
+
+    - name: Put the checkout back  # noqa: command-instead-of-module
+      ansible.builtin.command: git -C {{ repo | quote }} checkout -- network/tailscale
+      changed_when: true
+      when: reformatted.stdout | length > 0
+
+    - name: Formatting to commit
+      ansible.builtin.debug:
+        msg: >-
+          Applied, but Tailscale saved the policy in its own formatting ({{ reformatted.stdout | trim }}).
+          The hourly drift check will report it until git matches: on the Mac run
+          scripts/tailscale-policy.sh export, commit the file and merge.
+      when: reformatted.stdout | length > 0
