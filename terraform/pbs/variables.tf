@@ -25,7 +25,7 @@ variable "vms" {
   }))
   default = {
     "pbs-test" = {
-      vmid     = 107
+      vmid     = 206 # 10.10.10.206: test VMs live above the DHCP pool (.7 is pve-nas now)
       mac      = "BC:24:11:50:42:07"
       cores    = 2
       memory   = 4096

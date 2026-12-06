@@ -86,18 +86,19 @@ the network (WiFi clients, the Synology, the internet, the other Proxmox hosts) 
 
 | Address | Name | Use |
 |---|---|---|
-| .1 | pve-srv-1 | Proxmox (UI :8006): Athena, dock-prod, the Tailscale gateway (and later the Git runner). The tower is to be replaced by a smaller PC in the same role, with the same name and address. (.111 on `vmbr1.10` belongs to the "move Management to VLAN 10" test, see findings) |
+| .1 | pve-srv-1 | Proxmox (UI :8006): Athena, dock-prod, the Tailscale gateway, the Git runner, the monitor VM. Keeps 64 GB RAM (2×32 GB) once TrueNAS and PBS have moved. The tower is to be replaced by a smaller PC in the same role, with the same name and address. (.111 on `vmbr1.10` belongs to the "move Management to VLAN 10" test, see findings) |
 | .2–.4 | pve-srv-2…4 | Proxmox cluster `homelab` (the Talos VMs) |
 | .5 | truenas | TrueNAS VM (ID 105); moves to pve-nas with the same address |
 | .6 | pbs | PBS VM (ID 106); moves to pve-nas with the same address |
-| .7 | pve-nas | The NAS box (Proxmox, standalone, not in the cluster): runs only TrueNAS and PBS. Storage network `10.10.40.7`. Not built yet |
+| .7 | pve-nas | The NAS box (Proxmox, standalone, not in the cluster): runs only TrueNAS and PBS. Storage network `10.10.40.7`. 32 GB RAM (the 2×16 GB from pve-srv-1: Proxmox ~3, PBS 6–8, TrueNAS ~20; boot disk ext4/LVM, not ZFS, so only TrueNAS caches); it gets the 2×32 GB when the tower is replaced, since a mini PC takes laptop memory. Not built yet |
 | .8 | athena | BIND9 (ns1), Gitea `:3000`, Semaphore |
 | .9 | ns2 | Reserved: second BIND on the Le Potato (`.9` was the old, dead BIND address, so anything still pointing there works again) |
 | .10 | dock-prod | Docker production, AdGuard, UniFi controller `:8443`, monitoring |
-| .11 | runner | Reserved: Gitea Actions runner VM on pve-srv-1 (ID 111) |
-| .12 | monitor | Reserved: a monitoring box of its own, so monitoring does not run on what it monitors |
+| .11 | runner | Gitea Actions runner VM on pve-srv-1 (ID 111), built by `terraform/vms` |
+| .12 | monitor | The monitoring VM (ID 112, `terraform/vms`): Prometheus, Alertmanager, Grafana, Loki, moved off dock-prod. On pve-srv-1 first, moved to a box of its own later, keeping the address |
 | .15 | synology | Synology (until it moves off-site) |
 | .100–.200 | | DHCP pool |
+| .201–.253 | | Test and throwaway VMs (fixed, above the pool): pbs-test `.206` (VM 206) |
 | .254 | | UXG Max gateway |
 
 The Kubernetes addresses (API `.50`, nodes `.51–.53` and `.61–.63`, LoadBalancer pool `.70–.79`) are on the Talos network, `10.10.30.0/24`, since 2026-10-25.

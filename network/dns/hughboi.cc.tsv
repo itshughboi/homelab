@@ -23,3 +23,5 @@ pve-srv-2	300	A	10.10.10.2
 pve-srv-3	300	A	10.10.10.3	
 pve-srv-4	300	A	10.10.10.4	
 pve-nas	300	A	10.10.10.7	the NAS box (Proxmox: TrueNAS and PBS); not built yet
+runner	300	A	10.10.10.11	Gitea Actions runner VM (terraform/vms)
+monitor	300	A	10.10.10.12	Monitoring VM: Prometheus, Alertmanager, Grafana, Loki (terraform/vms)

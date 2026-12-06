@@ -1,0 +1,33 @@
+---
+# The Gitea Actions runner, on its own VM (runner, 10.10.10.11; terraform/vms). Deployed by
+# ansible/playbooks/docker/gitea-runner into /srv/gitea-runner, never from a checkout on the host
+# (it keeps none). Not deployed on merge: a deploy started by CI would stop the job running it.
+services:
+  runner:
+    container_name: gitea-runner
+    image: docker.io/gitea/act_runner:0.4.0
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        tag: "{{.Name}}"
+        labels: "com.docker.compose.project,com.docker.compose.service"
+    environment:
+      - CONFIG_FILE=/config.yml
+      # Gitea on Athena's LAN address, plain HTTP on the Management network: the same way CI reaches
+      # Semaphore (:3001) and Argo CD reads Gitea. The public name would go through Traefik on dock-prod,
+      # and CI (which deploys dock-prod) would stop whenever dock-prod does.
+      - GITEA_INSTANCE_URL=http://10.10.10.8:3000
+      # Only used for the first registration; after that the runner reads data/.runner.
+      - GITEA_RUNNER_REGISTRATION_TOKEN=${REGISTRATION_TOKEN}
+      # The name on Gitea's Runners page and in job logs (the VM itself is named by its job: runner).
+      - GITEA_RUNNER_NAME=hermes
+    volumes:
+      - ./config.yaml:/config.yml:ro
+      - ./data:/data
+      # Used by the runner itself to start job containers. Jobs do not get it (config.yaml docker_host "-").
+      - /var/run/docker.sock:/var/run/docker.sock

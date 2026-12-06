@@ -1,5 +1,6 @@
 ---
-# Weekly Docker cleanup on Athena, the CI host.
+# Weekly Docker cleanup on the CI host, the runner VM (runner, 10.10.10.11). Athena was the CI host
+# until 2026-12-03; the last play takes the timer off it.
 #
 #   ansible-playbook playbooks/docker/ci-cleanup/main.yaml --check   # what would change
 #   ansible-playbook playbooks/docker/ci-cleanup/main.yaml           # install the timer + run once
@@ -21,7 +22,7 @@
 # journald is already capped on both Docker hosts by docker/daemon-config (1 GB).
 
 - name: Weekly Docker cleanup on the CI host
-  hosts: athena
+  hosts: runners
   gather_facts: false
   become: true
 
@@ -107,6 +108,35 @@
     - name: Result
       ansible.builtin.debug:
         msg: "{{ cleanup.stdout_lines | default(['(check mode: nothing run)']) }}"
+
+  handlers:
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+# Athena ran CI until 2026-12-03 (the runner was part of apps/docker/gitea). Its services' images are
+# always in use, so nothing churns there any more: the timer goes.
+- name: No CI cleanup on Athena any more
+  hosts: athena
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Timer off
+      ansible.builtin.systemd:
+        name: docker-ci-cleanup.timer
+        enabled: false
+        state: stopped
+      failed_when: false
+
+    - name: Its files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/docker-ci-cleanup.timer
+        - /etc/systemd/system/docker-ci-cleanup.service
+        - /usr/local/sbin/docker-ci-cleanup
+      notify: Reload systemd
 
   handlers:
     - name: Reload systemd

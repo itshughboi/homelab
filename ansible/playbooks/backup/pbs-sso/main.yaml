@@ -8,6 +8,7 @@
 #      Pocket ID to PBS through Ansible's memory and stdin: never logged, never on a command line
 #      here, not in git.
 #   3. PBS: the user Hughboi@Pocket with the role Admin (the name Pocket ID sends as "username").
+#   4. PBS: Pocket is the login screen's default realm, so it is already picked when the page opens.
 # root@pam stays as it is: the emergency login for when Pocket ID is down.
 #
 # The Pocket ID API key comes from ansible/playbooks/proxmox/baseline-secrets.sops.yaml
@@ -18,7 +19,7 @@
 # A new secret is only made when the realm does not exist yet, or on request:  -e rotate=true
 # After a new secret, the last play writes the date on Athena (proxmox/tasks/record-rotation.yaml,
 # sso-pbs), so the quarterly rotation in .gitea/workflows/scheduled.yaml needs no commit.
-# Then: open https://pbs.hughboi.cc, choose realm Pocket, log in with the passkey.
+# Then: open https://pbs.hughboi.cc and log in with the passkey (realm Pocket is preselected).
 - name: Pocket ID login for PBS
   hosts: backup_servers
   gather_facts: false
@@ -176,6 +177,19 @@
       changed_when: true
       when: (acls.stdout | from_json | selectattr('ugid', 'equalto', pbs_admin) | selectattr('roleid', 'equalto', 'Admin') | list | length) == 0
 
+    - name: The realms now (for the default)
+      ansible.builtin.command: proxmox-backup-manager openid list --output-format json
+      register: realms_now
+      changed_when: false
+      check_mode: false
+
+    - name: Pocket is the login screen's default realm
+      ansible.builtin.command: proxmox-backup-manager openid update {{ pbs_realm }} --default true
+      changed_when: true
+      when: >-
+        not (realms_now.stdout | from_json | selectattr('realm', 'equalto', pbs_realm)
+        | map(attribute='default', default=false) | list | first | default(false) | bool)
+
     - name: The realm as PBS has it (no secret in this)
       ansible.builtin.command: proxmox-backup-manager openid list
       register: realm_now
@@ -184,7 +198,7 @@
 
     - name: Done
       ansible.builtin.debug:
-        msg: "{{ realm_now.stdout_lines + ['Now open https://pbs.hughboi.cc, choose realm ' ~ pbs_realm ~ ' and log in with the passkey.'] }}"
+        msg: "{{ realm_now.stdout_lines + ['Now open https://pbs.hughboi.cc and log in with the passkey (realm ' ~ pbs_realm ~ ' is preselected).'] }}"
 
     - name: The new secret is in use
       ansible.builtin.set_fact:

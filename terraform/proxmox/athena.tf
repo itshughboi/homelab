@@ -30,8 +30,10 @@ resource "proxmox_virtual_environment_vm" "athena" {
     type  = "host"
   }
 
+  # 6 GB since 2026-12-03: the CI runner moved to its own VM (terraform/vms, runner). Set live with
+  # `qm set 108 --memory 6144` and a full stop + start (this folder has no shared state, see README).
   memory {
-    dedicated = 8192
+    dedicated = 6144
   }
 
   disk {                       # VERY IMPORTANT. NEEDS TO MATCH WHAT THE TEMPLATE IS ALREADY USING. Otherwise a secondary disk will be created

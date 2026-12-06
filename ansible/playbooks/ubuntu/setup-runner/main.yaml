@@ -1,0 +1,25 @@
+---
+# Everything the runner VM needs before the runner itself, after terraform/vms created it: the base
+# every VM of terraform/vms gets (ubuntu/vm-base: SSH, DNS, Docker, node exporter), then the weekly
+# cleanup of CI leftovers. No secrets are involved, so it runs from the Mac:
+#   (cd ansible && ansible-playbook playbooks/ubuntu/setup-runner/main.yaml -l runner -e ansible_ssh_private_key_file=~/.ssh/homelab-mac_id_ed25519)
+# Then the runner: playbooks/docker/gitea-runner (Semaphore template gitea-runner).
+# The same steps rebuild the VM after `tofu apply` has made a new one.
+- name: Only for the runner VM
+  hosts: all
+  gather_facts: false
+  any_errors_fatal: true
+  # run_once below needs the linear strategy (the default), so it is set rather than left implied.
+  strategy: linear
+  tasks:
+    - name: The run is limited to runner (the imported playbooks also target other hosts)  # noqa: run-once[task]
+      ansible.builtin.assert:
+        that: (ansible_limit | default('')) == 'runner'
+        fail_msg: "add -l runner: the imported playbooks would otherwise run on every host they target"
+      run_once: true
+
+- name: The base every terraform/vms VM gets
+  ansible.builtin.import_playbook: ../vm-base/main.yaml
+
+- name: Weekly cleanup of CI leftovers
+  ansible.builtin.import_playbook: ../../docker/ci-cleanup/main.yaml

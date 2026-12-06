@@ -91,7 +91,7 @@
   },
   {
     "name": "docker-image-prune",
-    "description": "Weekly (scheduled.yaml): remove unused Docker images on dock-prod. Athena has its own cleanup timer (ci-cleanup).",
+    "description": "Weekly (scheduled.yaml): remove unused Docker images on dock-prod. The CI runner VM has its own cleanup timer (ci-cleanup).",
     "playbook": "ansible/playbooks/docker/image-prune/main.yaml",
     "inventory": "homelab",
     "repository": "homelab",
@@ -398,5 +398,19 @@
         "description": "merged commit (optional)"
       }
     ]
+  },
+  {
+    "name": "gitea-runner",
+    "description": "The Gitea Actions runner on the runner VM (apps/docker/gitea-runner): copies the stack, decrypts the registration token on Athena, starts it, checks it registered. Never on merge (CI would stop the job running it).",
+    "playbook": "ansible/playbooks/docker/gitea-runner/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [
+      "runner"
+    ],
+    "allow_override_limit": false,
+    "survey_vars": []
   }
 ]

@@ -24,7 +24,7 @@
 # Until a second BIND exists (Le Potato, DNS-Design phase 6), Athena is these hosts' only DNS server.
 
 - name: Ubuntu servers resolve through BIND9 only
-  hosts: docker
+  hosts: docker:runners
   gather_facts: true
   become: true
   serial: 1
@@ -64,6 +64,16 @@
 
     - name: Change and verify, or roll back
       block:
+        # A fresh Ubuntu 26.04 VM has no drop-in folder yet (Athena and dock-prod had one by the time
+        # this playbook was written; the runner VM failed here, 2026-12-03).
+        - name: Resolved drop-in folder
+          ansible.builtin.file:
+            path: /etc/systemd/resolved.conf.d
+            state: directory
+            owner: root
+            group: root
+            mode: "0755"
+
         - name: Resolved - BIND only, no plain-text fallback
           ansible.builtin.copy:
             dest: /etc/systemd/resolved.conf.d/dns.conf

@@ -1,0 +1,6 @@
+.terraform/
+*.tfplan
+# State files hold the VM configuration and can hold secrets: only the SOPS-encrypted copy is committed.
+*.tfstate
+*.tfstate.*
+!terraform.tfstate.sops.json

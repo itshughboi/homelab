@@ -128,6 +128,10 @@ scrape_configs:
       - targets: ['10.10.10.8:9100']
         labels:
           instance: athena
+      # The CI runner VM (ansible/playbooks/ubuntu/setup-runner).
+      - targets: ['10.10.10.11:9100']
+        labels:
+          instance: runner
       # Proxmox hosts (ansible/playbooks/proxmox/node-exporter).
       - targets: ['10.10.10.1:9100']
         labels:

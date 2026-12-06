@@ -82,6 +82,7 @@ flowchart TD
 | pve-srv-2/3/4 | – | They run the Talos cluster, one control plane and one worker each. A Proxmox cluster of 3 (pve-srv-1 is not a member), quorum 2: tolerates **1** down; with two down the last one keeps its VMs running but can't change anything | – | No QDevice, by choice ([Corosync](2-proxmox/pve/Corosync.md)) |
 | **BIND9** | Athena | Name resolution fails lab-wide → cascading failures | ✅ | Secondary BIND on the Le Potato (planned, #6) |
 | Gitea | Athena | No pushes, no CI, no deploy-on-merge, Argo CD can't sync changes (running apps keep running) | – | GitHub push mirror (read-only copy) |
+| Gitea runner (`hermes`) | runner (VM 111) | No CI checks, no deploy-on-merge, no scheduled jobs (running services keep running) | – | Rebuilt from code in minutes ([apps/docker/gitea-runner](../apps/docker/gitea-runner/README.md#build-or-rebuild)); playbooks can still run from Semaphore by hand |
 | Semaphore | Athena | No Docker deploys, no playbook runs | – | Run `sops-deploy` from the Ansible CLI on Athena ([Deploy on merge](6-docker/Deploy-On-Merge.md#doing-it-by-hand-no-workflow-no-script)) |
 | Traefik | dock-prod | Every `*.hughboi.cc` UI on Docker unreachable by name | ✅ | IP:port fallbacks (Gitea `:3000`, Semaphore `:3001`). Proxmox and PBS don't go through Traefik: each serves its own name and certificate ([Certificates](5-security/Certificates.md)) |
 | Central monitoring (`promgraftail`) | dock-prod | No metric alerts from anywhere (Docker or Talos) | ✅ | The dead man's switch fires when the Watchdog stops |
@@ -100,7 +101,7 @@ flowchart TD
 
 Design choice: **Argo CD pulls Gitea by direct IP (`http://10.10.10.8:3000`), not
 `gitea.hughboi.cc`.** That bypasses Traefik *and* DNS, so cluster syncs survive a Traefik or BIND9
-outage. (The deploy-on-merge workflow runs on Athena's runner and calls Semaphore, also on Athena.)
+outage. (The deploy-on-merge workflow runs on the runner VM and calls Semaphore on Athena by IP, `http://10.10.10.8:3001`.)
 
 | Down | Still works | Breaks |
 | --- | --- | --- |

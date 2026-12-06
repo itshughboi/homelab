@@ -1,11 +1,11 @@
 ---
 # Refresh Proxmox cloud-init VM template with latest Ubuntu cloud image.
-# Downloads the latest Ubuntu Noble (24.04) cloud image, imports it as a disk,
-# and creates/updates a template VM with cloud-init configured.
-# Run quarterly or before a round of new VM provisioning.
+# Downloads the current Ubuntu 26.04 (resolute) cloud image, imports it as a disk,
+# and creates/updates template 9026 with cloud-init configured.
+# Run before a round of new VM provisioning, or now and then for a fresher image.
 #
-# After running, clone this template to create new VMs.
-# Template VM ID is set via the `template_vmid` var.
+# OpenTofu clones it: terraform/vms (template_vmid 9026). The old 24.04 template 9999, which the
+# descriptions in terraform/proxmox refer to, is left alone.
 
 - name: Refresh Ubuntu cloud-init template
   hosts: proxmox_primary   # run on one node only — templates are per-node
@@ -13,15 +13,16 @@
   become: true
 
   vars:
-    template_vmid: 9999
-    template_name: "ubuntu-2404-cloud"
-    ubuntu_release: "noble"    # noble = 24.04 LTS, jammy = 22.04 LTS
+    template_vmid: 9026
+    template_name: "ubuntu-2604-cloud"
+    ubuntu_release: "resolute"    # resolute = 26.04 LTS
     image_url: "https://cloud-images.ubuntu.com/{{ ubuntu_release }}/current/{{ ubuntu_release }}-server-cloudimg-amd64.img"
     image_dest: "/tmp/{{ ubuntu_release }}-cloudimg.img"
     storage_pool: "local-lvm"   # Proxmox storage pool to use for template disk
     cores: 2
     memory: 2048
     disk_size: "20G"
+    bridge: "vmbr1"             # pve-srv-1's management bridge (Management is untagged on it)
 
   tasks:
     - name: Template refresh
@@ -85,42 +86,38 @@
               --name {{ template_name }}
               --cores {{ cores }}
               --memory {{ memory }}
-              --net0 virtio,bridge=vmbr0
+              --net0 virtio,bridge={{ bridge }}
               --ostype l26
               --agent enabled=1
               --onboot 0
           register: create_vm
           changed_when: true
 
-        - name: Import cloud image as disk
-          ansible.builtin.shell:
-            cmd: >
-              qm importdisk {{ template_vmid }}
-              {{ image_dest }}
-              {{ storage_pool }}
-              --format qcow2
-          register: import_disk
-          changed_when: true
-
-        - name: Attach disk to VM
+        # One step: import the image straight into scsi0 (import-from) and grow it. The old two steps
+        # (qm importdisk, then attach "unused0") parsed the volume name wrongly and left no scsi0.
+        - name: Import the cloud image as scsi0 and grow it
           ansible.builtin.shell:
             cmd: |
-              disk=$(qm config {{ template_vmid }} | grep '^unused0:' | cut -d: -f2 | tr -d ' ')
-              qm set {{ template_vmid }} --scsihw virtio-scsi-pci --scsi0 "$disk"
+              set -euo pipefail
+              qm set {{ template_vmid }} --scsihw virtio-scsi-single \
+                --scsi0 "{{ storage_pool }}:0,import-from={{ image_dest }},discard=on,iothread=1"
               qm resize {{ template_vmid }} scsi0 {{ disk_size }}
+              qm config {{ template_vmid }} | grep -q '^scsi0:'
+            executable: /bin/bash
           changed_when: true
 
         - name: Configure boot, display, and cloud-init
           ansible.builtin.shell:
             cmd: |
+              set -euo pipefail
               qm set {{ template_vmid }} \
                 --boot order=scsi0 \
                 --serial0 socket \
                 --vga serial0 \
                 --ide2 {{ storage_pool }}:cloudinit \
                 --ipconfig0 ip=dhcp \
-                --ciuser hughboi \
-                --sshkeys /home/hughboi/.ssh/authorized_keys
+                --ciuser hughboi
+            executable: /bin/bash
           changed_when: true
 
         - name: Convert VM to template

@@ -1,0 +1,30 @@
+---
+# Everything the monitoring VM needs before its services, after terraform/vms created it: the base
+# every VM of terraform/vms gets (ubuntu/vm-base: SSH, DNS, Docker, node exporter, the data disk at
+# /home/hughboi/data), then a checkout of this repo with a read-only deploy key and repo-sync keeping
+# it on main, so its services deploy on merge like dock-prod's (sops-deploy). Runs from the Mac (the
+# deploy key is added to Gitea with the token in the macOS keychain):
+#   (cd ansible && ansible-playbook playbooks/ubuntu/setup-monitor/main.yaml -l monitor -e ansible_ssh_private_key_file=~/.ssh/homelab-mac_id_ed25519)
+# The same steps rebuild the VM after `tofu apply` has made a new one (the data disk's contents come
+# back from its backup, not from here).
+- name: Only for the monitoring VM
+  hosts: all
+  gather_facts: false
+  any_errors_fatal: true
+  # run_once below needs the linear strategy (the default), so it is set rather than left implied.
+  strategy: linear
+  tasks:
+    - name: The run is limited to monitor (the imported playbooks also target other hosts)  # noqa: run-once[task]
+      ansible.builtin.assert:
+        that: (ansible_limit | default('')) == 'monitor'
+        fail_msg: "add -l monitor: the imported playbooks would otherwise run on every host they target"
+      run_once: true
+
+- name: The base every terraform/vms VM gets
+  ansible.builtin.import_playbook: ../vm-base/main.yaml
+
+- name: This repo, read-only
+  ansible.builtin.import_playbook: ../../docker/repo-checkout/main.yaml
+
+- name: The checkout follows main
+  ansible.builtin.import_playbook: ../../docker/repo-sync/main.yaml

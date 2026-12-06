@@ -17,7 +17,7 @@
 # Tailscale, point Ansible at its tailnet address (its LAN address, 10.10.80.10, is not routed
 # over Tailscale):  -l tailscale-gateway -e ansible_host=<its 100.x address>
 - name: SSH baseline (keys only)
-  hosts: docker:mgmt:proxmox:tailscale_gateway:backup_servers
+  hosts: docker:mgmt:proxmox:tailscale_gateway:backup_servers:runners
   gather_facts: false
   become: "{{ ansible_user != 'root' }}"
 

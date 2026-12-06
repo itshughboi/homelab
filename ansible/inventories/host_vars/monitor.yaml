@@ -1,0 +1,12 @@
+---
+# The monitoring VM (terraform/vms, VM 112).
+
+# The second disk (terraform/vms data_disk), formatted and mounted by playbooks/ubuntu/vm-base. At
+# /home/hughboi/data, where every Docker host keeps its services' data, so the stack's paths match.
+data_disk:
+  device: /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1
+  label: data
+  mount: /home/hughboi/data
+
+# This repo, checked out at ~hughboi/homelab with a read-only deploy key (playbooks/docker/repo-checkout).
+repo_checkout_managed: true

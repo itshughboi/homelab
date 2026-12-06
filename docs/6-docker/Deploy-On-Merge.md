@@ -35,7 +35,7 @@ SSH key and the SOPS age key, as it did before.
 
 - **adguard**: it's the DNS for the whole LAN. It needs a checked rollout with rollback, like
   bind9-deploy has; until then it's done by hand.
-- **gitea**: the Gitea runner is in that stack, so CI would stop itself halfway through.
+- **gitea-runner**: the CI runner itself; a deploy started by CI would stop the job running it. Its own playbook, from Semaphore (`apps/docker/gitea-runner/README.md`). Gitea itself deploys on merge since the runner left its stack (2026-12-03).
 - **semaphore**: it would restart under its own deploy task.
 
 A new service directory without a line in the file makes the workflow fail with a message saying
@@ -107,8 +107,8 @@ scripts/deploy-on-merge.sh <old-sha> <new-sha> --plan
    `service`, optional `allow_no_secrets`; "Allow override Limit" on) and `bind9-deploy`
    (arguments `["--limit","athena"]`).
 2. Gitea → repo Settings → Actions → Secrets: `SEMAPHORE_API_TOKEN`. The workflow talks to
-   Semaphore at `http://10.10.10.8:3001` (directly on Athena, where the runner also lives), not
-   `https://semaphore.hughboi.cc`: BIND refuses queries from the CI network, and that hostname goes
+   Semaphore at `http://10.10.10.8:3001` (directly on Athena's LAN address), not
+   `https://semaphore.hughboi.cc`: that hostname goes
    through Traefik, so deploying Traefik would cut the deploy's own connection (first real run,
    2026-10-21, failed on exactly the DNS part). The project id defaults to 1 in the script. Don't store it as a
    secret: Gitea masks every secret's value in every CI log, so a secret `1` turns every 1 into `***`.

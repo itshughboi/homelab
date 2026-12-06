@@ -1,0 +1,128 @@
+---
+# The Gitea Actions runner on the runner VM (10.10.10.11): apps/docker/gitea-runner, deployed into
+# /srv/gitea-runner. The VM keeps no checkout of this repo, no SOPS key and no SSH key, so a CI job
+# that broke out of its container would find nothing to push with or decrypt: this playbook copies
+# the two files from the controller and decrypts the registration token there.
+#
+# What it does:
+#   1. Refuses to run unless Docker is on the host (playbooks/ubuntu/setup-runner installs it).
+#   2. Copies compose.yaml and config.yaml from apps/docker/gitea-runner.
+#   3. Decrypts REGISTRATION_TOKEN from .env.sops on the controller, writes .env (0600), runs
+#      `docker compose up -d` (recreating the container when config.yaml changed, since it is read at
+#      start), then removes .env from the host again, also when the run fails.
+#   4. Health gate: the container is running on two checks in a row, and the runner is registered
+#      (data/.runner exists: it registers itself on first start, then only reads that file).
+#
+# Run it from Semaphore (template gitea-runner): apps/docker/ secrets decrypt only with the homelab
+# age key, which is on Athena. By hand on Athena:
+#   cd ~/homelab/ansible && ansible-playbook playbooks/docker/gitea-runner/main.yaml
+# A new registration (new token, or the runner deleted in Gitea): remove /srv/gitea-runner/data/.runner
+# on the VM, then run this again.
+- name: Gitea Actions runner
+  hosts: runners
+  gather_facts: false
+  become: true
+  vars:
+    stack_src: "{{ playbook_dir }}/../../../../apps/docker/gitea-runner"
+    stack_dir: /srv/gitea-runner
+
+  tasks:
+    - name: Docker is installed
+      ansible.builtin.command: docker compose version
+      register: compose_version
+      changed_when: false
+      failed_when: compose_version.rc != 0
+      check_mode: false
+
+    - name: The registration token (SOPS, on the controller)
+      ansible.builtin.command: >-
+        sops -d --input-type dotenv --output-type dotenv --extract '["REGISTRATION_TOKEN"]'
+        {{ (stack_src ~ '/.env.sops') | quote }}
+      delegate_to: localhost
+      become: false
+      register: token
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Folders
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - "{{ stack_dir }}"
+        - "{{ stack_dir }}/data"
+
+    - name: compose.yaml
+      ansible.builtin.copy:
+        src: "{{ stack_src }}/compose.yaml"
+        dest: "{{ stack_dir }}/compose.yaml"
+        owner: root
+        group: root
+        mode: "0644"
+      register: compose_file
+
+    - name: config.yaml
+      ansible.builtin.copy:
+        src: "{{ stack_src }}/config.yaml"
+        dest: "{{ stack_dir }}/config.yaml"
+        owner: root
+        group: root
+        mode: "0644"
+      register: config_file
+
+    - name: Start the runner (the token is on the host only for this)
+      block:
+        - name: .env
+          ansible.builtin.copy:
+            content: "REGISTRATION_TOKEN={{ token.stdout | trim }}\n"
+            dest: "{{ stack_dir }}/.env"
+            owner: root
+            group: root
+            mode: "0600"
+          no_log: true
+
+        - name: docker compose up
+          ansible.builtin.command:
+            cmd: docker compose up -d {{ '--force-recreate' if config_file.changed else '' }}
+            chdir: "{{ stack_dir }}"
+          register: up
+          changed_when: "'Started' in up.stderr or 'Recreated' in up.stderr or 'Created' in up.stderr"
+
+      always:
+        - name: Remove .env again
+          ansible.builtin.file:
+            path: "{{ stack_dir }}/.env"
+            state: absent
+
+    - name: Running on two checks in a row
+      ansible.builtin.shell: |
+        set -eu
+        for i in 1 2; do
+          [ "$(docker inspect -f '{{ '{{' }}.State.Running{{ '}}' }}' gitea-runner)" = true ] || { docker logs --tail 20 gitea-runner; exit 1; }
+          sleep 10
+        done
+      changed_when: false
+      check_mode: false
+
+    - name: Registered with Gitea
+      ansible.builtin.wait_for:
+        path: "{{ stack_dir }}/data/.runner"
+        timeout: 60
+
+    - name: What Gitea knows it as
+      ansible.builtin.shell: |
+        set -o pipefail
+        python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r.get("name"), r.get("address"), r.get("labels"))' {{ (stack_dir ~ '/data/.runner') | quote }}
+      args:
+        executable: /bin/bash
+      register: runner_file
+      changed_when: false
+      check_mode: false
+
+    - name: Done
+      ansible.builtin.debug:
+        msg: "runner up: {{ runner_file.stdout }}. Gitea: hughboi/homelab -> Settings -> Actions -> Runners shows it as Idle."

@@ -1,0 +1,143 @@
+---
+# This repo checked out at ~hughboi/homelab (where sops-deploy and repo-sync expect it), with a
+# READ-ONLY deploy key: the host can fetch, never push, and holds no token. Only on hosts that opted in
+# (host_vars repo_checkout_managed: true; the monitoring VM first). dock-prod and Athena still fetch
+# with a stored token and push over SSH; moving them to this is a follow-up.
+#
+# What it does:
+#   1. Makes an SSH key on the host (~hughboi/.ssh/homelab-deploy). The private half never leaves it.
+#   2. Adds the public half to the repo in Gitea as a read-only deploy key named "deploy: <host>",
+#      through the API, from the controller (once; it is never added twice).
+#   3. An SSH host entry gitea-deploy (Gitea's SSH on 10.10.10.8:222, by IP: no dependency on DNS or
+#      Traefik), then clones main, or points an existing checkout's origin at it.
+#   4. Checks the host can fetch.
+#
+# Runs from the Mac (the Gitea token comes from GITEA_TOKEN, else the one git keeps in the macOS
+# keychain for gitea.hughboi.cc, as scripts/gitea-lib.sh does):
+#   (cd ansible && ansible-playbook playbooks/docker/repo-checkout/main.yaml -l monitor -e ansible_ssh_private_key_file=~/.ssh/homelab-mac_id_ed25519)
+# Normally through playbooks/ubuntu/setup-monitor. Remove a host's key: Gitea -> repo -> Settings ->
+# Deploy Keys.
+- name: Homelab checkout with a read-only deploy key
+  hosts: docker
+  gather_facts: false
+  become: true
+  vars:
+    repo_dir: /home/hughboi/homelab
+    repo_user: hughboi
+    key_path: /home/hughboi/.ssh/homelab-deploy
+    gitea_api: https://gitea.hughboi.cc/api/v1
+    gitea_repo: hughboi/homelab
+
+  tasks:
+    - name: Only hosts that opted in (host_vars repo_checkout_managed)
+      ansible.builtin.meta: end_host
+      when: not (repo_checkout_managed | default(false) | bool)
+
+    - name: .ssh folder
+      ansible.builtin.file:
+        path: /home/hughboi/.ssh
+        state: directory
+        owner: "{{ repo_user }}"
+        group: "{{ repo_user }}"
+        mode: "0700"
+
+    - name: The deploy key (made here, once)
+      ansible.builtin.command:
+        cmd: runuser -u {{ repo_user }} -- ssh-keygen -q -t ed25519 -N "" -C "deploy@{{ inventory_hostname }}" -f {{ key_path }}
+        creates: "{{ key_path }}"
+
+    - name: Its public half
+      ansible.builtin.slurp:
+        src: "{{ key_path }}.pub"
+      register: pub
+
+    - name: The Gitea token (controller)
+      ansible.builtin.shell: |
+        if [ -n "${GITEA_TOKEN:-}" ]; then printf '%s' "$GITEA_TOKEN"
+        else printf 'protocol=https\nhost=gitea.hughboi.cc\n\n' | git credential-osxkeychain get 2>/dev/null | sed -n 's/^password=//p'; fi
+      delegate_to: localhost
+      become: false
+      register: token
+      changed_when: false
+      check_mode: false
+      no_log: true
+      failed_when: token.stdout | length == 0
+
+    - name: The repo's deploy keys
+      ansible.builtin.uri:
+        url: "{{ gitea_api }}/repos/{{ gitea_repo }}/keys"
+        headers:
+          Authorization: "token {{ token.stdout }}"
+        return_content: true
+      delegate_to: localhost
+      become: false
+      register: keys
+      check_mode: false
+      no_log: true
+
+    - name: Key type and body, for comparing
+      ansible.builtin.set_fact:
+        pub_key: "{{ (pub.content | b64decode).split()[:2] | join(' ') }}"
+        known_keys: "{{ keys.json | map(attribute='key') | join(' | ') }}"
+
+    - name: Add it as a read-only deploy key
+      ansible.builtin.uri:
+        url: "{{ gitea_api }}/repos/{{ gitea_repo }}/keys"
+        method: POST
+        headers:
+          Authorization: "token {{ token.stdout }}"
+        body_format: json
+        body:
+          title: "deploy: {{ inventory_hostname }}"
+          key: "{{ pub_key }}"
+          read_only: true
+        status_code: [201]
+      delegate_to: localhost
+      become: false
+      changed_when: true
+      no_log: true
+      when: pub_key not in known_keys   # type and body; Gitea may store the key without its comment
+
+    - name: SSH entry for Gitea (by IP, the deploy key only)
+      ansible.builtin.blockinfile:
+        path: /home/hughboi/.ssh/config
+        create: true
+        owner: "{{ repo_user }}"
+        group: "{{ repo_user }}"
+        mode: "0600"
+        marker: "# {mark} managed by ansible/playbooks/docker/repo-checkout"
+        block: |
+          Host gitea-deploy
+            HostName 10.10.10.8
+            Port 222
+            User git
+            IdentityFile {{ key_path }}
+            IdentitiesOnly yes
+            StrictHostKeyChecking accept-new
+
+    - name: Clone main (if there is no checkout yet)
+      ansible.builtin.command:
+        cmd: runuser -u {{ repo_user }} -- git clone --branch main gitea-deploy:{{ gitea_repo }}.git {{ repo_dir }}
+        creates: "{{ repo_dir }}/.git"
+
+    - name: Where origin points
+      ansible.builtin.command: runuser -u {{ repo_user }} -- git -C {{ repo_dir }} remote get-url origin
+      register: origin
+      changed_when: false
+      check_mode: false
+
+    - name: Origin is Gitea through the deploy key
+      ansible.builtin.command: runuser -u {{ repo_user }} -- git -C {{ repo_dir }} remote set-url origin gitea-deploy:{{ gitea_repo }}.git
+      changed_when: true
+      when: origin.stdout != 'gitea-deploy:' ~ gitea_repo ~ '.git'
+
+    - name: It can fetch (and only fetch)
+      ansible.builtin.command: runuser -u {{ repo_user }} -- git -C {{ repo_dir }} ls-remote --heads origin main
+      register: lsremote
+      changed_when: false
+      check_mode: false
+      failed_when: lsremote.rc != 0 or 'refs/heads/main' not in lsremote.stdout
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: "{{ repo_dir }} fetches {{ gitea_repo }} with the read-only deploy key 'deploy: {{ inventory_hostname }}'; main is at {{ lsremote.stdout.split()[0][:7] }}"

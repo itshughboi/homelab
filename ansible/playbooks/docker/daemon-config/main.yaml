@@ -1,7 +1,7 @@
 ---
 # Docker daemon defaults and journald size on the Docker hosts, without restarting containers.
 #
-#   ansible-playbook playbooks/docker/daemon-config/main.yaml            # both hosts
+#   ansible-playbook playbooks/docker/daemon-config/main.yaml            # every Docker host (and the runner VM)
 #   ansible-playbook playbooks/docker/daemon-config/main.yaml -l athena  # one host
 #   add --check --diff to see the change first
 #
@@ -21,7 +21,7 @@
 #   A docker.service drop-in restarts exactly those containers right after dockerd (re)starts.
 
 - name: Docker daemon defaults and journald size
-  hosts: docker
+  hosts: docker:runners
   gather_facts: false
   become: true
 

@@ -1,0 +1,138 @@
+---
+# The base every VM built by terraform/vms gets (group tofu_vms: runner, monitor), in order. Each step
+# is the playbook every other host uses; this file puts them in order and adds what those hosts got
+# another way: Docker Engine from Docker's repository the Ubuntu 26.04 way (deb822; the old
+# playbooks/docker/install-docker.yaml uses apt-key, which 26.04 no longer has), the node exporter,
+# and the VM's data disk (host_vars data_disk, from terraform/vms data_disk).
+#
+# Run through the VM's own playbook (setup-runner, setup-monitor), which adds what only that VM needs.
+# On its own, for one VM:
+#   (cd ansible && ansible-playbook playbooks/ubuntu/vm-base/main.yaml -l monitor -e ansible_ssh_private_key_file=~/.ssh/homelab-mac_id_ed25519)
+- name: Only for one VM of terraform/vms
+  hosts: all
+  gather_facts: false
+  any_errors_fatal: true
+  # run_once below needs the linear strategy (the default), so it is set rather than left implied.
+  strategy: linear
+  tasks:
+    - name: The run is limited to one VM in tofu_vms (the imported playbooks also target other hosts)  # noqa: run-once[task]
+      ansible.builtin.assert:
+        that: (ansible_limit | default('')) in groups['tofu_vms']
+        fail_msg: "add -l <one of {{ groups['tofu_vms'] | join(', ') }}>: the imported playbooks would otherwise run on every host they target"
+      run_once: true
+
+- name: SSH baseline
+  ansible.builtin.import_playbook: ../ssh-baseline/main.yaml
+
+- name: DNS through BIND only
+  ansible.builtin.import_playbook: ../dns-client/main.yaml
+
+- name: No firmware update checks
+  ansible.builtin.import_playbook: ../vm-fwupd-off/main.yaml
+
+- name: Docker Engine and node exporter
+  hosts: tofu_vms
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Docker's signing key
+      ansible.builtin.get_url:
+        url: https://download.docker.com/linux/ubuntu/gpg
+        dest: /etc/apt/keyrings/docker.asc
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Docker's repository (deb822)
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/docker.sources
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by ansible/playbooks/ubuntu/vm-base
+          Types: deb
+          URIs: https://download.docker.com/linux/ubuntu
+          Suites: {{ ansible_facts['distribution_release'] }}
+          Components: stable
+          Architectures: amd64
+          Signed-By: /etc/apt/keyrings/docker.asc
+
+    - name: Docker Engine and the Compose plugin
+      ansible.builtin.apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-buildx-plugin
+          - docker-compose-plugin
+        update_cache: true
+
+    # Not core-install: it also starts qemu-guest-agent, which fails without the agent device, and the
+    # agent is off for these VMs (terraform/vms). The NFS client isn't needed here.
+    - name: Node exporter (host metrics for the central monitoring)
+      ansible.builtin.apt:
+        name: prometheus-node-exporter
+
+    - name: Node exporter and Docker run at boot
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop:
+        - prometheus-node-exporter
+        - docker
+
+- name: Docker daemon defaults
+  ansible.builtin.import_playbook: ../../docker/daemon-config/main.yaml
+
+- name: The data disk (where the VM has one)
+  hosts: tofu_vms
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Nothing to do without a data disk
+      ansible.builtin.meta: end_host
+      when: data_disk is not defined
+
+    - name: The disk is attached (terraform/vms data_disk)
+      ansible.builtin.stat:
+        path: "{{ data_disk.device }}"
+      register: data_dev
+      failed_when: not data_dev.stat.exists
+
+    # Only where the disk has no filesystem yet: an existing one (and its data) is never touched.
+    - name: A filesystem on it, if it has none
+      community.general.filesystem:
+        fstype: ext4
+        dev: "{{ data_disk.device }}"
+        opts: "-L {{ data_disk.label }}"
+
+    # By label, so it doesn't depend on the device name. nofail: the VM still boots if the disk is
+    # missing (the services that need it then fail loudly instead). Freed space goes back to the
+    # thin pool through Ubuntu's weekly fstrim.timer (the disk has discard on in terraform/vms).
+    - name: Mounted, and at every boot
+      ansible.posix.mount:
+        path: "{{ data_disk.mount }}"
+        src: "LABEL={{ data_disk.label }}"
+        fstype: ext4
+        opts: defaults,nofail
+        state: mounted
+
+    - name: Owned by hughboi (the services' data folders go in it)
+      ansible.builtin.file:
+        path: "{{ data_disk.mount }}"
+        state: directory
+        owner: hughboi
+        group: hughboi
+        mode: "0755"
+
+    - name: Size
+      ansible.builtin.command: df -h --output=size,used,avail,target {{ data_disk.mount | quote }}
+      register: data_df
+      changed_when: false
+      check_mode: false
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: "{{ data_df.stdout_lines }}"

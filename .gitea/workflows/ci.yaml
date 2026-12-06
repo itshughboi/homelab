@@ -561,10 +561,9 @@ jobs:
           fetch-depth: 0   # needs the "before" commit to diff against
       - name: Deploy each changed service via Semaphore
         env:
-          # Semaphore directly on Athena (same host as the runner), not https://semaphore.hughboi.cc:
-          # that name only resolves through BIND, which refuses the CI network, and it's served by
-          # Traefik on dock-prod, so deploying Traefik would cut the connection being used to watch
-          # the deploy. Not a secret.
+          # Semaphore directly on Athena's LAN address, not https://semaphore.hughboi.cc: that name is
+          # served by Traefik on dock-prod, so deploying Traefik would cut the connection being used to
+          # watch the deploy. Not a secret.
           SEMAPHORE_URL: http://10.10.10.8:3001
           SEMAPHORE_API_TOKEN: ${{ secrets.SEMAPHORE_API_TOKEN }}
         run: bash scripts/deploy-on-merge.sh "${{ github.event.before }}" "${{ github.sha }}"

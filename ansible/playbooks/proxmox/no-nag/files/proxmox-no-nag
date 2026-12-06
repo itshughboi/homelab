@@ -1,0 +1,24 @@
+#!/bin/bash
+# Managed by ansible/playbooks/proxmox/no-nag. Removes the "No valid subscription" pop-up from the
+# web interface of Proxmox VE and PBS (both use proxmox-widget-toolkit). apt runs this after every
+# package change (/etc/apt/apt.conf.d/86proxmox-no-nag), because an update of the toolkit puts the
+# original file back. Safe to run any number of times.
+#
+# How: the pop-up shows when the subscription status is not 'active'. On the line that checks it,
+# '!==' becomes '==' and 'active' becomes 'NoMoreNagging', so the check is never true.
+# Exit status: 0 patched or already patched (or no toolkit installed), 1 the file has changed
+# upstream and the patch no longer matches (the playbook fails on that; apt only prints it).
+set -u
+js=/usr/share/javascript/proxmox-widget-toolkit/proxmoxlib.js
+
+[ -s "$js" ] || exit 0
+grep -qF NoMoreNagging "$js" && exit 0
+
+sed -i '/data\.status/{s/!==/==/;s/active/NoMoreNagging/}' "$js"
+
+if grep -qF NoMoreNagging "$js"; then
+  echo "proxmox-no-nag: subscription pop-up removed (reload the page with Cmd-Shift-R)"
+  exit 0
+fi
+echo "proxmox-no-nag: $js has changed upstream; the pop-up is still on. Update ansible/playbooks/proxmox/no-nag." >&2
+exit 1

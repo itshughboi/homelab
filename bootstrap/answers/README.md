@@ -10,7 +10,7 @@ using them: [the bootstrap runbook](../README.md).
 | `pve-srv-2.toml` | mini PC (HCAR5000-MI) | 10.10.10.2 | `nvme0n1` | `enp4s0`, MAC `c8:ff:bf:00:80:7d` (pinned) | Yes |
 | `pve-srv-3.toml` | mini PC | 10.10.10.3 | `nvme0n1` | `enp4s0`, MAC `1c:83:41:40:ff:0c` (pinned) | Yes |
 | `pve-srv-4.toml` | mini PC (HCAR5000-MI) | 10.10.10.4 | `sda` (SATA M.2, no NVMe) | `enp3s0`, MAC `c8:ff:bf:03:f3:51` (pinned) | Yes |
-| `pbs-test.toml` | throwaway PBS VM 107 on pve-srv-1 ([terraform/pbs](../../terraform/pbs/README.md)); a PBS installer ISO, not the Proxmox VE one | 10.10.10.7 | `sda` (the VM's 25 GB disk) | first card, MAC `bc:24:11:50:42:07` (set by OpenTofu) | Yes |
+| `pbs-test.toml` | throwaway PBS VM 206 (10.10.10.206) on pve-srv-1 ([terraform/pbs](../../terraform/pbs/README.md)); a PBS installer ISO, not the Proxmox VE one | 10.10.10.7 | `sda` (the VM's 25 GB disk) | first card, MAC `bc:24:11:50:42:07` (set by OpenTofu) | Yes |
 
 **Disk:** `disk-list = ["nvme0n1"]`, except pve-srv-4, which has no NVMe: its boot drive is a SATA
 M.2, so it uses `disk-list = ["sda"]` (its Longhorn disk is `sdb`). The mini PCs' 500 GB SATA disk is for Longhorn, and

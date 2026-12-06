@@ -1,9 +1,14 @@
+# The runner VM's act_runner config (apps/docker/gitea-runner). Copied to /srv/gitea-runner by
+# ansible/playbooks/docker/gitea-runner; a change here takes effect on the next run of that playbook
+# (it restarts the runner when this file changed).
 log:
   level: info
 
 runner:
   file: .runner
-  capacity: 1
+  # Two jobs at once: the VM has 4 cores and 6 GB, and a CI run is ~15 small jobs (it had 1 on Athena,
+  # which also ran Gitea, Semaphore and BIND).
+  capacity: 2
   envs: {}
   env_file: .env
   timeout: 3h
@@ -22,30 +27,27 @@ runner:
     - "ubuntu-24.04:docker://docker.gitea.com/runner-images:ubuntu-24.04"
     - "ubuntu-22.04:docker://docker.gitea.com/runner-images:ubuntu-22.04"
 
+# Off: no workflow uses actions/cache, and the cache server would be one more open port on the LAN.
 cache:
-  enabled: true
+  enabled: false
   dir: ""
   host: ""
   port: 0
   external_server: ""
 
 container:
-  # Job containers join the network Gitea is on so they can reach http://gitea:3000. It must be the
-  # real Docker network name: Compose names it gitea_gitea (pinned in compose.yaml). "gitea" made
-  # every CI job fail with "network gitea not found".
-  network: "gitea_gitea"
+  # Empty: act_runner makes a network for each job and removes it afterwards. (On Athena jobs joined
+  # gitea_gitea to reach http://gitea:3000; here Gitea is http://10.10.10.8:3000 on the LAN.)
+  network: ""
   privileged: false
-  # DNS for job containers: BIND9, then Quad9. Without this they inherit Athena's DHCP resolver
-  # list, which includes AdGuard -> Unbound; that intermittently SERVFAILs CDN names
-  # (release-assets.githubusercontent.com, Galaxy's S3 host) and failed tool downloads in CI.
-  # Remove once Athena resolves via BIND9 only (audit finding #8).
-  # BIND only (it now allows this network, acl athena-docker): no plain-text 9.9.9.9 fallback
+  # DNS for job containers: BIND only, like every server (docs/1-networking/DNS-Design.md). Their
+  # queries leave the VM as 10.10.10.11 (NAT), which BIND allows (acl home-vlans).
   options: "--dns 10.10.10.8"
   workdir_parent:
   valid_volumes: []
   # "-": act_runner still uses the socket to start job containers, but does NOT mount it into
   # them. No workflow needs Docker inside a job (compose-check only runs `docker compose config`),
-  # and a mounted socket would give any job root on Athena (security backlog #3).
+  # and a mounted socket would give any job root on the VM (security backlog #3).
   docker_host: "-"
   force_pull: false  # Use cached images for faster job startup
   force_rebuild: false

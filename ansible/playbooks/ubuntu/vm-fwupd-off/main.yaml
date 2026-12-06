@@ -5,14 +5,14 @@
 # download times out (6 of ~168 runs in a week on each VM) the oneshot unit is left "failed", and
 # the Talos Prometheus raises NodeSystemdServiceFailed (2026-10-21 12:14).
 #
-#   ansible-playbook playbooks/ubuntu/vm-fwupd-off/main.yaml            # dock-prod + athena
+#   ansible-playbook playbooks/ubuntu/vm-fwupd-off/main.yaml            # dock-prod, athena, runner
 #   add --check --diff first to preview
 #
 # Physical hosts (Proxmox) keep fwupd: their firmware is real. Undo on a VM:
 #   systemctl unmask fwupd-refresh.timer fwupd.service && systemctl enable --now fwupd-refresh.timer
 
 - name: Turn off firmware update checks on VMs
-  hosts: docker
+  hosts: docker:runners
   gather_facts: false
   become: true
   tasks:

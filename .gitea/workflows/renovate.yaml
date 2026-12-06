@@ -25,9 +25,9 @@ jobs:
       - name: Run Renovate
         env:
           RENOVATE_PLATFORM: gitea
-          # Job containers sit on Gitea's Docker network: talk to it directly, and clone through
-          # the same address instead of the public URL.
-          RENOVATE_ENDPOINT: http://gitea:3000/api/v1
+          # Gitea directly on Athena's LAN address (the same way CI reaches Semaphore on :3001), and
+          # clone through the same address instead of the public URL.
+          RENOVATE_ENDPOINT: http://10.10.10.8:3000/api/v1
           RENOVATE_GIT_URL: endpoint
           RENOVATE_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
           RENOVATE_REPOSITORIES: hughboi/homelab

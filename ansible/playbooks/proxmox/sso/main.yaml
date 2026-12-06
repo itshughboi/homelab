@@ -13,7 +13,9 @@
 #      changed (any_errors_fatal). The secret goes from Pocket ID to the hosts through Ansible's
 #      memory and stdin: never logged, never on a command line, not in git.
 #   3. Each installation: the users and their roles in pve_users (who may log in, with what).
-#   4. After a new secret on both: the date on Athena (tasks/record-rotation.yaml, sso-proxmox), so
+#   4. Each installation: Pocket is the login screen's default realm (pveum realm modify --default),
+#      so it is already picked when the page opens. root@pam: choose "Linux PAM" in the list.
+#   5. After a new secret on both: the date on Athena (tasks/record-rotation.yaml, sso-proxmox), so
 #      the quarterly rotation in .gitea/workflows/scheduled.yaml needs no commit.
 # root@pam stays as it is: the emergency login for when Pocket ID is down.
 #
@@ -266,6 +268,19 @@
       check_mode: false
       failed_when: "'pocket.hughboi.cc' not in auth_url.stdout or ('client_id=' ~ client_id) not in auth_url.stdout"
       when: not ansible_check_mode or realm_ok | bool
+
+    # Read again here: the realm may only have been created above. The login screen opens on the
+    # default realm unless the browser remembers another one ("Save User name").
+    - name: The realm now (for the default)
+      ansible.builtin.shell: pvesh get /access/domains/{{ realm }} --output-format json 2>/dev/null || echo '{}'
+      register: realm_now
+      changed_when: false
+      check_mode: false
+
+    - name: Pocket is the login screen's default realm
+      ansible.builtin.command: pveum realm modify {{ realm }} --default 1
+      changed_when: true
+      when: ((realm_now.stdout | from_json).get('default', 0) | int) != 1
 
     - name: Done
       ansible.builtin.debug:

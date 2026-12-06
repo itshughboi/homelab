@@ -33,8 +33,7 @@ Roadmap Phase 3).
 - [ ] **mem_limit** on the memory-heavy apps (`jellyfin`, `immich`, `home-assistant`), so one OOM
   can't take its neighbours down.
 - [ ] **promgraftail** still runs two `privileged: true` containers, cAdvisor and the Intel GPU exporter (Telegraf no longer is): scope them down.
-- [ ] **gitea runner** still mounts `docker.sock` read-write (= root on its host, audit **C3**):
-  require PR approval for first-time contributors.
+- [ ] **gitea runner** still mounts `docker.sock` read-write (= root on its host, audit **C3**). Since 2026-12-03 that host is its own VM (`runner`), which holds no repo checkout, SOPS key or SSH key; jobs themselves get no socket. Left: require PR approval for first-time contributors.
 - [ ] **vaultwarden** is publicly reachable and holds everything (audit **H4**): Pocket ID
   forward-auth in front + IP-restrict `/admin`.
 
@@ -273,7 +272,8 @@ each with its reason): [`apps/docker/_sunset/`](../../apps/docker/_sunset/README
 
 | Service | Host | URL | Purpose |
 | --- | --- | --- | --- |
-| Gitea (+ CI runner) | Athena | https://gitea.hughboi.cc | Self-hosted Git |
+| Gitea | Athena | https://gitea.hughboi.cc | Self-hosted Git |
+| Gitea runner (`hermes`) | runner (VM 111) | — | Runs every CI job: checks, deploy-on-merge, scheduled jobs ([README](../../apps/docker/gitea-runner/README.md)) |
 | Semaphore | Athena | https://semaphore.hughboi.cc | Ansible Web UI (no schedules of its own: the timed jobs are started by `.gitea/workflows/scheduled.yaml`) |
 | Bind9 (+ Unbound, exporter) | Athena | 10.10.10.8:53 | Authoritative LAN DNS |
 | Alloy + cAdvisor (`alloy-athena`) | Athena | — | Ships Athena's container logs to Loki and exports its container metrics to Prometheus, both on dock-prod |

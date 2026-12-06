@@ -1,4 +1,4 @@
-# Throwaway Proxmox Backup Server VM (VM 107 on pve-srv-1), built by terraform/pbs. Served by the
+# Throwaway Proxmox Backup Server VM (VM 206 on pve-srv-1, address above the DHCP pool), built by terraform/pbs. Served by the
 # answer server, matched by the MAC that terraform/pbs/variables.tf gives the VM's first card.
 [global]
 keyboard = "en-us"
@@ -14,7 +14,7 @@ root-ssh-keys = [
 
 [network]
 source = "from-answer"
-cidr = "10.10.10.7/24"
+cidr = "10.10.10.206/24"
 dns = "10.10.10.8"
 gateway = "10.10.10.254"
 # The management card (the VM's first one). Required with source = "from-answer".

@@ -24,7 +24,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 WRITE=${1:-}; OUT=docs/Schedules.md
 KEY=${SSH_KEY:-$HOME/.ssh/homelab-mac_id_ed25519}
-HOSTS=("dock-prod hughboi@10.10.10.10" "athena hughboi@10.10.10.8" "pve-srv-1 root@10.10.10.1" "pve-srv-2 root@10.10.10.2" "pve-srv-3 root@10.10.10.3" "pve-srv-4 root@10.10.10.4" "pbs root@10.10.10.6")
+HOSTS=("dock-prod hughboi@10.10.10.10" "athena hughboi@10.10.10.8" "runner hughboi@10.10.10.11" "pve-srv-1 root@10.10.10.1" "pve-srv-2 root@10.10.10.2" "pve-srv-3 root@10.10.10.3" "pve-srv-4 root@10.10.10.4" "pbs root@10.10.10.6")
 D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
 RULES=apps/docker/promgraftail/prometheus/rules/hosts.yaml   # HostTimerOverdue names the timers it watches
 row() { printf '| %s | %s | %s | %s | %s | %s |\n' "$1" "$2" "$3" "$4" "$5" "$6" >> "$D/rows"; }

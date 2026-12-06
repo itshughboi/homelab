@@ -17,7 +17,8 @@ ezbookkeeping      dock-prod  sops
 fasten-health      dock-prod  sops
 filebrowser-quantum dock-prod sops
 freshrss           dock-prod  plain
-gitea              athena     manual  the Gitea runner is part of this stack: CI would stop itself mid-deploy. Run sops-deploy (Limit athena) from Semaphore
+gitea-runner       runner     manual  the CI runner itself: a deploy started by CI would stop the job running it. Run ansible/playbooks/docker/gitea-runner from Semaphore (template gitea-runner)
+gitea              athena     sops
 grimmory           dock-prod  sops
 hoarder            dock-prod  sops
 homepage           dock-prod  sops

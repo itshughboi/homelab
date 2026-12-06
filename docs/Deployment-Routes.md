@@ -48,7 +48,7 @@ Work down the questions; the first one that applies usually decides.
 ## Where services run today, and why
 
 - **Docker (production):** every live service. Some stay by design (Roadmap Phase 3): BIND9,
-  Gitea + runner and Semaphore (Athena); Traefik, Pocket ID, Vaultwarden, ntfy, AdGuard
+  Gitea and Semaphore (Athena), the CI runner (its own VM); Traefik, Pocket ID, Vaultwarden, ntfy, AdGuard
   (dock-prod); Jellyfin and Immich while they need the Arc GPU. Reasons per service: the root
   [README](../README.md).
 - **Talos (lab):** fresh instances of 15 apps (`apps/kubernetes/talos/apps/`), which proves each one runs there. An app's data

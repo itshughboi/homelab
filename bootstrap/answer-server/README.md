@@ -36,7 +36,7 @@ Needs the `age` package (`apt install age`).
 | pve-srv-2 | `c8:ff:bf:00:80:7c` (`eno1`), `c8:ff:bf:00:80:7d` (`enp4s0`, trunk) | Both seen in the installer's payload, 2026-10-24 |
 | pve-srv-3 | `1c:83:41:40:ff:0b` (`eno1`), `1c:83:41:40:ff:0c` (`enp4s0`, trunk) | Seen at its install, 2026-10-24 |
 | pve-srv-4 | `c8:ff:bf:03:f3:50` (`eno1`), `c8:ff:bf:03:f3:51` (`enp3s0`, trunk) | Both seen in the installer's payload, 2026-10-24 |
-| pbs-test (VM 107) | `bc:24:11:50:42:07` | A PBS VM built by `terraform/pbs` (the MAC is set in its `variables.tf`); served `pbs-test.toml` |
+| pbs-test (VM 206) | `bc:24:11:50:42:07` | A PBS VM built by `terraform/pbs` (the MAC is set in its `variables.tf`); served `pbs-test.toml` |
 
 The installer reports every port's MAC, so any one of a node's MACs is enough.
 

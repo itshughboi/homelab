@@ -1,0 +1,56 @@
+---
+# No "No valid subscription" pop-up when logging in to Proxmox VE or PBS (the hosts use the free
+# no-subscription repos: ansible/playbooks/proxmox/repos).
+#
+# The pop-up is in a file of the package proxmox-widget-toolkit, so every update of that package
+# brings it back. A one-off edit would last until the next update; this sets up the fix to stay:
+#   1. /usr/local/sbin/proxmox-no-nag: patches the file, does nothing if it is already patched.
+#   2. /etc/apt/apt.conf.d/86proxmox-no-nag: apt runs that script after every package change, so an
+#      update patches the new file straight away.
+#   3. Runs the script now, and fails if the patch no longer matches (Proxmox changed the code):
+#      then the script needs a new pattern, rather than the pop-up quietly coming back.
+# Nothing is restarted. Reload the page once (Cmd-Shift-R) to load the patched file.
+#
+#   cd ansible
+#   ansible-playbook playbooks/proxmox/no-nag/main.yaml --check --diff
+#   ansible-playbook playbooks/proxmox/no-nag/main.yaml
+# Undo on a host: rm /etc/apt/apt.conf.d/86proxmox-no-nag /usr/local/sbin/proxmox-no-nag, then
+#   apt reinstall proxmox-widget-toolkit
+- name: No subscription pop-up in the web interface
+  hosts: proxmox:backup_servers
+  gather_facts: false
+  become: false
+  vars:
+    ansible_become: false
+
+  tasks:
+    - name: The patch script
+      ansible.builtin.copy:
+        src: proxmox-no-nag
+        dest: /usr/local/sbin/proxmox-no-nag
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: apt runs it after every package change
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/86proxmox-no-nag
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          // Managed by ansible/playbooks/proxmox/no-nag. Updates of proxmox-widget-toolkit bring the
+          // subscription pop-up back; this removes it again after every package change.
+          DPkg::Post-Invoke { "if [ -x /usr/local/sbin/proxmox-no-nag ]; then /usr/local/sbin/proxmox-no-nag || true; fi"; };
+
+    - name: Patched already?
+      ansible.builtin.command: grep -qF NoMoreNagging /usr/share/javascript/proxmox-widget-toolkit/proxmoxlib.js
+      register: patched
+      changed_when: false
+      failed_when: patched.rc > 1
+      check_mode: false
+
+    - name: Patch it now (fails if Proxmox changed the code)
+      ansible.builtin.command: /usr/local/sbin/proxmox-no-nag
+      changed_when: true
+      when: patched.rc != 0

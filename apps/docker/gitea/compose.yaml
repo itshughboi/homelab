@@ -66,39 +66,6 @@ services:
     networks:
       - gitea
 
-  runner:
-    container_name: gitea-runner
-    image: docker.io/gitea/act_runner:0.4.0
-    restart: unless-stopped
-    security_opt:
-      - no-new-privileges:true
-    logging:
-      driver: json-file
-      options:
-        max-size: "20m"
-        max-file: "3"
-        tag: "{{.Name}}"
-        labels: "com.docker.compose.project,com.docker.compose.service"
-    depends_on:
-      gitea:
-        condition: service_started
-    environment:
-      - CONFIG_FILE=/config.yml
-      # Same-host routing gap: gitea.hughboi.cc resolves to Athena itself, but nothing
-      # listens on 443 here — only dock-prod's Traefik terminates TLS for that hostname.
-      # Reach Gitea over the Docker network by service name instead (both containers
-      # share the 'gitea' network), skipping the public hostname/TLS hop entirely.
-      - GITEA_INSTANCE_URL=http://gitea:3000
-      - GITEA_RUNNER_REGISTRATION_TOKEN=${REGISTRATION_TOKEN}
-      - GITEA_RUNNER_NAME=Hermes
-    volumes:
-      - ./config.yaml:/config.yml   # config.yaml in git; the runner is told CONFIG_FILE=/config.yml above
-      - /home/hughboi/data/gitea/runner:/data
-      - /var/run/docker.sock:/var/run/docker.sock
-    networks:
-      - gitea
-
-
 volumes:
   db:
     name: gitea_db
@@ -111,6 +78,6 @@ networks:
   # under the gitea service is what actually limits its host-facing surface —
   # postgres has no ports: entry, so it's unreachable from outside regardless.
   gitea:
-    # Pinned to the name Compose already gave it (<project>_<network>), so nothing is recreated
-    # and the runner's config.yaml can name it reliably whatever directory compose runs from.
+    # Pinned to the name Compose already gave it (<project>_<network>), so nothing is recreated.
+    # (The CI runner used to join it; it has its own VM now: apps/docker/gitea-runner.)
     name: gitea_gitea

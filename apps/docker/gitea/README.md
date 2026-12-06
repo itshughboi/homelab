@@ -37,31 +37,8 @@ Sign-in is Pocket ID (`docs/5-security/Controls.md`). The setup is in Gitea's ow
 
 
 ## Runner
-1. Grab registration token from **Settings** -> **Actions** -> **Runners** -> **Create New Runner** and put it in `.env.sops` as `REGISTRATION_TOKEN` (`scripts/sops-set.sh gitea REGISTRATION_TOKEN` on Athena)
-2. If I need to recreate config file back to defaults run this:
-```sh
-sudo docker run --entrypoint="" --rm docker.io/gitea/act_runner:0.4.0 act_runner generate-config > config.yaml
-```
-3. Stand up container and you will see it in active runners once connected. This stack is never deployed on merge (the runner is part of it, so CI would stop itself mid-deploy): run the `sops-deploy` template with Limit `athena` from Semaphore (`apps/docker/deploy-targets.txt`)
 
-**How CI jobs run** (`config.yaml`): each job is a throwaway container from
-`docker.gitea.com/runner-images:ubuntu-*`, as root, on the `gitea_gitea` network (so it reaches
-`http://gitea:3000`). Things that bit us once the runner finally worked (2026-10-20):
-
-- **Network name:** must be the real Docker name `gitea_gitea` (Compose prefixes the project), or
-  every job fails with "network gitea not found".
-- **DNS:** jobs inherit Athena's resolvers unless told otherwise; Athena's DHCP list includes
-  AdGuard → Unbound, which intermittently SERVFAILs CDN hosts (GitHub release assets, Galaxy's
-  S3), so tool downloads failed at random. `options: "--dns 10.10.10.8 --dns 9.9.9.9"` pins jobs
-  to BIND9 + Quad9.
-- **Python is "externally managed"** (PEP 668): use `pip install --break-system-packages <tool>==<version>`
-  in workflows (the container is discarded after the job). Pin versions so CI doesn't change under you.
-- **Pin downloaded binaries by checksum**, not just version (the Trivy step shows how): release
-  assets do disappear (Trivy 0.58.1's did) and can be replaced.
-- After changing `config.yaml`: on Athena `git pull`, then `docker restart gitea-runner` (the file is
-  bind-mounted; a restart re-reads it).
-- Test a job's steps without pushing: `docker run --rm --network gitea_gitea --dns 10.10.10.8
-  -v ~/homelab:/repo:ro docker.gitea.com/runner-images:ubuntu-latest bash -c '<the step>'`.
+CI runs on its own VM since 2026-12-03: [`../gitea-runner/README.md`](../gitea-runner/README.md) (runner `hermes` on `runner`, 10.10.10.11). It was part of this stack until then, which is why this stack could not deploy on merge; now it does (`apps/docker/deploy-targets.txt`).
 
 ## Actions
 1. Clone desired repo to my machine

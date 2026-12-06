@@ -95,7 +95,7 @@ the API server, Arc A380 out of dock-prod).
 ## Phase 3: Docker down to its essentials
 
 What should stay on Docker even with a cluster (it must work when the cluster doesn't):
-**Traefik for the Docker side, BIND (Athena), Gitea + runner + Semaphore (Athena), Pocket ID,
+**Traefik for the Docker side, BIND (Athena), Gitea + Semaphore (Athena), the CI runner (its own VM), Pocket ID,
 Vaultwarden, ntfy, AdGuard**, and anything needing the Arc GPU until it's gone. Everything else
 moves. Then:
 

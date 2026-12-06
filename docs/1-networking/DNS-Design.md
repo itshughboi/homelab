@@ -91,9 +91,7 @@ How it's set:
 - Proxmox hosts: the same playbook, or the UI: node → System → DNS → DNS server 1 = `10.10.10.8`,
   servers 2 and 3 empty.
 - Containers: they inherit the host's list. Only Traefik and Homepage set `dns:`, and it's BIND.
-- CI job containers (Gitea runner on Athena, network `gitea_gitea` 172.18.0.0/16): `--dns 10.10.10.8`
-  only; BIND allows that network (acl `athena-docker`). Until 2026-10-21 BIND refused them and they fell
-  back to `9.9.9.9` in plain text.
+- CI job containers (the runner VM, `runner` 10.10.10.11, since 2026-12-03): `--dns 10.10.10.8` only; their queries leave the VM as 10.10.10.11, which BIND allows (acl `home-vlans`). On Athena (until 2026-12-03) they came from Docker's 172.18.0.0/16 (acl `athena-docker`, still needed for Alloy). Until 2026-10-21 BIND refused them and they fell back to `9.9.9.9` in plain text.
 - Talos nodes: `talos/lab/patches/common.yaml` `nameservers: [10.10.10.8]`.
 - VLANs: `network/unifi/dhcp.tsv`, applied by `scripts/unifi-dhcp.sh` (on merge): `10.10.10.8` for Management, OOB, Talos and Tailscale; Quad9 for the rest (Home: AdGuard from step 5d).
 - Tailscale: `network/tailscale/dns.json`, applied by `scripts/tailscale-dns.sh`.

@@ -112,6 +112,21 @@ for app in "${apps[@]}"; do
   fi
 done
 
+# Results of apps this script no longer dumps (retired, or moved off dock-prod) would otherwise stay in
+# node_exporter's folder and turn into a BackupStale alert that never clears. The script remembers which
+# apps it reported last time and removes the result of every one that is gone from its list.
+manifest=/var/lib/homelab/dock-prod-dumps.apps
+mkdir -p "$(dirname "$manifest")"
+if [ -f "$manifest" ]; then
+  while IFS= read -r old; do
+    [ -n "$old" ] || continue
+    if ! printf '%s\n' "${apps[@]}" | grep -qxF "$old"; then
+      rm -f "/var/lib/prometheus/node-exporter/backup_$old.prom" && echo "no longer dumped: $old (its backup result removed)"
+    fi
+  done < "$manifest"
+fi
+printf '%s\n' "${apps[@]}" > "$manifest"
+
 find "$OUT_ROOT" -mindepth 1 -maxdepth 1 -type d -mtime +"$KEEP_DAYS" -exec rm -rf {} +
 echo "dumps in $out: $(du -sh "$out" | cut -f1)"
 if [ ${#failed[@]} -gt 0 ]; then echo "failed: ${failed[*]}" >&2; exit 1; fi

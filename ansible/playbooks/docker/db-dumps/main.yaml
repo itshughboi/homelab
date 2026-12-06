@@ -13,6 +13,9 @@
 #
 # Each app reports through backup-report: urgent ntfy to the app's topic on failure, and a
 # critical alert (repeating every 6 h) if it fails or goes stale (26 h).
+# An app taken out of the script (retired or moved) has its last result removed on the next run
+# (the script keeps the list it reported in /var/lib/homelab/dock-prod-dumps.apps), so it cannot
+# turn into a BackupStale alert that never clears. That needs this playbook re-run after the change.
 #
 #   ansible-playbook playbooks/docker/db-dumps/main.yaml     # install/update + one run now
 #

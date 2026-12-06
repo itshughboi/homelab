@@ -17,4 +17,6 @@ pve_vm_startup:
   105:  { name: truenas,           order: 2, up: 90, down: 300 }  # NFS for dock-prod; ZFS import takes time
   108:  { name: athena,            order: 3, up: 45, down: 120 }  # DNS (BIND), Gitea, Semaphore
   110:  { name: dock-prod,         order: 4, up: 45, down: 180 }  # needs TrueNAS + DNS; many containers to stop
+  112:  { name: monitor,           order: 4, up: 30, down: 120 }  # needs DNS; up with dock-prod, so it sees the rest start
   106:  { name: pbs,               order: 5, down: 120 }          # nothing depends on it; backups run at 01:00
+  111:  { name: runner,            order: 6, down: 60 }           # CI jobs; needs Gitea (Athena), nothing needs it

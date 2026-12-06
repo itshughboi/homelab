@@ -1,11 +1,12 @@
 # Terraform
 
-The folder keeps its old name. `pbs/` is run with OpenTofu (`tofu`); `talos/` and `proxmox/` were last initialised with Terraform (their lock files say so) and CI still checks those two with Terraform 1.9.
+The folder keeps its old name. `pbs/` and `vms/` are run with OpenTofu (`tofu`); `talos/` and `proxmox/` were last initialised with Terraform (their lock files say so) and CI still checks those two with Terraform 1.9.
 
 | Folder | What it does | Status |
 |---|---|---|
 | [`talos/`](talos/README.md) | The six Talos VMs on the mini-PC cluster (pve-srv-2/3/4) and the Talos install on them | Live: the cluster was built from it. State on the Mac, encrypted copy in git |
 | [`pbs/`](pbs/README.md) | A Proxmox Backup Server VM from code, installed unattended; first target is the throwaway `pbs-test` | First slice: read its README for the status |
+| [`vms/`](vms/README.md) | Ubuntu VMs on pve-srv-1 cloned from the 26.04 cloud-init template: `runner` (Gitea Actions), `monitor` next | Written; the runner is the first VM |
 | [`proxmox/`](proxmox/README.md) | The Proxmox VMs Athena and dock-prod, cloned from template 9999 | Describes the VMs, but **has drift** and no shared state: read its README before any `apply` |
 | [`_sunset/`](_sunset/README.md) | The k3s VMs (never built), the old PBS VM file (never applied), the BIND9 DNS workspace and UniFi as code (UniFi is set by hand) | Retired |
 
