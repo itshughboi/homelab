@@ -60,7 +60,7 @@ generators:
 | Probes against unauthenticated endpoints, with the right `Host` header | Auth-protected health URLs return 401/403; Django checks `Host` |
 | Image tag ≥ production's | A data import from Docker must never be a downgrade |
 | Database sidecars: CPU limit 1 core | Tighter limits throttled them on bursts (checkpoints, vacuum) |
-| Namespaces that need host access: `pod-security.kubernetes.io/enforce: privileged` | Talos enforces `baseline` (home-assistant uses hostNetwork, tube-archivist's Elasticsearch needs IPC_LOCK) |
+| Namespaces that need host access: `pod-security.kubernetes.io/enforce: privileged` | Talos enforces `baseline` (no app needs it since home-assistant and tube-archivist were retired; the platform's longhorn-system and monitoring do) |
 | Telemetry off | e.g. Pocket ID `ANALYTICS_DISABLED=true` |
 
 ## 11.3 Network isolation (default-deny)
@@ -103,9 +103,7 @@ Hubble shows what's denied: `hubble observe --verdict DROPPED` (drop reason `POL
 
 ## 11.4 Add an app
 
-1. Create `apps/kubernetes/talos/apps/<app>/` with the files above (including `namespace: <app>`
-   and the `default-deny-ingress` component). Start from a similar app.
-   Give the container a restricted security context unless it can't run that way:
+1. Create `apps/kubernetes/talos/apps/<app>/` with the files above (including `namespace: <app>`, the `default-deny-ingress` component and, if it has volume claims, the `keep-volumes` component, which stops Argo CD pruning a claim and with it the data). Start from a similar app. Give the container a restricted security context unless it can't run that way:
 
    ```yaml
    securityContext:
@@ -119,7 +117,7 @@ Hubble shows what's denied: `hubble observe --verdict DROPPED` (drop reason `POL
    writes `ksops.yaml` and the `generators:` entry.
 3. Build it locally and read the output:
    `kustomize build --enable-alpha-plugins --enable-exec apps/kubernetes/talos/apps/<app>`.
-4. Uptime check: add the URL to `apps/docker/promgraftail/prometheus/uptime-targets.yaml` (group *Talos apps*; the checks run on dock-prod since 2026-10-22).
+4. Uptime check: add the URL to `apps/docker/monitoring/prometheus/uptime-targets.yaml` (group *Talos apps*; the checks run outside the cluster since 2026-10-22, on the monitor VM since 2026-12-07).
 5. Dashboard tile: `apps/homepage/config/services.yaml`.
 6. Commit, PR, merge. Argo CD creates the Application. *Verify:* Synced + Healthy, the URL loads,
    the uptime check is green.
@@ -131,7 +129,7 @@ its `kustomization.yaml`:
 
 ```yaml
 # PARKED to free lab memory: Argo CD keeps these at 0. Delete this block to run the app again
-# (and re-add its URL to apps/docker/promgraftail/prometheus/uptime-targets.yaml). Volumes are kept while parked.
+# (and re-add its URL to apps/docker/monitoring/prometheus/uptime-targets.yaml). Volumes are kept while parked.
 replicas:
   - name: paperless-webserver
     count: 0
@@ -140,7 +138,7 @@ replicas:
 List every Deployment/StatefulSet of the app. Comment out its uptime check (else it alerts).
 **Detached volumes are skipped by the nightly backup**: back up first if the data matters.
 
-Parked now: none (no app's `kustomization.yaml` has a `replicas:` block). Hoarder, paperless-ngx and tube-archivist were parked on the first lab's two 8 GiB workers; their manifests run one replica again and their URLs are in the uptime checks.
+Parked now: none (no app's `kustomization.yaml` has a `replicas:` block). Hoarder and paperless-ngx were parked on the first lab's two 8 GiB workers; their manifests run one replica again and their URLs are in the uptime checks. Tube Archivist was retired from the cluster on 2026-12-12 (`_sunset/tube-archivist`).
 
 ## 11.6 Retire an app (sunset)
 
@@ -203,24 +201,8 @@ How to read it:
   colours are only in `custom.css`; the data comes from the `kubernetes` and `longhorn` widgets.
 - **Search**: there's no search box. Start typing anywhere on the page: it finds services by name
   or description, and Enter with no match searches SearXNG (`quicklaunch` in `settings.yaml`).
-- **Layout ("Bento", live since 2026-10-22)**: every group is a rounded panel in one grid, each
-  with a coloured dot. Wide screen: **Proxmox** (one tile per host, pve-srv-1 to 4, with VMs/CPU/memory and temperatures) next to **Storage** (Longhorn: used %, free, healthy/degraded volumes;
-  TrueNAS: pools online, pool issues, uptime, free RAM; Synology: volume used %, free, temperature,
-  healthy disks; all from Prometheus, runbook 10.7), then the six app groups three across with
-  tiles two across inside each panel. Below 1500 px the hardware panels go full width and the
-  apps two across; on a phone one column. PBS has no numbers yet: its exporter is down while the
-  `synology` datastore is broken (PBS README §7). The CSS is the "Bento" section at the end of
-  `custom.css`; the previous look and other designs are in
-  `apps/kubernetes/talos/apps/homepage/candidates/` (try any with `preview.sh`, revert by copying
-  `0-classic/custom.css`).
-  Homepage serves a pre-built page and rebuilds it when it notices the config changed; if a layout
-  change doesn't show after a deploy, click the refresh icon bottom right (or open
-  `/api/revalidate` once).
-- **Hoarder, Paperless-ngx and Tube Archivist**: the Talos copies have no tiles of
-  their own. Their tiles point at production on Docker (whale badge), like Immich and Jellyfin. The
-  *Parked* group was retired 2026-10-22; to show a Talos copy, add a tile with its
-  `*.talos.hughboi.cc` URL. No calendar on Talos: its secret has no calendar URLs (how to add them: comment at the
-  end of `services.yaml`).
+- **Layout ("Bento", live since 2026-10-22)**: every group is a rounded panel in one grid, each with a coloured dot. Wide screen: **Proxmox** (one tile per host, pve-srv-1 to 4, with VMs/CPU/memory and temperatures) next to **Storage** (Longhorn: used %, free, healthy/degraded volumes; TrueNAS: pools online, pool issues, uptime, free RAM; Synology: volume used %, free, temperature, healthy disks; all from Prometheus, runbook 10.7), then the six app groups three across with tiles two across inside each panel. Below 1500 px the hardware panels go full width and the apps two across; on a phone one column. The CSS is the "Bento" section at the end of `custom.css`; the previous look and other designs are in `apps/kubernetes/talos/apps/homepage/candidates/` (try any with `preview.sh`, revert by copying `0-classic/custom.css`). Homepage serves a pre-built page and rebuilds it when it notices the config changed; if a layout change doesn't show after a deploy, click the refresh icon bottom right (or open `/api/revalidate` once).
+- **Hoarder and Paperless-ngx** (and Tube Archivist, Docker only): the Talos copies have no tiles of their own. Their tiles point at production on Docker (whale badge), like Immich and Jellyfin. The *Parked* group was retired 2026-10-22; to show a Talos copy, add a tile with its `*.talos.hughboi.cc` URL. No calendar on Talos: its secret has no calendar URLs (how to add them: comment at the end of `services.yaml`).
 - **One dot per card.** Green = the app answers its in-cluster HTTP check (`siteMonitor`). Cards
   with no web UI (Traefik, Cilium, cert-manager, ExternalDNS) show the pod status
   instead. Homepage would draw both dots; `custom.css` hides the pod dot when a card has an HTTP
@@ -251,6 +233,6 @@ token secret). Create one per dashboard so each can be revoked alone:
 writes it into the SOPS file; `--rotate` replaces it; `pve-token.sh homepage-minipc` does the same for `homepage@pve!talos` on the mini-PC cluster). By hand: `pveum user token add api@pam
 homepage-talos --privsep 1`, then `pveum acl modify / --tokens 'api@pam!homepage-talos' --roles
 PVEAuditor` on pve-srv-1, and put the values in the Secret with `secret.sh edit`.
-The Proxmox exporter no longer runs in the cluster (dock-prod since 2026-11-27); its tokens come from `scripts/pve-monitor-token.sh`.
+The Proxmox exporter no longer runs in the cluster (central stack since 2026-11-27, on the monitor VM since 2026-12-07); its tokens come from `scripts/pve-monitor-token.sh`.
 
 Next: [12 · Operations](12-Operations.md)

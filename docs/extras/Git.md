@@ -5,7 +5,7 @@
 ```sh
 git remote -v
 # origin  https://gitea.hughboi.cc/hughboi/homelab.git   (canonical — push here)
-# github  https://github.com/itshughboi/homelab-v2.git   (mirror — do not push here manually)
+# github  https://github.com/itshughboi/homelab-mirror.git   (private mirror, pushed by Gitea: do not push here by hand)
 ```
 
 The GitHub remote is a mirror **of** Gitea, not the other way around. A manual `git push

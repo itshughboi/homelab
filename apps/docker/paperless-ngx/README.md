@@ -1,20 +1,11 @@
-### Troubleshooting
-###### Permission Denied
-> These steps were for the NFS consume share `/mnt/truenas/paperless`. That share is gone (issue #68): the consume folder is now the local named volume `paperless-ngx_consume`, so they no longer apply.
-
-1. Create user on TrueNAS for paperless. Take note of UID & GID. 
-2. Create the NFS share and set the **Mapall User** to be **hughboi** and save
-3. Put UID & GID in .env of docker project
-4. Stand up and should be good to do
-
----
-
 # Paperless-ngx
 
 **URL:** https://paperless.hughboi.cc
 **Docs:** https://docs.paperless-ngx.com/
 
 Document management system. Scan, OCR, tag, and search all paper documents. Replaces physical filing. Documents are uploaded (mostly from the iPhone app) or dropped into the consume folder, OCR'd by Tika, converted to searchable PDF by Gotenberg, and stored with full-text search.
+
+By hand (first run, a fresh install): [MANUAL.md](MANUAL.md).
 
 ## Stack
 
@@ -63,15 +54,6 @@ Document management system. Scan, OCR, tag, and search all paper documents. Repl
 | `PAPERLESS_CONSUMER_RECURSIVE` | `TRUE` — watch subdirectories of the consume directory too |
 | `PAPERLESS_FILENAME_FORMAT` | `{{ original_name }}` — without this, imported files get renamed to sequential IDs instead of keeping their original name |
 | `USERMAP_UID` / `USERMAP_GID` | Host UID/GID (`3001`) the container writes files as — chosen to match the TrueNAS dataset's Mapall User when the consume folder was an NFS share |
-
-## First Run
-
-1. Secrets are in `.env.sops` (`scripts/sops-set.sh paperless-ngx KEY` on Athena to change one)
-2. Merge to `main`: deploy on merge runs Semaphore `sops-deploy` on dock-prod
-3. Navigate to https://paperless.hughboi.cc
-4. Log in with `PAPERLESS_ADMIN_USER` and `PAPERLESS_ADMIN_PASSWORD`
-5. Set up tags, document types, and correspondents under **Settings**
-6. Configure auto-matching rules for automatic tagging
 
 ## Backup
 

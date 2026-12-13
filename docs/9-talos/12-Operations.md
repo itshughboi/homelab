@@ -39,7 +39,7 @@ talosctl -n 10.10.30.51 get mc -o yaml            # admin only: the running mach
    ```
 
 4. Check it, then the rest, one at a time. Never all control planes at once.
-5. Finish with Terraform so its state matches what the nodes run: the full flow, with `--mode=try` and one-node-at-a-time `terraform apply -target`, is [4.2](04-Changing-The-Cluster.md#42-change-a-machine-config-patch).
+5. Finish with OpenTofu so its state matches what the nodes run: the full flow, with `--mode=try` and one-node-at-a-time `tofu apply -target`, is [4.2](04-Changing-The-Cluster.md#42-change-a-machine-config-patch).
 
 ## 12.3 Reboot or shut down a node properly
 
@@ -81,7 +81,7 @@ Read the release notes first. One minor version at a time (1.14 → 1.15), and u
    ```
 
    Workers: also wait for Longhorn (12.3).
-4. New VMs: Terraform downloads the matching ISO itself (`terraform/talos/main.tf` reads the version and schematic from `talos/lab/env.sh`).
+4. New VMs: OpenTofu downloads the matching ISO itself (`opentofu/talos/main.tf` reads the version and schematic from `talos/lab/env.sh`).
 
 (`talos/lab/scripts/upgrade.sh` does steps 3 for every node, skipping nodes already upgraded.)
 
@@ -108,7 +108,7 @@ Renovate opens these PRs (live since 2026-10-22, chapter 9.5).
 
 ## 12.7 Resize a node's VM
 
-One node at a time. (The script that automated this, `resize-vm.sh`, was written for the first lab on one host and is retired: `talos/_sunset/lab-pve-srv-1/scripts/resize-vm.sh`.) The VMs belong to Terraform now, so the sizes live in `terraform/talos/variables.tf` (`sizes`). By hand, on the node's own Proxmox host (the host column of `talos/lab/nodes.txt`; w1 = VM 904 on pve-srv-2):
+One node at a time. (The script that automated this, `resize-vm.sh`, was written for the first lab on one host and is retired: `talos/_sunset/lab-pve-srv-1/scripts/resize-vm.sh`.) The VMs belong to OpenTofu now, so the sizes live in `opentofu/talos/variables.tf` (`sizes`). By hand, on the node's own Proxmox host (the host column of `talos/lab/nodes.txt`; w1 = VM 904 on pve-srv-2):
 
 1. Longhorn healthy (12.3 prints `0`).
 2. Longhorn disk bigger (online, workers): on Proxmox `qm resize 904 scsi1 150G`. Talos grows the
@@ -117,32 +117,33 @@ One node at a time. (The script that automated this, `resize-vm.sh`, was written
 4. On Proxmox: `qm set 904 --memory <MiB> --balloon 0 --cores <n>`, then `qm start 904`.
 5. `kubectl get node w1 -w` until Ready; `kubectl uncordon w1`.
 6. Wait for Longhorn healthy again (12.3) before the next node.
-7. Record the new size in `terraform/talos/variables.tf` (`sizes`, or `worker_memory_override` for one node), so the next `terraform plan` shows no change.
+7. Record the new size in `opentofu/talos/variables.tf` (`sizes`, or `worker_memory_override` for one node), so the next `tofu plan` shows no change.
 
 ## 12.8 Add a worker
 
 The cluster has three workers (w1-w3, one per host). A fourth:
 
-1. Add a line to `talos/lab/nodes.txt` (name, role, IP, MAC, VM ID, Proxmox host): Terraform reads the node list from that file.
+1. Add a line to `talos/lab/nodes.txt` (name, role, IP, MAC, VM ID, Proxmox host): OpenTofu reads the node list from that file.
 2. `talos/lab/nodes/w4.yaml`: copy `w1.yaml`, change the hostname, MAC and address.
-3. `terraform plan` and `terraform apply` in `terraform/talos` create the VM with its static IP and apply its machine config ([terraform/talos/README.md](../../terraform/talos/README.md)).
-4. It joins by itself. Longhorn finds its disk automatically; add its address to the TrueNAS NFS share's
-   allowed hosts (backups).
+3. `scripts/tofu.sh talos apply`, on Athena (`ssh -t athena 'cd ~/homelab && git pull --ff-only && scripts/tofu.sh talos apply'`), creates the VM with its static IP and applies its machine config ([opentofu/talos/README.md](../../opentofu/talos/README.md)).
+4. It joins by itself. Longhorn finds its disk automatically; add its VLAN 40 address to the `talos` share's hosts in `storage/truenas/nfs-shares.tsv` and run `scripts/truenas-nfs.sh` (backups).
 5. Longhorn stays at 2 replicas (`platform/longhorn/values.yaml`): with one worker per host, two copies already survive any one host.
 
 ## 12.9 etcd backups
 
-> [!WARNING] **Paused since 2026-11-30:** the CronJob has `suspend: true` (it had been failing since 2026-11-28, probably because the TrueNAS pool it writes to is nearly full) and the `BackupJobMissing` alert is commented out with it. It comes back when the new 40 TB pool is in: remove the `suspend` line in `platform/etcd-backup/etcd-backup.yaml`. Until then take a snapshot by hand before risky changes (last command below); the daily PBS backup of the control-plane VMs is the stand-in.
+> [!NOTE] **Paused 2026-11-30 to 2026-12-09.** The cause was not the full pool: since the move to VLAN 30 the nodes had no path to TrueNAS's storage network. They now have a NIC on VLAN 40 (`net1`), only Longhorn's pods may use it (`platform/network/storage-vlan-egress.yaml`), and the snapshots are encrypted (below).
 
 etcd holds every Kubernetes object. A **CronJob takes a snapshot every night** at 08:30 UTC
-(`platform/etcd-backup/`) and writes it to TrueNAS: `/mnt/The Archive/talos/etcd/etcd-<date>.db`,
-14 days kept. It uses a Talos credential that can only take snapshots (a `talos.dev`
+(`platform/etcd-backup/`), encrypts it with age (sops, to the homelab and the Mac keys: neither
+the cluster nor TrueNAS can read it) and writes it to TrueNAS:
+`/mnt/The Archive/talos/etcd/etcd-<date>.db.sops`, 14 days kept. It uses a Talos credential that can only take snapshots (a `talos.dev`
 ServiceAccount with role `os:etcd:backup`) and targets the API VIP (`-n 10.10.30.50`), so it
 works whichever control plane is up. `BackupJobMissing` alerts if a day passes without a success.
 
 ```bash
 kubectl -n kube-system create job etcd-backup-now --from=cronjob/etcd-backup   # run it now
 kubectl -n kube-system logs job/etcd-backup-now -c store                      # where it went
+sops decrypt --input-type binary --output-type binary etcd-<date>.db.sops > etcd-<date>.db   # on Athena or the Mac
 talosctl -n 10.10.30.51 etcd snapshot talos/lab/backups/etcd-$(date +%F).db  # by hand, before risky changes
 ```
 
@@ -158,7 +159,7 @@ at a time, leader last (`talosctl -n 10.10.30.51 etcd status` shows the leader):
 
 | Credential | Check | Renew |
 |---|---|---|
-| `talosconfig` client certificate | `talosctl config info` | Terraform rewrites it on the next `terraform apply` (`local_sensitive_file.talosconfig`, [2.4](02-Build-From-Code.md#24-talosconfig-and-kubeconfig)) |
+| `talosconfig` client certificate | `talosctl config info` | OpenTofu rewrites it on the next `tofu apply` (`local_sensitive_file.talosconfig`, [2.4](02-Build-From-Code.md#24-talosconfig-and-kubeconfig)) |
 | `talosconfig-reader` (1 year) | `talosctl --talosconfig talos/lab/rendered/talosconfig-reader config info` | Delete it, re-run `scripts/bootstrap.sh` ([2.5](02-Build-From-Code.md#25-the-read-only-talosconfig)) |
 | `kubeconfig` | its client certificate (`kubectl config view --raw`, decode `client-certificate-data`) | `talosctl -n 10.10.30.51 kubeconfig talos/lab/rendered/kubeconfig --force` |
 | Cloudflare token | Cloudflare dashboard (TTL if set) | New token → `secret.sh put …` (chapter 7) |
@@ -167,14 +168,14 @@ at a time, leader last (`talosctl -n 10.10.30.51 etcd status` shows the leader):
 
 ## 12.11 Capacity
 
-- Today: three workers of 20 GiB, one per mini PC, and control planes of 6 GiB (`terraform/talos/variables.tf`). The numbers below are from the first lab (two 8 GiB workers at ~70–80% memory with three apps parked). **Kubernetes needs a spare node's worth of
+- Today: three workers of 20 GiB, one per mini PC, and control planes of 6 GiB (`opentofu/talos/variables.tf`). The numbers below are from the first lab (two 8 GiB workers at ~70–80% memory with three apps parked). **Kubernetes needs a spare node's worth of
   headroom (N+1):** draining one of two workers moves everything onto the other. At ~75% that
   pushed the survivor to 98% CPU and probe timeouts; at 85% the kernel OOM-killer took a node
   down.
 - **Kubernetes never rebalances on its own**: pods are placed once, at creation. The **descheduler**
   (CronJob every 15 min, `platform/descheduler/values.yaml`) evicts pods from busy nodes based on
   real usage (metrics-server), at most 5 per node per run, respecting PDBs.
-- Each mini PC has 30 GiB and gives 26 GiB to its two Talos VMs ([terraform/talos/README.md](../../terraform/talos/README.md)), so there is little room to grow a VM without more RAM in the host.
+- Each mini PC has 30 GiB and gives 26 GiB to its two Talos VMs ([opentofu/talos/README.md](../../opentofu/talos/README.md)), so there is little room to grow a VM without more RAM in the host.
 - Free memory now: park apps (chapter 11). The third worker and the 3-host build are done (2026-11-07).
 
 ## 12.12 Stress and chaos testing
@@ -200,7 +201,7 @@ In rough priority order. Each becomes a PR that updates this runbook.
 | 8 | Second BIND9 (Le Potato), S3 backup target, Vaultwarden standby | Remove single points of failure |
 | 9 | Network: host on a 2.5G switch port, consistent MTU on VLAN 10 (Cilium native routing + eBPF masquerade: done) | Throughput; see the Network-Map |
 | 10 | API endpoint: DNS name + external L4 load balancer instead of only the L2 VIP | ~60–90 s API gap on a control-plane crash |
-| 11 | **Done** (2026-11-07, `terraform/talos`): Terraform (`bpg/proxmox` + `siderolabs/talos`) | A full rebuild becomes one `terraform apply` |
+| 11 | **Done** (2026-11-07, `opentofu/talos`): OpenTofu (`bpg/proxmox` + `siderolabs/talos`) | A full rebuild becomes one `tofu apply` |
 | 12 | Optional: Cilium BGP with the UXG, Arc A380 GPU worker for Jellyfin/Immich | Learning; media on the cluster |
 
 Next: [13 · Disaster recovery](13-Rebuild-DR.md)

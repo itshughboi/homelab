@@ -99,7 +99,7 @@ helm install argocd argo/argo-cd -n argocd --version 10.10.5 \
 | Setting | Why |
 |---|---|
 | `configs.params.server.insecure: true` | TLS ends at Traefik (`argocd.talos.hughboi.cc`) |
-| `configs.cm.kustomize.buildOptions: --enable-alpha-plugins --enable-exec --load-restrictor LoadRestrictionsNone` | Lets Kustomize run the KSOPS generator, and lets `platform/` read the dashboards and Alertmanager config under `apps/docker/promgraftail/` |
+| `configs.cm.kustomize.buildOptions: --enable-alpha-plugins --enable-exec --load-restrictor LoadRestrictionsNone` | Lets Kustomize run the KSOPS generator, and lets `platform/` read the dashboards and Alertmanager config under `apps/docker/monitoring/` |
 | `configs.cm.oidc.config` | Log in with Pocket ID (chapter 15) |
 | `repoServer.initContainers: install-ksops` (`viaductoss/ksops:v4.5.1`, `ksops install --with-kustomize /custom-tools`) | Copies `ksops` + a matching `kustomize` into a shared volume. That image has no shell, so the binary is called directly |
 | `repoServer.volumeMounts` | Those two binaries over `/usr/local/bin`, and the `sops-age` Secret at `/.config/sops/age` |

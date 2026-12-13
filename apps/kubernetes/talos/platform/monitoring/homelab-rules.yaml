@@ -100,20 +100,28 @@ spec:
 
     # Scheduled backups are CronJobs (Longhorn's recurring jobs too): alert when one hasn't succeeded
     # for more than a day, whatever the reason (job failing, not scheduled, CronJob deleted).
-    # PAUSED 2026-11-30: failing since 2026-11-28, probably because the TrueNAS pool it writes to is nearly full. Back on when the 40 TB pool is in:
-    # both backup jobs are off (etcd-backup.yaml, longhorn/recurring-jobs.yaml), so the alert on them is too.
-    # Uncomment together with them.
-    # - name: backups
-    #   rules:
-    #     - alert: BackupJobMissing
-    #       expr: |
-    #         time() - max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{cronjob=~"etcd-backup|backup-daily"}) > 26 * 3600
-    #       for: 30m
-    #       labels:
-    #         severity: warning
-    #       annotations:
-    #         summary: "{{ $labels.namespace }}/{{ $labels.cronjob }}: no successful backup for over a day"
-    #         description: "The last successful run of {{ $labels.cronjob }} was {{ $value | humanizeDuration }} ago. Check the job's pods/logs; for Longhorn, the backup target."
+    - name: backups
+      rules:
+        - alert: BackupJobMissing
+          expr: |
+            time() - max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{cronjob=~"etcd-backup|backup-daily|romm-db-backup"}) > 26 * 3600
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.namespace }}/{{ $labels.cronjob }}: no successful backup for over a day"
+            description: "The last successful run of {{ $labels.cronjob }} was {{ $value | humanizeDuration }} ago. Check the job's pods/logs; for Longhorn, the backup target."
+        # A CronJob that has never succeeded has no last-success time, so the rule above can't see it.
+        - alert: BackupJobNeverSucceeded
+          expr: |
+            kube_cronjob_info{cronjob=~"etcd-backup|backup-daily|romm-db-backup"}
+              unless on (namespace, cronjob) kube_cronjob_status_last_successful_time
+          for: 26h
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.namespace }}/{{ $labels.cronjob }}: no successful backup since it was created"
+            description: "{{ $labels.cronjob }} has existed for over a day without one successful run. Check the job's pods/logs; for Longhorn, the backup target."
 
     # The stock KubeJobFailed fires for as long as a failed Job object exists, and a CronJob keeps
     # its last failed Job until the next failure, so one bad night re-alerted every 12 h for two

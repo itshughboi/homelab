@@ -18,7 +18,7 @@ Pinned tags are the standard — `:latest` is unpredictable when you pull update
 
 ## Schedule
 
-Not scheduled: there is no Semaphore template for it and it is not in `.gitea/workflows/scheduled.yaml`; run it by hand. Renovate handles automated tag-bump PRs; this catches anything Renovate misses or that was started outside of Git.
+Not scheduled: there is no Semaphore template for it and it is not in `ansible/semaphore/scheduled-jobs.tsv`; run it by hand. Renovate handles automated tag-bump PRs; this catches anything Renovate misses or that was started outside of Git.
 
 ## Target
 

@@ -1,0 +1,24 @@
+# The Semaphore templates that run on a timer, started from Athena by scripts/scheduled-jobs.sh
+# (timers: ansible/playbooks/ubuntu/scheduled-jobs). One line per job, tab-separated:
+#   cadence    weekly (Sunday 04:00 Denver), monthly (the 1st, 05:00), quarterly (15 Jan/Apr/Jul/Oct, 10:00)
+#   template   the Semaphore template's name (ansible/semaphore/templates.json)
+#   vars       key=value words passed as the task's variables, or - for none
+# Jobs of one cadence run one after another, in this order. A failed one pings ntfy topic ci.
+# The quarterly jobs are secret rotation (docs/5-security/rotation.tsv, "automatic:"): each one
+# writes its date on Athena, and a failure halfway leaves that login broken until it is run again
+# (ssh athena 'scripts/scheduled-jobs.sh <template>' from ~/homelab, or the template in Semaphore).
+# To add a job: a template in templates.json, scripts/semaphore-templates.sh --apply, a line here.
+weekly	docker-image-prune	-
+weekly	disk-health	-
+weekly	ssh-baseline	-
+weekly	snapshot-prune	-
+monthly	check-ssh-config	-
+monthly	audit-users	-
+monthly	audit-listening-ports	-
+monthly	host-inventory	-
+monthly	vm-inventory	-
+monthly	lynis-scan	-
+monthly	postgres-maintenance	-
+quarterly	proxmox-pbs-storage	rotate=true
+quarterly	proxmox-sso	rotate=true
+quarterly	pbs-sso	rotate=true

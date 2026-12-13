@@ -20,3 +20,17 @@ addresses:
   - address: 10.10.30.61/24
 routes:
   - gateway: 10.10.30.254
+---
+# Second NIC on VLAN 40 (Storage): only TrueNAS NFS goes here (Longhorn backups, etcd snapshots).
+# Same subnet as TrueNAS (10.10.40.5), so no route and no gateway. Issue #176.
+apiVersion: v1alpha1
+kind: LinkAliasConfig
+name: net1
+selector:
+  match: mac(link.permanent_addr) == "bc:24:11:00:09:14"
+---
+apiVersion: v1alpha1
+kind: LinkConfig
+name: net1
+addresses:
+  - address: 10.10.40.61/24

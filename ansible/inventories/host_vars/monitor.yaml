@@ -1,7 +1,7 @@
 ---
-# The monitoring VM (terraform/vms, VM 112).
+# The monitoring VM (opentofu/vms, VM 112).
 
-# The second disk (terraform/vms data_disk), formatted and mounted by playbooks/ubuntu/vm-base. At
+# The second disk (opentofu/vms data_disk), formatted and mounted by playbooks/ubuntu/vm-base. At
 # /home/hughboi/data, where every Docker host keeps its services' data, so the stack's paths match.
 data_disk:
   device: /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1
@@ -10,3 +10,31 @@ data_disk:
 
 # This repo, checked out at ~hughboi/homelab with a read-only deploy key (playbooks/docker/repo-checkout).
 repo_checkout_managed: true
+
+# Who may reach the ports the monitoring stack publishes on 10.10.10.12 (apps/docker/monitoring):
+# everything else is dropped (playbooks/docker/published-ports-firewall; Audit-2026-12 S-40).
+# Sources: 10.10.10.10 = dock-prod (Traefik, its Alloy, Homepage, the Vaultwarden vacuum playbook),
+# 10.10.10.8 = Athena (its Alloy), 10.10.10.11 = runner and 10.10.10.13 = unifi (their native Alloy,
+# playbooks/ubuntu/log-shipper), 10.10.80.10 = the Tailscale gateway, which is how your Mac
+# arrives (subnet routes with SNAT), the Talos nodes = the Talos Alertmanager (pod traffic leaves
+# the cluster as its node's address).
+published_ports_allow:
+  - what: "Grafana: Traefik (grafana.hughboi.cc)"
+    port: 3000
+    from: [10.10.10.10]
+  - what: "Loki: the Alloys on Athena, dock-prod, runner and unifi, Traefik (loki.hughboi.cc, the Talos nodes), the Vaultwarden vacuum playbook"
+    port: 3100
+    from: [10.10.10.8, 10.10.10.10, 10.10.10.11, 10.10.10.13]
+  - what: "Prometheus: the Alloys on dock-prod, runner and unifi (remote write), Traefik (metrics.hughboi.cc, the Talos nodes), Homepage; you, over Tailscale"
+    port: 9090
+    from: [10.10.10.10, 10.10.10.11, 10.10.10.13, 10.10.80.10]
+  - what: "Alertmanager API: Traefik (alertmanager.hughboi.cc); you, over Tailscale"
+    port: 9093
+    from: [10.10.10.10, 10.10.80.10]
+  - what: "Alertmanager gossip with the Talos Alertmanager (TCP)"
+    port: 9094
+    from: &talos_nodes [10.10.30.51, 10.10.30.52, 10.10.30.53, 10.10.30.61, 10.10.30.62, 10.10.30.63]
+  - what: "Alertmanager gossip with the Talos Alertmanager (UDP)"
+    port: 9094
+    proto: udp
+    from: *talos_nodes

@@ -1,0 +1,55 @@
+# Log shipping: the Alloys (dock-prod, Athena, monitor) are the only way container logs reach Loki.
+# On 2026-11-27 Athena's Alloy turned out to have dropped every batch for days (BIND refused its
+# DNS lookups) and nothing said so. These rules make that visible.
+# job="alloy" also matches the Talos cluster's Alloy pods (their metrics arrive by remote write
+# with the label cluster="talos"), so the same two rules cover all three places.
+# runner and unifi have no Alloy container: a native Alloy ships their journal (log-shipper).
+groups:
+  - name: logs
+    rules:
+      - alert: LogShipperDown
+        expr: up{job="alloy"} == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Alloy on {{ $labels.host }}{{ if $labels.cluster }} ({{ $labels.cluster }} cluster, pod {{ $labels.pod }}){{ end }} is not answering'
+          description: 'Logs from there are not being shipped to Loki while it is down.'
+      # dock-prod's Alloy is not scraped here: it pushes its own metrics (and those of the exporters
+      # on dock-prod) by remote write, so when it stops, its series stop instead of turning 0.
+      # Not in the first 15 minutes after Prometheus starts: while it starts up it refuses pushes
+      # (HTTP 503), which leaves a hole that looked like a silent Alloy (2026-12-07, after a redeploy).
+      - alert: LogShipperSilent
+        expr: |
+          absent_over_time(up{job="alloy", host="dock-prod"}[5m])
+            and on() (time() - process_start_time_seconds{job="prometheus"}) > 900
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Alloy on dock-prod has sent no metrics for 10 minutes'
+          description: 'dock-prod''s logs and the metrics of its containers (Traefik, UniFi, Unbound, GPU, Jellyfin, cAdvisor) are not arriving. On dock-prod: docker logs alloy (apps/docker/alloy-dock-prod); is 10.10.10.12:9090 reachable from there?'
+      # The native Alloys (playbooks/ubuntu/log-shipper: runner, unifi) push their metrics the same
+      # way. One rule per host would be needed with absent_over_time; this one fires for any of them
+      # that was sending an hour ago and has stopped.
+      - alert: LogShipperSilentHost
+        expr: |
+          (
+            count by (host) (up{job="alloy", host=~"runner|unifi"} offset 1h)
+              unless count by (host) (up{job="alloy", host=~"runner|unifi"})
+          )
+            and on() (time() - process_start_time_seconds{job="prometheus"}) > 900
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Alloy on {{ $labels.host }} has sent no metrics for 10 minutes'
+          description: 'Its journal is not reaching Loki either. On the VM: systemctl status alloy; journalctl -u alloy -n 40 (ansible/playbooks/ubuntu/log-shipper). Is 10.10.10.12 reachable from there (host_vars/monitor.yaml, published_ports_allow)?'
+      - alert: LogsDropped
+        expr: increase(loki_write_dropped_entries_total{job="alloy"}[15m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Alloy on {{ $labels.host }}{{ if $labels.cluster }} ({{ $labels.cluster }} cluster, pod {{ $labels.pod }}){{ end }} is dropping logs'
+          description: '{{ $value | printf "%.0f" }} log lines could not be delivered to Loki in the last 15 minutes. On a Docker host look at: docker logs alloy (is Loki at 10.10.10.12:3100 reachable from there, Loki itself on the monitor VM). On Talos: kubectl -n monitoring logs <pod> and the cluster Loki.'

@@ -13,8 +13,8 @@
 #   4. On each Proxmox installation: every storage of type PBS is switched from the address plus a
 #      pinned certificate fingerprint to the name without a fingerprint. A pinned fingerprint
 #      would break the backups at every renewal; by name, Proxmox checks the certificate like a
-#      browser does. This includes pve-srv-1's "synology-pbs" (same PBS, other datastore): only
-#      how Proxmox connects changes, nothing in a datastore.
+#      browser does. Only how
+#      Proxmox connects changes, nothing in a datastore.
 #
 #   cd ansible
 #   ansible-playbook playbooks/backup/pbs-certificate/main.yaml

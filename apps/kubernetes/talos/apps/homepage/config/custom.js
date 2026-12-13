@@ -58,6 +58,97 @@
 })();
 
 // ---------------------------------------------------------------------------------------------
+// Host matrix (above the cluster matrix): the same panel as the top bar on the retired Docker
+// Homepage (apps/docker/_sunset/homepage/config/custom.js): the hosts outside the cluster as columns, CPU / MEM /
+// DISK as rows, firing alerts on the right, and a "proxmox" column first (all four Proxmox hosts
+// together) so both panels have seven columns that line up. Their numbers are in the central Prometheus on the
+// monitor VM, which only the Homepage server may query: the requests go through Homepage's own
+// widget proxy, using the Unifi tile's widget (its url is that Prometheus, metrics.hughboi.cc). So
+// the "Unifi" tile in the "Infrastructure" group has to keep its prometheusmetric widget.
+// One query per metric for all hosts at once. Styling: custom.css, "CLUSTER MATRIX" (#hl-hosts).
+(function () {
+  const HOSTS = [["dock-prod", "docker"], ["athena", "mgmt"], ["pve-srv-1", "pve"], ["pve-srv-2", "pve"], ["pve-srv-3", "pve"], ["pve-srv-4", "pve"]];
+  const SEL = '{instance=~"' + HOSTS.map((h) => h[0]).join("|") + '"';
+  const PVE = '{instance=~"' + HOSTS.filter((h) => h[1] === "pve").map((h) => h[0]).join("|") + '"';
+  const Q = {
+    cpu: "100 * (1 - avg by (instance) (rate(node_cpu_seconds_total" + SEL + ',mode="idle"}[2m])))',
+    mem: "100 * (1 - max by (instance) (node_memory_MemAvailable_bytes" + SEL + "}) / max by (instance) (node_memory_MemTotal_bytes" + SEL + "}))",
+    disk: "100 * (1 - max by (instance) (node_filesystem_avail_bytes" + SEL + ',mountpoint="/"}) / max by (instance) (node_filesystem_size_bytes' + SEL + ',mountpoint="/"}))',
+    up: "max by (instance) (up" + SEL + ',job="node"})',
+    alerts: 'count(ALERTS{alertstate="firing",alertname!~"Watchdog|InfoInhibitor"}) or vector(0)',
+    critical: 'count(ALERTS{alertstate="firing",severity="critical"}) or vector(0)',
+    // "proxmox": all four Proxmox hosts together, the counterpart of the cluster matrix's "cluster"
+    pvecpu: '100 * (1 - sum(rate(node_cpu_seconds_total' + PVE + ',mode="idle"}[2m])) / sum(rate(node_cpu_seconds_total' + PVE + '}[2m])))',
+    pvemem: "100 * (1 - sum(node_memory_MemAvailable_bytes" + PVE + "}) / sum(node_memory_MemTotal_bytes" + PVE + "}))",
+    pvedisk: "100 * (1 - sum(node_filesystem_avail_bytes" + PVE + ',mountpoint="/"}) / sum(node_filesystem_size_bytes' + PVE + ',mountpoint="/"}))',
+  };
+  const GRAFANA = "https://grafana.hughboi.cc", ALERTS_URL = "http://10.10.10.12:9090/alerts";
+  const PROXY = "/api/services/proxy?group=Infrastructure&service=Unifi&index=0&endpoint=query&query=";
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const pct = (v) => Math.max(0, Math.min(100, Math.round(v))) + "%";
+  // one query -> {instance: number}; null when the proxy or Prometheus did not answer
+  const prom = (q) => fetch(PROXY + encodeURIComponent(JSON.stringify({ query: q })))
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j) => { if (!j || !j.data || !Array.isArray(j.data.result)) return null; const out = {};
+      j.data.result.forEach((s) => { out[(s.metric && s.metric.instance) || "_"] = parseFloat(s.value[1]); }); return out; })
+    .catch(() => null);
+
+  function metric(value, title, disk) {
+    const c = el("div", "hlm-cell" + (disk ? " hlm-disk" : "") + (value >= 90 ? " hlm-hot" : ""));
+    if (value === undefined) { c.classList.add("hlm-none"); c.appendChild(el("span", "hlm-val", "…")); return c; } // still loading
+    if (value == null || isNaN(value)) { c.classList.add("hlm-none"); c.appendChild(el("span", "hlm-val", "none")); return c; }
+    const bar = el("div", "hlm-bar"); const fill = el("i"); fill.style.width = pct(value); bar.appendChild(fill);
+    c.appendChild(bar); c.appendChild(el("span", "hlm-val", pct(value))); c.title = title;
+    return c;
+  }
+  // d = null: the placeholder drawn at once, "…" everywhere.
+  function render(d) {
+    const root = el("section"); root.id = "hl-hosts"; root.setAttribute("aria-label", "Host resources");
+    const grid = el("div", "hlm-grid");
+    ["", "CPU", "MEM", "DISK"].forEach((t) => grid.appendChild(el("div", "hlm-label", t)));
+    const v = (k, name) => (d ? (d[k] ? (d[k][name] == null ? null : d[k][name]) : null) : undefined);
+    // First column: the Proxmox hosts together, lined up with "cluster" in the panel below.
+    const pa = el("a", "hlm-name", "proxmox"); pa.href = GRAFANA; pa.target = "_blank"; pa.rel = "noopener";
+    [pa, metric(v("pvecpu", "_"), "all four Proxmox hosts: CPU, 2 minute average"), metric(v("pvemem", "_"), "all four Proxmox hosts: memory in use"),
+      metric(v("pvedisk", "_"), "all four Proxmox hosts: root disks used", true)]
+      .forEach((c) => { c.classList.add("hlm-r-cluster"); grid.appendChild(c); });
+    HOSTS.forEach(([name, role]) => {
+      const down = d && d.up && d.up[name] === 0;
+      const a = el("a", "hlm-name" + (down ? " hlm-down" : ""), name + (down ? " (down)" : ""));
+      a.href = GRAFANA; a.target = "_blank"; a.rel = "noopener";
+      [a, metric(v("cpu", name), "CPU, 2 minute average"), metric(v("mem", name), "memory in use"), metric(v("disk", name), "root disk used", true)]
+        .forEach((c) => { c.classList.add("hlm-r-" + role); grid.appendChild(c); });
+    });
+    root.appendChild(grid);
+    const side = el("a", "hlm-pool"); side.href = ALERTS_URL; side.target = "_blank"; side.rel = "noopener";
+    side.appendChild(el("span", "hlm-pool-label", "ALERTS"));
+    const n = d && d.alerts && d.alerts._ != null ? d.alerts._ : null, crit = d && d.critical && d.critical._ != null ? d.critical._ : 0;
+    const big = el("span", "hlm-pool-big" + (n === 0 ? " hlm-ok" : ""), !d ? "…" : n == null ? "?" : String(n)); big.appendChild(el("small", null, " firing"));
+    side.appendChild(big);
+    side.appendChild(el("span", "hlm-pool-sub", !d ? "" : n == null ? "no answer from Prometheus" : crit > 0 ? crit + " critical" : n === 0 ? "all quiet" : "none critical"));
+    root.appendChild(side);
+    return root;
+  }
+  // Above the cluster matrix if that is already there, else above the (hidden) built-in top bar.
+  function put(fresh) {
+    const old = document.getElementById("hl-hosts");
+    if (old && old.isConnected) { old.replaceWith(fresh); return; }
+    const below = document.getElementById("hl-matrix") || document.getElementById("information-widgets");
+    if (below) below.parentNode.insertBefore(fresh, below);
+  }
+  async function tick() {
+    try {
+      const keys = Object.keys(Q), vals = await Promise.all(keys.map((k) => prom(Q[k])));
+      const d = {}; keys.forEach((k, i) => { d[k] = vals[i]; });
+      if (!d.cpu) return; // no data: keep the last good panel (or the placeholder)
+      put(render(d));
+    } catch (e) { console.warn("[host matrix] not drawn:", e); }
+  }
+  function start() { put(render(null)); tick(); setInterval(tick, 30000); }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
+})();
+
+// ---------------------------------------------------------------------------------------------
 // Cluster matrix (top of the page): nodes as columns, CPU / MEM / DISK as rows, Longhorn pool on
 // the right. Replaces the built-in kubernetes + longhorn tiles (custom.css hides them; they stay
 // in widgets.yaml). Reads the same two Homepage API routes those tiles use, so the numbers are
@@ -69,32 +160,11 @@
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const pct = (v) => Math.max(0, Math.min(100, Math.round(v))) + "%";
   const gib = (b) => { const g = b / 1073741824; return (g >= 100 ? Math.round(g) : g.toFixed(1)) + " GiB"; };
-  const role = (name) => (name === "cluster" ? "cluster" : /^cp/.test(name) ? "cp" : EXTRA[name] ? "docker" : "worker");
-
-  // Hosts that are not cluster nodes get a column too. Their numbers are in the central Prometheus
-  // on dock-prod, which only the Homepage server may query: the request goes through Homepage's own
-  // widget proxy, using the Unifi tile's widget (its url is that Prometheus). So this needs the
-  // "Unifi" tile in the "Infrastructure" group to keep its prometheusmetric widget.
-  const EXTRA = { "dock-prod": { instance: "dock-prod", href: "https://grafana.hughboi.cc" } };
-  const PROXY = "/api/services/proxy?group=Infrastructure&service=Unifi&index=0&endpoint=query&query=";
-  const extra = {}; // name -> {cpu, mem, disk} (percent), refreshed every 30 s
-  const prom = (q) => fetch(PROXY + encodeURIComponent(JSON.stringify({ query: q })))
-    .then((r) => (r.ok ? r.json() : null))
-    .then((j) => { const v = j && j.data && j.data.result && j.data.result[0] && j.data.result[0].value; return v ? parseFloat(v[1]) : null; })
-    .catch(() => null);
-  async function loadExtra() {
-    for (const name of Object.keys(EXTRA)) {
-      const i = '{instance="' + EXTRA[name].instance + '"';
-      const [cpu, mem, disk] = await Promise.all([
-        prom("100 * (1 - avg(rate(node_cpu_seconds_total" + i + ',mode="idle"}[2m])))'),
-        prom("100 * (1 - node_memory_MemAvailable_bytes" + i + "} / node_memory_MemTotal_bytes" + i + "})"),
-        prom("100 * (1 - node_filesystem_avail_bytes" + i + ',mountpoint="/"} / node_filesystem_size_bytes' + i + ',mountpoint="/"})')]);
-      if (cpu != null || mem != null) extra[name] = { cpu, mem, disk }; // keep the last good values on an error
-    }
-  }
+  const role = (name) => (name === "cluster" ? "cluster" : /^cp/.test(name) ? "cp" : "worker");
 
   function metric(value, title, disk) {
     const c = el("div", "hlm-cell" + (disk ? " hlm-disk" : "") + (value >= 90 ? " hlm-hot" : ""));
+    if (value === undefined) { c.classList.add("hlm-none"); c.appendChild(el("span", "hlm-val", "…")); return c; } // still loading
     if (value == null || isNaN(value)) { c.classList.add("hlm-none"); c.appendChild(el("span", "hlm-val", "none")); return c; }
     const bar = el("div", "hlm-bar"); const fill = el("i"); fill.style.width = pct(value); bar.appendChild(fill);
     c.appendChild(bar); c.appendChild(el("span", "hlm-val", pct(value))); c.title = title;
@@ -103,7 +173,7 @@
   function column(name, cpu, mem, diskPct, titles, ready) {
     const r = role(name), out = [];
     const a = el("a", "hlm-name hlm-" + r + (ready === false ? " hlm-down" : ""), name + (ready === false ? " (down)" : ""));
-    a.href = name === "cluster" ? G + "efa86fd1d0c121a26444b636a3f509a8" : EXTRA[name] ? EXTRA[name].href
+    a.href = name === "cluster" ? G + "efa86fd1d0c121a26444b636a3f509a8"
       : nodeIP[name] ? G + "7d57716318ee0dddbac5a7f451fb7753?var-instance=" + nodeIP[name] + ":9100" : G;
     a.target = "_blank"; a.rel = "noopener";
     out.push(a, metric(cpu, titles[0]), metric(mem, titles[1]), metric(diskPct, titles[2], true));
@@ -132,8 +202,6 @@
         [cores(n.cpu), memt(n.memory), dt(disks[n.name])], n.ready === false || noData ? false : n.ready)
         .forEach((c) => grid.appendChild(c));
     });
-    Object.keys(extra).forEach((name) => { const x = extra[name];
-      column(name, x.cpu, x.mem, x.disk, ["CPU, 2 min average", "memory in use", "root disk used"]).forEach((c) => grid.appendChild(c)); });
     root.appendChild(grid);
 
     const pool = el("a", "hlm-pool"); pool.href = "https://longhorn.talos.hughboi.cc/#/node"; pool.target = "_blank"; pool.rel = "noopener";
@@ -153,18 +221,37 @@
     root.appendChild(pool);
     return root;
   }
+  // Drawn at once with "…" in every cell, so the page never shows the built-in tiles (custom.css
+  // hides them from the first paint) and nothing jumps when the numbers arrive.
+  function placeholder() {
+    const root = el("section"); root.id = "hl-matrix"; root.setAttribute("aria-label", "Cluster resources");
+    const grid = el("div", "hlm-grid");
+    ["", "CPU", "MEM", "DISK"].forEach((t) => grid.appendChild(el("div", "hlm-label", t)));
+    ["cluster"].concat(Object.keys(nodeIP)).forEach((n) => column(n, undefined, undefined, undefined, ["", "", ""]).forEach((c) => grid.appendChild(c)));
+    root.appendChild(grid);
+    const pool = el("a", "hlm-pool"); pool.appendChild(el("span", "hlm-pool-label", "LONGHORN POOL")); pool.appendChild(el("span", "hlm-pool-sub", "…"));
+    root.appendChild(pool);
+    return root;
+  }
+  function put(fresh) {
+    const iw = document.getElementById("information-widgets"), old = document.getElementById("hl-matrix");
+    if (old && old.isConnected) old.replaceWith(fresh); else if (iw) iw.parentNode.insertBefore(fresh, iw);
+  }
+  let misses = 0;
   async function tick() {
-    const iw = document.getElementById("information-widgets");
-    if (!iw) return;
+    if (!document.getElementById("information-widgets")) return;
     try {
       const [k, l] = await Promise.all(["kubernetes", "longhorn"].map((w) =>
         fetch("/api/widgets/" + w).then((r) => (r.ok ? r.json() : null)).catch(() => null)));
-      if (!k || !Array.isArray(k.nodes)) return; // no answer at all: keep the last good panel
-      const fresh = render(k, l), old = document.getElementById("hl-matrix");
-      if (old && old.isConnected) old.replaceWith(fresh); else iw.parentNode.insertBefore(fresh, iw);
-      document.body.classList.add("hlm-on"); // only now hide the built-in tiles: no matrix, no hiding
-    } catch (e) { console.warn("[matrix] not drawn:", e); /* the built-in top bar stays */ }
+      if (!k || !Array.isArray(k.nodes)) throw new Error("no answer from /api/widgets/kubernetes");
+      misses = 0; put(render(k, l));
+    } catch (e) {
+      // Three misses in a row and no numbers yet: give the built-in tiles back (custom.css shows
+      // them again with body.hlm-fallback) rather than a panel full of "…".
+      if (++misses >= 3 && !document.querySelector("#hl-matrix .hlm-bar")) document.body.classList.add("hlm-fallback");
+      console.warn("[matrix] not drawn:", e);
+    }
   }
-  function start() { loadExtra().then(tick); setInterval(tick, 10000); setInterval(loadExtra, 30000); }
+  function start() { put(placeholder()); tick(); setInterval(tick, 10000); }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
 })();

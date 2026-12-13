@@ -1,0 +1,793 @@
+/* Talos Homepage look. Class names are Homepage v1.13's (src/components/services/item.jsx,
+   src/components/widgets/{kubernetes,longhorn,widget}/); re-check them when bumping the image.
+   No backdrop-filter anywhere: blurring behind 40 cards is what made the old page slow to paint. */
+
+:root {
+  --bg: #0b1120;
+  --card: rgb(255 255 255 / 0.035);
+  --card-hover: rgb(255 255 255 / 0.07);
+  --edge: rgb(255 255 255 / 0.07);
+  --edge-hover: rgb(255 255 255 / 0.16);
+  --text-dim: rgb(203 213 225 / 0.6);
+  --bubble: #111a2e;
+  /* Top-bar tile colours, one per role, muted to sit on the dark navy: cluster neutral slate,
+     control planes soft blue, workers soft sand, storage soft sage */
+  --c-cluster: #8b98ad;
+  --c-cp: #7c9fd0;
+  --c-worker: #c2a878;
+  --c-disk: #8cb8a2;
+}
+
+/* ---------- Background: a dark gradient instead of a 4K photo + blur ---------- */
+html,
+body {
+  background: var(--bg) !important;
+}
+#page_wrapper {
+  min-height: 100vh;
+  background:
+    radial-gradient(1100px 520px at 8% -8%, rgb(56 189 248 / 0.10), transparent 60%),
+    radial-gradient(900px 480px at 96% 0%, rgb(129 140 248 / 0.12), transparent 60%),
+    radial-gradient(1000px 600px at 50% 110%, rgb(45 212 191 / 0.06), transparent 60%),
+    var(--bg);
+}
+
+/* ---------- Top bar ---------- */
+#information-widgets {
+  border-bottom: 1px solid var(--edge) !important;
+  padding-bottom: 1rem;
+}
+#widgets-wrap {
+  align-items: center;
+  row-gap: 0.5rem;
+}
+
+/* Each cluster/node and each Longhorn disk becomes a small tile with a coloured top edge;
+   its bars and icons take the same colour. */
+.information-widget-kubernetes > .flex-row > div,
+.information-widget-longhorn-node {
+  --accent: #94a3b8;
+  margin: 0 0.3rem !important;
+  padding: 0.3rem 0.65rem 0.25rem;
+  border-radius: 0.6rem;
+  background: var(--card);
+  border: 1px solid var(--edge);
+  border-top: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+}
+/* tile order is cluster, then the nodes alphabetically: cp1-3, then the workers */
+.information-widget-kubernetes > .flex-row > div:nth-child(1) { --accent: var(--c-cluster); }
+.information-widget-kubernetes > .flex-row > div:nth-child(n+2):nth-child(-n+4) { --accent: var(--c-cp); }
+.information-widget-kubernetes > .flex-row > div:nth-child(n+5) { --accent: var(--c-worker); }
+.information-widget-longhorn-node { --accent: var(--c-disk); }
+
+/* Inside a tile: no big icon (the colour says which node it is), the name on top, then the
+   numbers. Homepage's markup puts the name last; `order` moves it up. */
+.information-widget-kubernetes > .flex-row > div > div > div > svg,
+.information-widget-longhorn-node > svg.resource-icon {
+  display: none;
+}
+.information-widget-kubernetes > .flex-row > div > div > div {
+  padding: 0 !important;
+  margin: 0 !important;
+}
+.information-widget-kubernetes > .flex-row > div > div > div > div,
+.information-widget-longhorn-node > div {
+  margin-left: 0 !important;
+  min-width: 96px !important;
+}
+.information-widget-kubernetes .pt-1.text-center,
+.information-widget-longhorn-node .information-widget-label.text-xs {
+  order: -1;
+  padding: 0 0 0.2rem !important;
+  text-align: left !important;
+  color: var(--accent) !important;
+  font-size: 0.8rem !important;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+/* numbers: readable size, light; the little CPU/RAM icons in the tile's colour */
+.information-widget-kubernetes .text-xs:not(.text-center),
+.information-widget-longhorn-node .text-xs:not(.information-widget-label) {
+  font-size: 0.8rem !important;
+  line-height: 1.15rem;
+  color: rgb(226 232 240 / 0.85) !important;
+}
+.information-widget-kubernetes svg,
+.information-widget-longhorn-node svg {
+  color: var(--accent) !important;
+  opacity: 0.9;
+}
+/* usage bars: a little thicker, thin track, filled in the tile's colour */
+.information-widget-kubernetes .rounded-full.h-1,
+.information-widget-longhorn-node .rounded-full.h-1 {
+  height: 0.3rem !important;
+  margin: 0.1rem 0 0.25rem;
+  background: rgb(255 255 255 / 0.08) !important;
+}
+.information-widget-kubernetes .rounded-full.h-1 > div,
+.information-widget-longhorn-node .rounded-full.h-1 > div {
+  height: 0.3rem !important;
+  background: var(--accent) !important;
+  opacity: 0.7;
+}
+/* a divider between the cluster tiles and the Longhorn tiles */
+.infomation-widget-longhorn {
+  margin-left: 0.75rem;
+  padding-left: 0.75rem;
+  border-left: 1px solid var(--edge);
+}
+/* Longhorn tiles: "w1 disk", "w2 disk", and the pool total (last tile) says "longhorn" */
+.information-widget-longhorn-node .information-widget-label.text-xs::after {
+  content: " disk";
+}
+.infomation-widget-longhorn > .flex-row > div:last-child .information-widget-label.text-xs {
+  font-size: 0 !important;
+}
+.infomation-widget-longhorn > .flex-row > div:last-child .information-widget-label.text-xs::after {
+  content: "longhorn";
+  font-size: 0.8rem;
+}
+.infomation-widget-longhorn > .flex-row > div:last-child .information-widget-longhorn-node {
+  border-top-color: var(--c-disk);
+  background: rgb(140 184 162 / 0.06);
+}
+/* clock: quiet, right-aligned */
+#information-widgets-right {
+  flex-grow: 0 !important;
+  margin: 0 0 0 auto !important;
+}
+#information-widgets-right span {
+  color: var(--text-dim) !important;
+}
+
+/* the tiles are links (custom.js): Grafana per node / cluster, Longhorn for storage */
+.information-widget-kubernetes > .flex-row > div,
+.information-widget-longhorn-node {
+  cursor: pointer;
+}
+.information-widget-kubernetes > .flex-row > div:hover,
+.information-widget-longhorn-node:hover {
+  border-color: var(--edge-hover);
+  background: var(--card-hover);
+}
+
+/* ---------- Groups ---------- */
+.service-group-name {
+  font-size: 0.75rem !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-dim) !important;
+}
+.service-group-icon {
+  opacity: 0.55;
+  width: 1.1rem !important;
+  height: 1.1rem !important;
+}
+.services-group {
+  margin-bottom: 0.75rem;
+  /* Don't stretch: six app columns = a row of four + two, and the two would otherwise grow to half
+     width each. Unstretched, every column lines up with the 4-tile Proxmox/Storage rows above
+     (row groups are basis-full, so they stay full width). */
+  flex-grow: 0 !important;
+}
+
+/* ---------- Cards ---------- */
+.service-card {
+  background: var(--card) !important;
+  border: 1px solid var(--edge);
+  border-radius: 0.75rem !important;
+  box-shadow: none !important;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.service-card:hover {
+  background: var(--card-hover) !important;
+  border-color: var(--edge-hover);
+}
+.service-name {
+  font-weight: 500;
+}
+.service-description {
+  color: var(--text-dim) !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.service-icon img {
+  width: 1.75rem !important;
+  height: 1.75rem !important;
+}
+
+/* Docker badge: a small whale UNDER the status dot (so it never sits on the name) on every card whose link is a Docker host
+   (*.hughboi.cc, i.e. Traefik on dock-prod or Athena) and not the cluster (*.talos.hughboi.cc).
+   Pure CSS, so a new Docker tile gets it automatically. The appliances (Proxmox hosts, TrueNAS,
+   PBS, Synology) are linked by name too but aren't Docker, so they're excluded by name. */
+li.service:has(.service-title a[href*=".hughboi.cc"]):not(:has(.service-title a[href*=".talos.hughboi.cc"])):not([data-name^="pve-srv"]):not([data-name="TrueNAS"]):not([data-name="PBS"]):not([data-name="Synology"]) .service-tags {
+  flex-direction: column !important;
+  align-items: flex-end;
+  gap: 0 !important;
+}
+li.service:has(.service-title a[href*=".hughboi.cc"]):not(:has(.service-title a[href*=".talos.hughboi.cc"])):not([data-name^="pve-srv"]):not([data-name="TrueNAS"]):not([data-name="PBS"]):not([data-name="Synology"]) .service-tags::before {
+  content: "";
+  order: 9;                 /* after the dot = below it */
+  width: 14px;
+  height: 14px;
+  margin: -0.4rem 0.35rem 0 0;   /* tucked under the dot, centred on it */
+  opacity: 0.85;
+  background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='%232496ED' d='M13.98 11.08h2.12a.19.19 0 0 0 .19-.19V9.01a.19.19 0 0 0-.19-.19h-2.12a.19.19 0 0 0-.19.19v1.88c0 .1.08.19.19.19m-2.95-5.43h2.12a.19.19 0 0 0 .19-.19V3.58a.19.19 0 0 0-.19-.19h-2.12a.19.19 0 0 0-.19.19v1.88c0 .1.09.19.19.19m0 2.71h2.12a.19.19 0 0 0 .19-.19V6.29a.19.19 0 0 0-.19-.19h-2.12a.19.19 0 0 0-.19.19v1.88c0 .11.09.19.19.19m-2.93 0h2.12a.19.19 0 0 0 .19-.19V6.29a.19.19 0 0 0-.19-.19H8.1a.19.19 0 0 0-.19.19v1.88c0 .11.08.19.19.19m-2.96 0h2.12a.19.19 0 0 0 .19-.19V6.29a.19.19 0 0 0-.19-.19H5.14a.19.19 0 0 0-.19.19v1.88c0 .11.08.19.19.19m5.89 2.72h2.12a.19.19 0 0 0 .19-.19V9.01a.19.19 0 0 0-.19-.19h-2.12a.19.19 0 0 0-.19.19v1.88c0 .1.09.19.19.19m-2.93 0h2.12a.19.19 0 0 0 .19-.19V9.01a.19.19 0 0 0-.19-.19H8.1a.19.19 0 0 0-.19.19v1.88c0 .1.08.19.19.19m-2.96 0h2.12a.19.19 0 0 0 .19-.19V9.01a.19.19 0 0 0-.19-.19H5.14a.19.19 0 0 0-.19.19v1.88c0 .1.08.19.19.19m-2.92 0h2.12a.19.19 0 0 0 .19-.19V9.01a.19.19 0 0 0-.19-.19H2.22a.19.19 0 0 0-.19.19v1.88c0 .1.08.19.19.19m21.54-1.19c-.06-.05-.67-.51-1.95-.51-.34 0-.68.03-1.01.09-.25-1.7-1.65-2.53-1.71-2.57l-.34-.2-.22.33c-.28.43-.49.91-.61 1.41-.23.97-.09 1.88.4 2.66-.59.33-1.55.41-1.74.42H.75a.75.75 0 0 0-.75.75c-.01 1.41.23 2.81.71 4.13.55 1.43 1.37 2.49 2.43 3.14 1.19.73 3.13 1.15 5.33 1.15.99 0 1.98-.09 2.95-.27 1.35-.25 2.65-.72 3.85-1.4.99-.57 1.88-1.3 2.63-2.16 1.26-1.42 2.01-3.01 2.56-4.42h.22c1.37 0 2.22-.55 2.69-1.01.31-.29.55-.65.71-1.05l.1-.29z'/></svg>") center / contain no-repeat;
+}
+
+/* One status dot per card. A card with an HTTP check (siteMonitor) also gets a pod-status dot
+   from `app:`; keep the HTTP check (does the app answer?) and hide the pod dot. Cards without
+   an HTTP check (Traefik, Cilium, cert-manager, ...) keep the pod dot. */
+.service-tags:has(.service-site-monitor) .service-app {
+  display: none;
+}
+
+/* ---------- CPU / memory bubble on hover ----------
+   Kubernetes apps: the .service-stats block (showStats: true keeps it rendered).
+   Proxmox and Storage tiles are full-width rows and show their numbers inline instead. */
+.service-card,
+.services-group [data-headlessui-state~="open"].overflow-hidden {
+  /* the card and the open group panel clip by default, which would cut the bubble off.
+     Collapsed groups (Parked) keep clipping. */
+  overflow: visible !important;
+}
+li.service:hover {
+  position: relative;
+  z-index: 40;
+}
+li.service .service-stats {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0.25rem;
+  right: 0.25rem;
+  z-index: 40;
+  max-height: none !important;
+  opacity: 0 !important;
+  pointer-events: none;
+  transform: translateY(-4px);
+  transition: opacity 0.15s ease, transform 0.15s ease;
+  padding: 0.25rem;
+  border-radius: 0.6rem;
+  background: var(--bubble);
+  border: 1px solid var(--edge-hover);
+  box-shadow: 0 12px 28px rgb(0 0 0 / 0.5);
+}
+li.service:hover .service-stats {
+  opacity: 1 !important;
+  transform: none;
+}
+li.service .service-stats::before {
+  content: "";
+  position: absolute;
+  top: -6px;
+  left: 1.5rem;
+  border: 6px solid transparent;
+  border-top: 0;
+  border-bottom-color: var(--bubble);
+}
+
+/* ---------- Bookmarks panel (opened by the button custom.js adds) ---------- */
+#bookmarks {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 60;
+  width: min(360px, 88vw);
+  margin: 0 !important;
+  padding: 1.25rem 1rem 5rem;
+  display: block !important;
+  overflow-y: auto;
+  background: #0e1628;
+  border-left: 1px solid var(--edge);
+  box-shadow: -24px 0 48px rgb(0 0 0 / 0.5);
+  transform: translateX(105%);
+  transition: transform 0.25s ease;
+}
+body.bm-open #bookmarks {
+  transform: none;
+}
+#bookmarks > * {
+  flex-basis: 100% !important;
+  width: 100% !important;
+  max-width: none !important;
+}
+#bookmarks .bookmark-group-name {
+  font-size: 0.75rem !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-dim) !important;
+}
+#bookmarks li > a,
+#bookmarks li > div {
+  border-radius: 0.6rem !important;
+  overflow: hidden;
+  background: var(--card) !important;
+  border: 1px solid var(--edge);
+}
+#bm-toggle {
+  position: fixed;
+  right: 4rem;            /* left of Homepage's own refresh button */
+  bottom: 1.6rem;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 0.85rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  color: rgb(226 232 240 / 0.85);
+  background: #131d33;
+  border: 1px solid var(--edge-hover);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+  cursor: pointer;
+}
+#bm-toggle:hover {
+  background: #18243f;
+}
+body.bm-open #bm-toggle {
+  color: #fff;
+  border-color: rgb(255 255 255 / 0.3);
+}
+
+/* ---------- Half-width window and phone ----------
+   The top bar becomes an even 3-column grid (cluster, cp1, cp2 / cp3, w1, w2 / storage), the
+   groups drop to two columns and then one (Homepage's own breakpoints), the clock hides. */
+@media (max-width: 1100px) {
+  .information-widget-kubernetes,
+  .infomation-widget-longhorn {
+    flex-basis: 100%;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+  }
+  .information-widget-kubernetes > .flex-row,
+  .infomation-widget-longhorn > .flex-row {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.4rem;
+    width: 100%;
+  }
+  .infomation-widget-longhorn { margin-top: 0.4rem !important; }
+  .information-widget-kubernetes > .flex-row > div,
+  .information-widget-longhorn-node {
+    margin: 0 !important;
+    width: 100%;
+    max-width: none !important;
+  }
+  .information-widget-kubernetes > .flex-row > div > div,
+  .information-widget-kubernetes > .flex-row > div > div > div,
+  .information-widget-kubernetes > .flex-row > div > div > div > div,
+  .information-widget-longhorn-node > div {
+    width: 100%;
+    min-width: 0 !important;
+  }
+  #information-widgets-right { display: none !important; }
+}
+@media (max-width: 640px) {
+  .information-widget-kubernetes .text-xs:not(.text-center),
+  .information-widget-longhorn-node .text-xs:not(.information-widget-label) {
+    font-size: 0.75rem !important;
+  }
+  /* phones have no hover: don't leave a stats bubble covering the next card after a tap */
+  li.service .service-stats { display: none; }
+}
+
+/* =====================================================================================
+   BENTO LAYOUT (live since 2026-10-22; the look before it: candidates/0-classic)
+   Every group is a panel in one 12-column grid. Hardware on top (Proxmox | Storage), the six
+   app groups three across. Inside a panel the tiles are compact and two across.
+   ===================================================================================== */
+:root {
+  --panel: rgb(255 255 255 / 0.022);
+  --panel-edge: rgb(255 255 255 / 0.065);
+  --tile: rgb(255 255 255 / 0.04);
+}
+html, body { overflow-x: hidden; }
+#layout-groups {
+  display: grid !important;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 16px;
+  margin: 1.25rem 2rem 4rem !important;
+  align-items: stretch !important;
+}
+#layout-groups > .services-group {
+  grid-column: span 4;
+  min-width: 0;
+  margin: 0 !important;
+  padding: 14px 14px 12px !important;
+  background: var(--panel);
+  border: 1px solid var(--panel-edge);
+  border-radius: 20px;
+  flex: none !important;
+}
+#layout-groups > .services-group:has(li[data-name="pve-srv-1"]) { grid-column: span 4; }
+#layout-groups > .services-group:has(li[data-name="Longhorn"]) { grid-column: span 8; }
+
+/* group header: small caps label with a coloured dot per group */
+#layout-groups .service-group-icon { display: none !important; }
+#layout-groups .service-group-name { font-size: 0.7rem !important; letter-spacing: 0.16em; }
+#layout-groups .service-group-name::before {
+  content: ""; width: 7px; height: 7px; border-radius: 99px; margin: auto 0.55rem auto 0.1rem;
+  background: var(--g, #94a3b8); box-shadow: 0 0 10px var(--g, #94a3b8);
+}
+.services-group:has(li[data-name="pve-srv-1"])     { --g: #f59e0b; }
+.services-group:has(li[data-name="Longhorn"])      { --g: #8cb8a2; }
+.services-group:has(li[data-name="Argo CD"])       { --g: #7c9fd0; }
+.services-group:has(li[data-name="Gitea"])         { --g: #a78bfa; }
+.services-group:has(li[data-name="Grafana"])       { --g: #fb923c; }
+.services-group:has(li[data-name="Vaultwarden"])   { --g: #60a5fa; }
+.services-group:has(li[data-name="Immich"])        { --g: #f472b6; }
+.services-group:has(li[data-name="Home Assistant"]){ --g: #34d399; }
+
+/* tile grids */
+#layout-groups .services-list {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 8px !important;
+  margin-top: 10px !important;
+}
+#layout-groups .services-group:has(li[data-name="Longhorn"]) .services-list { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+/* Proxmox: four equal tiles, 2 x 2 in the narrow panel (4 across when the panel is full width, below) */
+#layout-groups .services-group:has(li[data-name="pve-srv-1"]) .services-list { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+/* Monitoring: filled column by column, three rows. Left: Grafana with its two dashboard links
+   (Uptime, Nodes) under it. Right: Prometheus, Hubble. Order comes from services.yaml. */
+#layout-groups .services-group:has(li[data-name="Grafana"]) .services-list {
+  grid-auto-flow: column;
+  grid-template-rows: repeat(3, auto);
+  align-items: start;
+}
+li.service[data-name="Backups"],
+li.service[data-name="cert-manager"],
+li.service[data-name="ExternalDNS"],
+li.service[data-name="Unifi"] { grid-column: 1 / -1; }   /* Unifi: four stats need the full panel width */
+
+/* compact tiles */
+#layout-groups li.service { min-width: 0; }
+#layout-groups .service-card {
+  margin: 0 !important;
+  height: 100% !important;
+  border-radius: 12px !important;
+  background: var(--tile) !important;
+  padding: 2px !important;
+}
+#layout-groups .service-icon { width: 2.6rem !important; }
+#layout-groups .service-icon img { width: 1.5rem !important; height: 1.5rem !important; }
+#layout-groups .service-name { padding: 0.45rem 0.4rem !important; font-size: 0.82rem; line-height: 1.1rem; min-width: 0; }
+#layout-groups .service-description { font-size: 0.68rem; }
+#layout-groups .service-tags .site-monitor-status,
+#layout-groups .service-tags .k8s-status { padding: 0.55rem !important; }
+#layout-groups .service-tags .rounded-full.h-3 { width: 0.5rem !important; height: 0.5rem !important; box-shadow: 0 0 8px currentColor; }
+
+/* stat blocks (Proxmox, storage, health tiles): quiet number, tiny label */
+#layout-groups .service-container { gap: 4px; padding: 0 6px 6px; flex-wrap: wrap; }
+#layout-groups .service-block {
+  margin: 0 !important; min-width: 0; flex: 1 1 0;
+  background: rgb(0 0 0 / 0.18) !important; border-radius: 8px !important; padding: 0.35rem 0.2rem !important;
+}
+#layout-groups .service-block > div:first-child { font-size: 0.9rem !important; font-weight: 500 !important; }
+#layout-groups .service-block > div:last-child { font-size: 0.6rem !important; letter-spacing: 0.08em; opacity: 0.55; font-weight: 600 !important; }
+
+/* ---- medium: hardware panels full width, apps two across ---- */
+@media (max-width: 1500px) {
+  #layout-groups > .services-group:has(li[data-name="pve-srv-1"]),
+  #layout-groups > .services-group:has(li[data-name="Longhorn"]) { grid-column: span 12; }
+  #layout-groups .services-group:has(li[data-name="Longhorn"]) .services-list { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; }
+  #layout-groups .services-group:has(li[data-name="pve-srv-1"]) .services-list { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; }
+  #layout-groups > .services-group { grid-column: span 6; }
+}
+@media (max-width: 1100px) {
+  #layout-groups { margin: 1rem 1rem 4rem !important; gap: 12px; }
+  #layout-groups .services-group:has(li[data-name="Longhorn"]) .services-list { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  #layout-groups .services-group:has(li[data-name="pve-srv-1"]) .services-list { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+}
+@media (max-width: 760px) {
+  #layout-groups > .services-group { grid-column: span 12 !important; }
+}
+@media (max-width: 640px) {
+  #layout-groups { margin: 0.75rem 0.75rem 5rem !important; }
+  #layout-groups > .services-group { padding: 12px 10px 10px !important; border-radius: 16px; }
+  #layout-groups .services-group:has(li[data-name="Longhorn"]) .services-list { grid-template-columns: 1fr !important; }
+  #layout-groups .service-description { display: none; }
+  /* top bar: no horizontal overflow */
+  #information-widgets { padding: 0 0.75rem 0.75rem !important; }
+  .information-widget-kubernetes > .flex-row > div > div > div > div,
+  .information-widget-longhorn-node > div { min-width: 0 !important; }
+}
+
+/* room for the status dot so long names don't run under it (the Docker badge sits below the dot) */
+#layout-groups .service-name { padding-right: 2.2rem !important; }
+/* icon-type icons same size as image icons */
+#layout-groups .service-icon > div, #layout-groups .service-icon svg { width: 1.5rem !important; height: 1.5rem !important; }
+@media (max-width: 640px) {
+  #layout-groups .services-group:has(li[data-name="pve-srv-1"]) .services-list { grid-template-columns: 1fr !important; }
+}
+
+/* =====================================================================================
+   CLUSTER MATRIX (custom.js draws :is(#hl-matrix, #hl-hosts) above the top bar)
+   Wide: nodes are columns, CPU / MEM / DISK are rows, the Longhorn pool sits on the right.
+   Half window: the pool becomes a footer line, the number sits above its bar.
+   Phone: the same cells flow the other way: one row per node, one column per metric.
+   #hl-hosts (the hosts outside the cluster, alerts on the right) sits above it, same styling.
+   The built-in kubernetes + longhorn tiles are hidden from the first paint, and custom.js draws
+   both panels at once with "…" in the cells, so the page never flashes the old top bar. If the
+   cluster numbers never arrive, custom.js sets body.hlm-fallback and the built-in tiles return.
+   ===================================================================================== */
+body:not(.hlm-fallback) #information-widgets { display: none !important; }
+body.hlm-fallback #hl-matrix { display: none; }
+:is(#hl-matrix, #hl-hosts) {
+  display: flex; gap: 16px; align-items: stretch;
+  margin: 1.25rem 2rem 0; padding: 12px 16px;
+  background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 20px;
+  color: rgb(226 232 240 / 0.9); font-size: 0.78rem;
+}
+:is(#hl-matrix, #hl-hosts) .hlm-grid {
+  flex: 1 1 0; min-width: 0; display: grid; align-items: center;
+  grid-auto-flow: column; grid-template-rows: repeat(4, auto);
+  grid-template-columns: 3.4rem; grid-auto-columns: minmax(0, 1fr);
+  column-gap: 14px; row-gap: 8px;
+}
+:is(#hl-matrix, #hl-hosts) .hlm-label { font-size: 0.68rem; font-weight: 600; letter-spacing: 0.14em; color: var(--text-dim); }
+:is(#hl-matrix, #hl-hosts) .hlm-r-cluster { --a: var(--c-cluster); }
+:is(#hl-matrix, #hl-hosts) .hlm-r-cp { --a: var(--c-cp); }
+:is(#hl-matrix, #hl-hosts) .hlm-r-worker { --a: var(--c-worker); }
+:is(#hl-matrix, #hl-hosts) .hlm-r-docker { --a: #6fb7c4; }   /* hosts outside the cluster: dock-prod */
+:is(#hl-matrix, #hl-hosts) .hlm-r-mgmt { --a: #a78bfa; }     /* Athena (same colours as home.hughboi.cc) */
+:is(#hl-matrix, #hl-hosts) .hlm-r-pve { --a: #d9a35f; }      /* Proxmox hosts */
+:is(#hl-matrix, #hl-hosts) .hlm-name {
+  display: flex; align-items: center; gap: 7px; min-width: 0;
+  font-size: 0.82rem; font-weight: 600; letter-spacing: 0.04em; color: var(--a); text-decoration: none;
+}
+:is(#hl-matrix, #hl-hosts) .hlm-name::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 99px; background: var(--a); }
+:is(#hl-matrix, #hl-hosts) .hlm-name:hover { text-decoration: underline; }
+:is(#hl-matrix, #hl-hosts) .hlm-name.hlm-down { color: #f87171; }
+:is(#hl-matrix, #hl-hosts) .hlm-name.hlm-down::before { background: #f87171; }
+:is(#hl-matrix, #hl-hosts) .hlm-cell { display: flex; align-items: center; gap: 8px; min-width: 0; }
+:is(#hl-matrix, #hl-hosts) .hlm-bar { flex: 1 1 0; height: 5px; border-radius: 99px; background: rgb(255 255 255 / 0.08); overflow: hidden; }
+:is(#hl-matrix, #hl-hosts) .hlm-bar > i { display: block; height: 100%; border-radius: 99px; background: var(--a); opacity: 0.75; }
+:is(#hl-matrix, #hl-hosts) .hlm-disk .hlm-bar > i { background: var(--c-disk); }
+:is(#hl-matrix, #hl-hosts) .hlm-hot .hlm-bar > i { background: #f87171; opacity: 0.9; }
+:is(#hl-matrix, #hl-hosts) .hlm-val { flex: none; width: 2.3rem; text-align: right; font-variant-numeric: tabular-nums; }
+:is(#hl-matrix, #hl-hosts) .hlm-none .hlm-val { width: auto; color: rgb(203 213 225 / 0.45); }
+:is(#hl-matrix, #hl-hosts) .hlm-pool {
+  flex: none; width: 13.5rem; display: flex; flex-direction: column; justify-content: center; gap: 2px;
+  padding-left: 16px; border-left: 1px solid rgb(255 255 255 / 0.1); color: inherit; text-decoration: none;
+}
+:is(#hl-matrix, #hl-hosts) .hlm-pool-label { font-size: 0.68rem; font-weight: 600; letter-spacing: 0.14em; color: var(--c-disk); }
+:is(#hl-matrix, #hl-hosts) .hlm-pool-big { font-size: 1.25rem; font-weight: 500; line-height: 1.5rem; }
+:is(#hl-matrix, #hl-hosts) .hlm-pool-big small { font-size: 0.75rem; font-weight: 400; color: var(--text-dim); }
+:is(#hl-matrix, #hl-hosts) .hlm-pool-sub, :is(#hl-matrix, #hl-hosts) .hlm-clock { color: var(--text-dim); font-size: 0.74rem; }
+:is(#hl-matrix, #hl-hosts) .hlm-clock { margin-top: 4px; }
+
+@media (max-width: 1100px) {
+  :is(#hl-matrix, #hl-hosts) { flex-direction: column; gap: 10px; margin: 1rem 1rem 0; padding: 12px 14px; }
+  :is(#hl-matrix, #hl-hosts) .hlm-grid { column-gap: 10px; grid-template-columns: 2.6rem; }
+  :is(#hl-matrix, #hl-hosts) .hlm-cell { flex-direction: column-reverse; align-items: stretch; gap: 3px; }
+  :is(#hl-matrix, #hl-hosts) .hlm-bar { flex: none; }
+  :is(#hl-matrix, #hl-hosts) .hlm-val { width: auto; text-align: left; }
+  :is(#hl-matrix, #hl-hosts) .hlm-pool {
+    width: auto; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 4px 10px;
+    padding: 9px 0 0; border-left: 0; border-top: 1px solid rgb(255 255 255 / 0.1);
+  }
+  :is(#hl-matrix, #hl-hosts) .hlm-pool-big { font-size: 0.82rem; line-height: 1.2rem; }
+  :is(#hl-matrix, #hl-hosts) .hlm-clock { margin: 0 0 0 auto; }
+}
+@media (max-width: 640px) {
+  :is(#hl-matrix, #hl-hosts) { margin: 0.75rem 0.75rem 0; border-radius: 16px; }
+  :is(#hl-matrix, #hl-hosts) .hlm-grid {
+    grid-auto-flow: row; grid-template-rows: none; grid-auto-columns: auto;
+    grid-template-columns: 4.2rem repeat(3, minmax(0, 1fr)); column-gap: 12px; row-gap: 10px;
+  }
+  :is(#hl-matrix, #hl-hosts) .hlm-cell { flex-direction: row; align-items: center; gap: 7px; }
+  :is(#hl-matrix, #hl-hosts) .hlm-bar { flex: 1 1 0; }
+  :is(#hl-matrix, #hl-hosts) .hlm-val { width: 2.2rem; text-align: right; }
+  :is(#hl-matrix, #hl-hosts) .hlm-clock { display: none; }
+}
+/* Two panels stacked: a smaller gap between them; the host panel's side shows alerts, not storage. */
+#hl-hosts + #hl-matrix { margin-top: 0.75rem; }
+#hl-hosts .hlm-pool-label { color: #fb923c; }
+#hl-hosts .hlm-pool-big.hlm-ok { color: #34d399; }
+
+/* =====================================================================================
+   TILE TEXT vs STATUS DOT / DOCKER BADGE (2026-11-14, written against the real markup)
+   The title is a chain of flex items: .service-title > a.service-title-text > .service-name.
+   Unless every link of that chain may shrink (min-width: 0), a long one-line description pushes
+   the whole title wider than the card and the text runs under the dot and the badge. With the
+   chain fixed, the 2.2rem kept free on the right of .service-name is honoured and the
+   description ends in "…" instead.
+   ===================================================================================== */
+#layout-groups .service-title { min-width: 0; }
+#layout-groups .service-title-text { min-width: 0; }
+#layout-groups .service-name { min-width: 0; overflow-wrap: anywhere; }
+#layout-groups .service-description { max-width: 100%; }
+
+/* =====================================================================================
+   UNIFI TILE: fills what is left of the Infrastructure panel; live throughput on the first
+   row, the gateway's last speed test on the second. The panel is as tall as its neighbour
+   (grid stretch), so the chain group > disclosure panel > list > tile is made to pass that
+   height down; on a narrow screen, where panels are only as tall as their content, the tile
+   is simply two rows of two.
+   ===================================================================================== */
+#layout-groups > .services-group:has(li[data-name="Unifi"]) { display: flex; flex-direction: column; }
+#layout-groups > .services-group:has(li[data-name="Unifi"]) > [id^="headlessui-disclosure-panel"] { flex: 1 1 auto; display: flex !important; flex-direction: column; }
+#layout-groups > .services-group:has(li[data-name="Unifi"]) .services-list { flex: 1 1 auto; grid-template-rows: auto auto minmax(0, 1fr); }
+li.service[data-name="Unifi"] .service-card { display: flex; flex-direction: column; }
+#layout-groups li.service[data-name="Unifi"] .service-container {
+  flex: 1 1 auto; display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(4.2rem, 1fr);
+  gap: 6px !important; padding: 2px 6px 6px !important;
+}
+#layout-groups li.service[data-name="Unifi"] .service-block { margin: 0 !important; padding: 0.6rem 0.4rem !important; }
+#layout-groups li.service[data-name="Unifi"] .service-block > div:first-child { font-size: 1.35rem !important; line-height: 1.7rem; font-weight: 400 !important; }
+#layout-groups li.service[data-name="Unifi"] .service-block > div:last-child { font-size: 0.66rem !important; }
+
+/* =====================================================================================
+   THE MIX (homepage-test, 2026-12-12): the "Final 3 · the mix" design from the dashboard
+   design canvas. custom.js ("THE MIX") draws the whole page as #mix and then sets body.mix-on,
+   which hides Homepage's own groups and the two matrix panels above. If the script fails,
+   body.mix-on is never set and the tiles below stay as they were.
+   Charcoal base, glass panels, one ice-blue accent, JetBrains Mono when the machine has it.
+   ===================================================================================== */
+:root {
+  --mx-bg: #0d0f12; --mx-text: #e6e9ee; --mx-dim: #949ca8; --mx-track: #29303a; --mx-chip: #1b1f24;
+  --mx-ice: #7dd3fc; --mx-ok: #4ade80; --mx-warn: #e8c35a; --mx-bad: #f87171;
+  --mx-glass: rgb(255 255 255 / 0.035);
+  --mx-edge: inset 0 0 0 1px rgb(255 255 255 / 0.07), inset 0 1px 0 rgb(255 255 255 / 0.06), 0 10px 30px rgb(0 0 0 / 0.35);
+}
+/* the colours apply from the first paint, also to the fallback tiles if the script never draws */
+html, body, #page_wrapper {
+  background:
+    radial-gradient(1200px 700px at 12% -10%, rgb(143 162 255 / 0.16), transparent 60%),
+    radial-gradient(900px 600px at 95% 20%, rgb(125 211 252 / 0.10), transparent 60%),
+    radial-gradient(800px 600px at 50% 110%, rgb(167 139 250 / 0.10), transparent 60%),
+    var(--mx-bg) !important;
+}
+body.mix-on #layout-groups, body.mix-on #hl-hosts, body.mix-on #hl-matrix, body.mix-on #information-widgets { display: none !important; }
+
+#mix { color: var(--mx-text); font: 400 13px/1.35 "JetBrains Mono", "JetBrainsMono Nerd Font", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  padding: 22px 26px 40px; display: flex; flex-direction: column; gap: 14px; max-width: 1720px; margin: 0 auto; box-sizing: border-box; }
+#mix * { box-sizing: border-box; }
+#mix a { color: inherit; text-decoration: none; }
+#mix .mx-dim { color: var(--mx-dim); }
+#mix .ok { color: var(--mx-ok); } #mix .warn { color: var(--mx-warn); } #mix .bad { color: var(--mx-bad); }
+#mix h2 { margin: 6px 0 0; font: 500 11px "JetBrains Mono", ui-monospace, monospace; letter-spacing: 0.12em; color: var(--mx-dim); }
+#mix .mx-panel { background: var(--mx-glass); border-radius: 16px; box-shadow: var(--mx-edge); padding: 14px; min-width: 0; overflow: hidden; }
+
+/* bars */
+#mix .mx-bar { height: 5px; border-radius: 5px; background: var(--mx-track); overflow: hidden; }
+#mix .mx-bar.thin { height: 3px; }
+#mix .mx-bar > i { display: block; height: 100%; background: var(--mx-ice); }
+#mix .mx-bar > i.warn { background: var(--mx-warn); } #mix .mx-bar > i.bad { background: var(--mx-bad); }
+
+/* header */
+#mix .mx-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+#mix .mx-brand { display: flex; align-items: center; gap: 12px; }
+#mix .mx-logo { width: 26px; height: 26px; border-radius: 7px; background: var(--mx-ice); box-shadow: inset 0 0 0 7px var(--mx-ice), inset 0 0 0 9px var(--mx-bg); }
+#mix .mx-title { font-size: 19px; font-weight: 600; }
+#mix .mx-date { color: var(--mx-dim); font-size: 12px; }
+#mix .mx-tools { display: flex; align-items: stretch; gap: 10px; flex-wrap: wrap; }
+#mix .mx-weather, #mix .mx-search, #mix .mx-bell { display: flex; align-items: center; gap: 10px; padding: 7px 14px; border-radius: 12px; background: var(--mx-glass); box-shadow: var(--mx-edge); }
+#mix .mx-weather b { font-size: 16px; font-weight: 500; }
+#mix .mx-hours { display: flex; gap: 10px; padding-left: 12px; border-left: 1px solid var(--mx-track); }
+#mix .mx-hours > span { display: flex; flex-direction: column; align-items: center; font-size: 12px; line-height: 1.1; }
+#mix .mx-hours small { color: var(--mx-dim); font-size: 10px; }
+#mix .mx-search { color: var(--mx-dim); min-width: 220px; justify-content: space-between; cursor: text; }
+#mix .mx-search kbd { font: inherit; font-size: 11px; padding: 1px 6px; border-radius: 5px; box-shadow: inset 0 0 0 1px var(--mx-track); }
+#mix .mx-bell { position: relative; padding: 7px 11px; }
+#mix .mx-badge { position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--mx-bad); color: var(--mx-bg); font-size: 11px; font-weight: 600; display: flex; align-items: center; justify-content: center; }
+
+/* body: rail | main */
+#mix .mx-body { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 14px; align-items: start; }
+#mix .mx-rail { display: flex; flex-direction: column; gap: 12px; padding: 16px; overflow: visible; position: sticky; top: 14px; }
+#mix .mx-state { display: flex; align-items: center; gap: 14px; }
+#mix .mx-state > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+#mix .mx-state-t { font-size: 19px; font-weight: 600; }
+#mix .mx-state .mx-dim { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mix .mx-ring { width: 58px; height: 58px; flex: none; }
+#mix .mx-ring circle { fill: none; stroke-width: 6; }
+#mix .mx-ring .t { stroke: var(--mx-track); } #mix .mx-ring .f { stroke-linecap: round; stroke: var(--mx-ok); }
+#mix .mx-ring.warn .f { stroke: var(--mx-warn); } #mix .mx-ring.bad .f { stroke: var(--mx-bad); }
+#mix .mx-chips { position: relative; display: flex; flex-wrap: wrap; gap: 6px; }
+#mix .mx-chip { position: static; display: inline-flex; align-items: center; gap: 7px; padding: 5px 9px; border: 0; border-radius: 999px; background: rgb(255 255 255 / 0.04);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06); color: var(--mx-text); font: inherit; font-size: 12px; cursor: default; }
+#mix .mx-chip > i { width: 7px; height: 7px; border-radius: 50%; background: var(--mx-ok); }
+#mix .mx-chip > i.warn { background: var(--mx-warn); } #mix .mx-chip > i.bad { background: var(--mx-bad); }
+#mix .mx-chip:hover, #mix .mx-chip:focus { filter: brightness(1.25); outline: none; }
+#mix .mx-tip { display: none; position: absolute; left: 0; top: calc(100% + 8px); z-index: 6; width: 260px; padding: 10px 12px; border-radius: 10px; background: #15181d;
+  box-shadow: 0 0 0 1px var(--mx-track), 0 12px 30px rgb(0 0 0 / 0.5); flex-direction: column; gap: 7px; text-align: left; white-space: normal; }
+#mix .mx-chip:hover .mx-tip, #mix .mx-chip:focus .mx-tip { display: flex; }
+#mix .mx-tip-h { display: flex; justify-content: space-between; font-size: 12.5px; }
+#mix .mx-tip .mx-dim { font-size: 11.5px; line-height: 1.5; }
+#mix .mx-hint { font-size: 11px; color: var(--mx-dim); }
+#mix .mx-list > * { border-top: 1px solid var(--mx-track); }
+#mix .mx-alert { display: flex; gap: 10px; padding: 8px 0; }
+#mix .mx-alert > i { margin-top: 5px; width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--mx-dim); }
+#mix .mx-alert > i.warn { background: var(--mx-warn); } #mix .mx-alert > i.bad { background: var(--mx-bad); }
+#mix .mx-alert > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+#mix .mx-alert span, #mix .mx-app-t span, #mix .mx-vm-h > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mix .mx-alert .mx-dim { font-size: 11.5px; }
+#mix .mx-more { display: block; padding: 6px 0; font-size: 11.5px; color: var(--mx-ice); }
+#mix .mx-store { display: flex; flex-direction: column; gap: 5px; }
+#mix .mx-store-h { display: flex; justify-content: space-between; gap: 8px; }
+#mix .mx-store-h b { font-weight: 400; flex: none; }
+#mix .mx-store > .mx-dim { font-size: 11.5px; }
+#mix .mx-bk { display: flex; justify-content: space-between; padding: 6px 0; }
+#mix .mx-bk b { font-weight: 400; }
+
+/* main column */
+#mix .mx-main { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+#mix .mx-matrix { display: flex; flex-direction: column; gap: 12px; }
+#mix .mx-matrix-h { display: flex; justify-content: space-between; align-items: center; }
+#mix .mx-tabs { display: flex; gap: 2px; }
+#mix .mx-tabs button { padding: 4px 11px; border: 0; border-radius: 7px; background: none; color: var(--mx-dim); font: inherit; font-size: 12.5px; cursor: pointer; }
+#mix .mx-tabs button.on { background: var(--mx-chip); color: var(--mx-text); box-shadow: inset 0 0 0 1px var(--mx-track); }
+#mix .mx-auto { display: flex; align-items: center; gap: 10px; font-size: 11px; }
+#mix .mx-dots { display: flex; gap: 4px; }
+#mix .mx-dots i { width: 5px; height: 5px; border-radius: 3px; background: var(--mx-track); }
+#mix .mx-dots i.on { width: 14px; background: var(--mx-ice); }
+#mix .mx-mgrid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 16px; }
+#mix .mx-mcol { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+#mix .mx-mcol.down .mx-mname { color: var(--mx-bad); }
+#mix .mx-mname { font-size: 12.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mix .mx-mrow { display: grid; grid-template-columns: 30px minmax(0, 1fr) 32px; gap: 6px; align-items: center; font-size: 11px; }
+#mix .mx-mrow b { font-weight: 400; text-align: right; }
+
+/* rack */
+#mix .mx-rack { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.75fr); gap: 14px; align-items: start; }
+#mix .mx-right { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+#mix .mx-minis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; }
+#mix .mx-host { display: flex; flex-direction: column; gap: 8px; padding: 13px; }
+#mix .mx-host-h { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 12px; }
+#mix .mx-host-h > b { font-size: 15px; font-weight: 600; white-space: nowrap; }
+#mix .mx-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+#mix .mx-mini { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+#mix .mx-mini-t { font-size: 11px; color: var(--mx-dim); }
+#mix .mx-mini-t b { font-weight: 400; color: var(--mx-text); }
+#mix .mx-mini-t b.warn { color: var(--mx-warn); } #mix .mx-mini-t b.bad { color: var(--mx-bad); }
+#mix .mx-line { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mix .mx-vms { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+#mix .mx-vms.two { display: grid; grid-template-columns: 1fr 1fr; }
+#mix .mx-vm { display: flex; flex-direction: column; gap: 7px; padding: 10px; border-radius: 12px; background: rgb(0 0 0 / 0.2); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.05); min-width: 0; }
+#mix .mx-vm.wide { grid-column: 1 / -1; }
+#mix .mx-vm-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 11.5px; min-width: 0; }
+#mix .mx-vm-n { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 500; color: var(--mx-text); flex: none; }
+#mix .mx-vm-n > i { width: 7px; height: 7px; border-radius: 50%; background: var(--mx-ok); }
+#mix .mx-vm-n > i.bad { background: var(--mx-bad); }
+#mix .mx-apps { display: grid; grid-template-columns: 1fr; gap: 6px; }
+#mix .mx-vm.wide .mx-apps { grid-template-columns: 1fr 1fr; }
+#mix .mx-apps.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+#mix .mx-app { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 9px; background: rgb(0 0 0 / 0.25); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.05); min-width: 0; }
+#mix .mx-app:hover { box-shadow: inset 0 0 0 1px rgb(125 211 252 / 0.4); }
+#mix .mx-abbr { width: 24px; height: 24px; flex: none; border-radius: 6px; background: var(--mx-chip); color: var(--mx-ice); font-size: 10px; font-weight: 500; display: flex; align-items: center; justify-content: center; }
+#mix .mx-app-t { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+#mix .mx-app-t span:first-child { font-size: 12.5px; }
+#mix .mx-app-t .mx-dim { font-size: 11px; }
+#mix .mx-app > i { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--mx-ok); }
+#mix .mx-app > i.bad { background: var(--mx-bad); } #mix .mx-app > i.none { background: var(--mx-track); }
+#mix .mx-cluster { display: flex; flex-direction: column; gap: 10px; padding: 13px; }
+#mix .mx-cluster .mx-host-h > span:last-child { font-size: 11.5px; flex: none; }
+
+/* narrower windows */
+@media (max-width: 1400px) {
+  #mix .mx-rack { grid-template-columns: minmax(0, 1fr); }
+  #mix .mx-apps.four { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  #mix .mx-body { grid-template-columns: minmax(0, 1fr); }
+  #mix .mx-rail { position: static; }
+  #mix .mx-mgrid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  #mix .mx-minis { grid-template-columns: minmax(0, 1fr); }
+  #mix .mx-apps.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 1100px) {
+  #mix .mx-mgrid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  #mix .mx-minis { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  #mix { padding: 14px 12px 70px; }
+  #mix .mx-weather .mx-hours, #mix .mx-search { display: none; }
+  #mix .mx-mgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #mix .mx-vms.two, #mix .mx-vm.wide .mx-apps, #mix .mx-apps.four { grid-template-columns: minmax(0, 1fr); }
+}

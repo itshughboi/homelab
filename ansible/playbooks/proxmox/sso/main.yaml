@@ -16,7 +16,7 @@
 #   4. Each installation: Pocket is the login screen's default realm (pveum realm modify --default),
 #      so it is already picked when the page opens. root@pam: choose "Linux PAM" in the list.
 #   5. After a new secret on both: the date on Athena (tasks/record-rotation.yaml, sso-proxmox), so
-#      the quarterly rotation in .gitea/workflows/scheduled.yaml needs no commit.
+#      the quarterly rotation (ansible/semaphore/scheduled-jobs.tsv) needs no commit.
 # root@pam stays as it is: the emergency login for when Pocket ID is down.
 #
 # The Pocket ID API key comes from ansible/playbooks/proxmox/baseline-secrets.sops.yaml

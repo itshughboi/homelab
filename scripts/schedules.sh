@@ -8,7 +8,8 @@
 #                                    the next run shows what was added, removed or re-timed)
 #
 # What it reads:
-#   - .gitea/workflows/*.yaml in this checkout (cron lines; the job list of scheduled.yaml)
+#   - .gitea/workflows/*.yaml in this checkout (cron lines) and ansible/semaphore/scheduled-jobs.tsv
+#     (the templates the scheduled-jobs timers on Athena start; the timers themselves are read on Athena)
 #   - on each host over SSH: the timers in /etc/systemd/system, /etc/cron.d and the crontabs
 #     (cron files the distro ships are left out: e2scrub_all, sysstat, zfsutils-linux, ...)
 #   - on the Proxmox hosts: the backup jobs (/etc/pve/jobs.cfg)
@@ -26,7 +27,7 @@ WRITE=${1:-}; OUT=docs/Schedules.md
 KEY=${SSH_KEY:-$HOME/.ssh/homelab-mac_id_ed25519}
 HOSTS=("dock-prod hughboi@10.10.10.10" "athena hughboi@10.10.10.8" "runner hughboi@10.10.10.11" "pve-srv-1 root@10.10.10.1" "pve-srv-2 root@10.10.10.2" "pve-srv-3 root@10.10.10.3" "pve-srv-4 root@10.10.10.4" "pbs root@10.10.10.6")
 D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
-RULES=apps/docker/promgraftail/prometheus/rules/hosts.yaml   # HostTimerOverdue names the timers it watches
+RULES=apps/docker/monitoring/prometheus/rules/hosts.yaml   # HostTimerOverdue names the timers it watches
 row() { printf '| %s | %s | %s | %s | %s | %s |\n' "$1" "$2" "$3" "$4" "$5" "$6" >> "$D/rows"; }
 esc() { sed 's/|/\\|/g' <<<"$1"; }
 
@@ -38,11 +39,10 @@ for f in .gitea/workflows/*.yaml; do
     row "Gitea Actions" "\`${f##*/}\`" "\`$c\` (UTC)" "-" "-" "$(esc "${note:-workflow schedule}")"
   done
 done
-if [[ -f .gitea/workflows/scheduled.yaml ]]; then
-  grep -E '^\s*- \{template: ' .gitea/workflows/scheduled.yaml | while IFS= read -r l; do
-    t=$(sed -E 's/.*template: *([^,}]*).*/\1/' <<<"$l"); c=$(sed -E 's/.*cadence: *([^,}]*).*/\1/' <<<"$l")
+if [[ -f ansible/semaphore/scheduled-jobs.tsv ]]; then
+  grep -vE '^\s*(#|$)' ansible/semaphore/scheduled-jobs.tsv | while IFS=$'\t' read -r c t _; do
     d=$(jq -r --arg n "$t" '.[] | select(.name == $n) | .description' ansible/semaphore/templates.json 2>/dev/null)
-    row "Gitea Actions -> Semaphore" "$t" "$c" "-" "-" "$(esc "${d:-}")"
+    row "Athena -> Semaphore" "$t" "$c" "-" "-" "$(esc "${d:-}")"
   done
 fi
 

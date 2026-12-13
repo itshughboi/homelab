@@ -5,6 +5,8 @@
 
 Self-hosted recipe manager and meal planner. Import recipes from URLs, organize them, plan meals for the week, and generate shopping lists.
 
+By hand (first run, a fresh install): [MANUAL.md](MANUAL.md).
+
 ## Stack
 
 Single container. Uses Mealie's built-in SQLite database (no database variables are set in the env). All app data is in the `data` named volume (`mealie_data`).
@@ -26,15 +28,6 @@ This deployment uses OIDC (Pocket ID) for authentication, not Mealie's built-in 
 | `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | Pocket ID OIDC client credentials |
 | `OAUTH_PROVIDER_NAME` | Display name shown on the login button (`Pocket ID`) |
 | `OIDC_CONFIGURATION_URL` | `https://pocket.hughboi.cc/.well-known/openid-configuration` |
-
-## First Run
-
-1. Put the OIDC variables above in `.env.sops` (`scripts/sops-new.sh mealie KEY...` for a new file, `scripts/sops-set.sh` on Athena to change one)
-2. Merge to `main`: deploy on merge runs Semaphore `sops-deploy` on dock-prod
-3. Navigate to https://mealie.hughboi.cc
-4. Log in with Pocket ID. `DEFAULT_EMAIL` and `DEFAULT_PASSWORD` are not set in `.env.sops`, so the built-in admin account has Mealie's upstream defaults until changed
-5. Change the admin password immediately under **Profile → Security**
-6. Disable signups if this is a private instance: **Admin → Site Settings → Allow Registration = Off**
 
 ## Importing Recipes
 

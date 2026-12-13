@@ -18,7 +18,6 @@
     # All HTTPS endpoints to check
     endpoints:
       # Docker stack (*.hughboi.cc)
-      - romm.hughboi.cc
       - yt.hughboi.cc
       - semaphore.hughboi.cc
       - ntfy.hughboi.cc
@@ -29,13 +28,13 @@
       - freshrss.hughboi.cc
       - hoarder.hughboi.cc
       - searxng.hughboi.cc
-      - home.hughboi.cc
       - gatus.hughboi.cc
       - vaultwarden.hughboi.cc
       - gitea.hughboi.cc
       - traefik.hughboi.cc
       - wazuh.hughboi.cc
       # k8s stack (*.hughboi.cc) — add as you migrate services
+      - romm.hughboi.cc
       # - gitea.hughboi.cc
       # - authentik.hughboi.cc
 

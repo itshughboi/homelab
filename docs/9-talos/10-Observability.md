@@ -4,7 +4,7 @@ Goal: one place (Grafana) to see everything, and a notification on your phone **
 when something breaks, plus a warning if the alerting itself dies.
 
 ```text
-            in the cluster (namespace monitoring)                      on dock-prod (apps/docker/promgraftail)
+            in the cluster (namespace monitoring)                      on the monitor VM (apps/docker/monitoring)
 node-exporter, kubelet, kube-state-metrics,      ┌──────────────┐  remote write  ┌────────────────────┐
 Longhorn, cert-manager, Traefik, bind9 (Athena) ─►│  Prometheus  │ ─────────────► │ central Prometheus │
                                                   │  (15 days)   │  its alerts    ├────────────────────┤ ─► ntfy "talos-alerts"
@@ -13,14 +13,14 @@ pod logs + Kubernetes events ─► Alloy ─► Loki (7 days) ──┴─► G
                                                                                    └────────────────────┘
 ```
 
-**Alerts are routed by a pair of Alertmanagers** (since 2026-11-07): the central one on dock-prod and this cluster's own (`alertmanager.enabled: true` in `platform/monitoring/values.yaml`). Both Prometheuses send every alert to both; the two gossip on port 9094 (Service `alertmanager-peer`, `10.10.30.74`) and share silences and the notification log, so one notification goes out while both are up, and one still goes out when either side is down. Both read the same routing file, `apps/docker/promgraftail/alertmanager/alertmanager.yaml`. With dock-prod down, ntfy (which runs there) can't be reached; Discord and healthchecks.io still can. The whole picture: [docs/Notifications.md](../Notifications.md).
+**Alerts are routed by a pair of Alertmanagers** (since 2026-11-07): the central one on the monitor VM (on dock-prod until 2026-12-07) and this cluster's own (`alertmanager.enabled: true` in `platform/monitoring/values.yaml`). Both Prometheuses send every alert to both; the two gossip on port 9094 (Service `alertmanager-peer`, `10.10.30.74`) and share silences and the notification log, so one notification goes out while both are up, and one still goes out when either side is down. Both read the same routing file, `apps/docker/monitoring/alertmanager/alertmanager.yaml`. With dock-prod down, ntfy (which runs there) can't be reached; Discord and healthchecks.io still can. The whole picture: [docs/Notifications.md](../Notifications.md).
 
 Gatus is retired (`_sunset/` here, and `apps/docker/_sunset/gatus` on Docker since 2026-10-21,
 once the healthchecks.io dead man's switch was live): the uptime checks replace it.
 
 ## 10.0 Where monitoring lives (since 2026-10-22)
 
-**Outside the cluster.** The central stack runs on dock-prod (`apps/docker/promgraftail`): Prometheus,
+**Outside the cluster.** The central stack runs on the monitor VM, 10.10.10.12 (`apps/docker/monitoring`; on dock-prod until 2026-12-07): Prometheus,
 Alertmanager, Grafana (`grafana.hughboi.cc`), Loki, the uptime checks (blackbox). This cluster keeps
 its own kube-prometheus-stack, because pod, kubelet and API-server metrics can only be scraped from
 inside, but it **pushes everything** to the central Prometheus (remote write to
@@ -45,7 +45,7 @@ helm install kube-prometheus-stack prometheus-community/kube-prometheus-stack -n
   --version 92.10.1 -f apps/kubernetes/talos/platform/monitoring/values.yaml --wait --timeout 15m
 ```
 
-Needs the `grafana-admin` Secret (chapter 8) to exist first, and for the in-cluster Alertmanager the `alertmanager-receivers` Secret and the `alertmanager-config` Secret (built by `platform/kustomization.yaml` from dock-prod's `alertmanager.yaml`).
+Needs the `grafana-admin` Secret (chapter 8) to exist first, and for the in-cluster Alertmanager the `alertmanager-receivers` Secret and the `alertmanager-config` Secret (built by `platform/kustomization.yaml` from the central `alertmanager.yaml`).
 
 `platform/monitoring/values.yaml`, the parts that matter:
 
@@ -58,12 +58,12 @@ Needs the `grafana-admin` Secret (chapter 8) to exist first, and for the in-clus
 | `grafana.ini analytics.*: false` | No telemetry |
 | `grafana.additionalDataSources: Loki` | Logs next to metrics |
 | `additionalScrapeConfigs: bind9 → 10.10.10.8:9119` | BIND9 metrics from the `bind-exporter` container on Athena |
-| `prometheusSpec.additionalAlertManagerConfigs` → `alertmanager.hughboi.cc` (HTTPS) | Sends this cluster's alerts to the central Alertmanager on dock-prod |
-| `alertmanager.enabled: true`, `configSecret: alertmanager-config`, `clusterAdvertiseAddress: 10.10.30.74:9094`, `additionalPeers: [10.10.10.10:9094]` | HA pair with the central Alertmanager on dock-prod since 2026-11-07 (it was off from 2026-10-22 until then). Same config file as dock-prod; credentials from `alertmanagerSpec.secrets: [alertmanager-receivers]` |
+| `prometheusSpec.additionalAlertManagerConfigs` → `alertmanager.hughboi.cc` (HTTPS) | Sends this cluster's alerts to the central Alertmanager (monitor VM, through Traefik) |
+| `alertmanager.enabled: true`, `configSecret: alertmanager-config`, `clusterAdvertiseAddress: 10.10.30.74:9094`, `additionalPeers: [10.10.10.12:9094]` | HA pair with the central Alertmanager (monitor VM; dock-prod until 2026-12-07) since 2026-11-07 (it was off from 2026-10-22 until then). Same config file as the central one; credentials from `alertmanagerSpec.secrets: [alertmanager-receivers]` |
 
 ## 10.2 Alerting
 
-> [!IMPORTANT] The routing is one file, `apps/docker/promgraftail/alertmanager/alertmanager.yaml`, used by both Alertmanagers: the **central** one on dock-prod (since 2026-10-22) and the in-cluster one (its HA peer since 2026-11-07). The `amtool` commands below work against either: as written here, or with `docker exec alertmanager amtool --alertmanager.url=http://localhost:9093 …` on dock-prod. Silences are shared between the two. The central receiver
+> [!IMPORTANT] The routing is one file, `apps/docker/monitoring/alertmanager/alertmanager.yaml`, used by both Alertmanagers: the **central** one on the monitor VM (since 2026-10-22; on dock-prod until 2026-12-07) and the in-cluster one (its HA peer since 2026-11-07). The `amtool` commands below work against either: as written here, or with `docker exec alertmanager amtool --alertmanager.url=http://localhost:9093 …` on the monitor VM. Silences are shared between the two. The central receiver
 > secrets are SOPS files next to its config (`discord-webhook-url.sops`, `healthchecks-url.sops`).
 
 ### Routing
@@ -129,8 +129,8 @@ Always set an expiry: a silence nobody remembers hides the next real problem.
 |---|---|
 | Chart (kubernetes-mixin, node-mixin) | `KubePodCrashLooping`, `KubePodNotReady`, `KubeDeploymentReplicasMismatch`, `KubePersistentVolumeFillingUp`, `NodeFilesystemAlmostOutOfSpace`, `NodeMemoryHighUtilization`, `TargetDown`, `Watchdog`, … |
 | Chart, control plane | etcd (`etcdMembersDown`, `etcdNoLeader`, `etcdHighFsyncDurations`, `etcdDatabaseHighFragmentationRatio`, …), scheduler and controller-manager down/latency |
-| `platform/monitoring/homelab-rules.yaml` | `NodeDown` (2 min), `NodeDiskUsageHigh` (85%), cert-manager (`CertificateNotReady`, `CertificateExpiringSoon` <14d, `CertificateExpiryCritical` <3d), Longhorn (`LonghornVolumeDegraded`, `…Faulted`, `LonghornNodeStorageFull`), `KubernetesPVCPending`, `KubeJobFailed` (replaces the chart's, which is switched off: only Jobs created in the last 24 h), Argo CD (`ArgoCdAppOutOfSync` 30 min for auto-sync apps, `ArgoCdAppUnhealthy` 15 min, `ArgoCdSyncFailed`; metrics from `controller.metrics` in the Argo CD values). `BackupJobMissing` (etcd or Longhorn backup without a success for 26 h) is commented out while the backups are paused (since 2026-11-30) |
-| `apps/docker/promgraftail/prometheus/rules/uptime.yaml` (central, on dock-prod) | `EndpointDown` (any check failing 2 min; for password-protected endpoints such as the Traefik dashboard, module `http_401` counts only a 401 as up, so losing the auth also alerts), `TLSCertificateExpiring` (<7d), `TLSCertificateExpiryCritical` (<48h) |
+| `platform/monitoring/homelab-rules.yaml` | `NodeDown` (2 min), `NodeDiskUsageHigh` (85%), cert-manager (`CertificateNotReady`, `CertificateExpiringSoon` <14d, `CertificateExpiryCritical` <3d), Longhorn (`LonghornVolumeDegraded`, `…Faulted`, `LonghornNodeStorageFull`), `KubernetesPVCPending`, `KubeJobFailed` (replaces the chart's, which is switched off: only Jobs created in the last 24 h), Argo CD (`ArgoCdAppOutOfSync` 30 min for auto-sync apps, `ArgoCdAppUnhealthy` 15 min, `ArgoCdSyncFailed`; metrics from `controller.metrics` in the Argo CD values). `BackupJobMissing` (etcd or Longhorn backup without a success for 26 h), `BackupJobNeverSucceeded` |
+| `apps/docker/monitoring/prometheus/rules/uptime.yaml` (central, on the monitor VM) | `EndpointDown` (any check failing 2 min; for password-protected endpoints such as the Traefik dashboard, module `http_401` counts only a 401 as up, so losing the auth also alerts), `TLSCertificateExpiring` (<7d), `TLSCertificateExpiryCritical` (<48h) |
 
 Don't duplicate the chart's alerts in `homelab-rules.yaml`: every notification would arrive twice.
 
@@ -152,8 +152,8 @@ Query in Grafana → *Explore* → Loki:
 ```
 
 A second Loki datasource, **Loki (Docker hosts)** (`https://loki.hughboi.cc`, uid `loki-docker`),
-reads the logs of every container on dock-prod and Athena (they ship them with the Loki logging
-driver). For example BIND9's query log:
+reads the logs of every container on dock-prod, Athena and the monitor VM (each host's Alloy reads
+Docker's json-file logs and pushes them to the central Loki; this route goes through Traefik on dock-prod). For example BIND9's query log:
 
 ```text
 {container_name="bind9"} |= " query: " |= "example.com"
@@ -162,11 +162,11 @@ driver). For example BIND9's query log:
 ## 10.4 Uptime checks (blackbox exporter)
 
 The blackbox exporter probes things from the outside, the way a user would. Since 2026-10-22 the
-checks run on the **central** blackbox exporter on dock-prod, outside the cluster, so they still
+checks run on the **central** blackbox exporter on the monitor VM, outside the cluster, so they still
 work when Talos is down. **All checks are in one file**,
-[`apps/docker/promgraftail/prometheus/uptime-targets.yaml`](../../apps/docker/promgraftail/prometheus/uptime-targets.yaml)
-(modules: `apps/docker/promgraftail/blackbox/blackbox.yaml`; alerts: `prometheus/rules/uptime.yaml`).
-To add one, add an entry and merge (the merge deploys promgraftail):
+[`apps/docker/monitoring/prometheus/uptime-targets.yaml`](../../apps/docker/monitoring/prometheus/uptime-targets.yaml)
+(modules: `apps/docker/monitoring/blackbox/blackbox.yaml`; alerts: `prometheus/rules/uptime.yaml`).
+To add one, add an entry and merge (the merge deploys `monitoring`):
 
 ```yaml
 - targets: [https://example.hughboi.cc]
@@ -209,31 +209,31 @@ the encrypted copy with `secret.sh edit …/platform/grafana-admin.sops.yaml` so
 The everyday login is **Sign in with Pocket ID** ([chapter 15](15-SSO.md)); the local admin stays as break-glass.)
 
 **Dashboards from git:** the Grafana sidecar loads every ConfigMap labelled `grafana_dashboard: "1"`.
-`platform/kustomization.yaml` builds them from the central Grafana's files in `apps/docker/promgraftail/grafana/dashboards/` (one copy for both Grafanas): **DNS** (`DNS/dns-overview.json`: BIND9 health and traffic, encrypted-egress check, top names/clients, query log), the storage set from 10.7 (**Longhorn**, **PBS**, **Synology**, **TrueNAS** + *Disks*, *Temps*), **Host temperatures** and **Proxmox hosts overview**. The **Uptime** dashboard is only in the central Grafana (`grafana.hughboi.cc`). To change
+`platform/kustomization.yaml` builds them from the central Grafana's files in `apps/docker/monitoring/grafana/dashboards/` (one copy for both Grafanas): **DNS** (`DNS/dns-overview.json`: BIND9 health and traffic, encrypted-egress check, top names/clients, query log), the storage set from 10.7 (**Longhorn**, **PBS**, **Synology**, **TrueNAS** + *Disks*, *Temps*), **Host temperatures** and **Proxmox hosts overview**. The **Uptime** dashboard is only in the central Grafana (`grafana.hughboi.cc`). To change
 a dashboard: edit it in the central Grafana, *Share → Export → JSON* over the file there, commit. UI-only edits are lost on
 the next restart.
 
 Useful built-in dashboards: *Node Exporter / Nodes*, *Kubernetes / Compute Resources / Namespace
 (Pods)*, *Kubernetes / Persistent Volumes*, *Alertmanager / Overview*.
 
-**Same folders in both Grafanas (2026-11-14).** The central Grafana on dock-prod is the complete one; this one is the fallback. What they share sits in the same folder in both:
+**Same folders in both Grafanas (2026-11-14).** The central Grafana (monitor VM) is the complete one; this one is the fallback. What they share sits in the same folder in both:
 
-| Folder | dock-prod (central) | Talos (fallback) |
+| Folder | central (monitor VM) | Talos (fallback) |
 |---|---|---|
-| Storage, DNS, Infrastructure | every file under `apps/docker/promgraftail/grafana/dashboards/<folder>/` | the ones it has data for, same files, placed by the `grafana_folder` annotation in `platform/kustomization.yaml` |
+| Storage, DNS, Infrastructure | every file under `apps/docker/monitoring/grafana/dashboards/<folder>/` | the ones it has data for, same files, placed by the `grafana_folder` annotation in `platform/kustomization.yaml` |
 | Kubernetes | the chart's Kubernetes dashboards as JSON in `grafana/dashboards/Kubernetes/`, exported by `scripts/k8s-dashboards-export.py` | straight from the kube-prometheus-stack chart (`grafana.sidecar.dashboards.annotations`) |
-| Docker, Logs, Media, Proxmox, Unifi Poller | yes | no: their data only exists on dock-prod |
+| Docker, Logs, Media, Proxmox, Unifi Poller | yes | no: their data only exists in the central Prometheus |
 
-After upgrading the kube-prometheus-stack chart, run `scripts/k8s-dashboards-export.py` and commit the result, so dock-prod's Kubernetes dashboards match the chart's. The script needs no Helm: it downloads the chart version named in `argocd/apps/kube-prometheus-stack.yaml` and writes the dashboards as plain JSON.
+After upgrading the kube-prometheus-stack chart, run `scripts/k8s-dashboards-export.py` and commit the result, so the central Grafana's Kubernetes dashboards match the chart's. The script needs no Helm: it downloads the chart version named in `argocd/apps/kube-prometheus-stack.yaml` and writes the dashboards as plain JSON.
 
 ## 10.6 Outside the cluster
 
 | Source | How it's collected |
 |---|---|
 | BIND9 (Athena) | `bind-exporter` container next to BIND9 (`apps/docker/bind9/compose.yaml`), scraped at `10.10.10.8:9119`; plus DNS uptime checks |
-| Docker hosts (Athena, dock-prod) | Ubuntu's `prometheus-node-exporter` package (declared in the Ansible playbooks `setup-athena` / `core-install`), scraped by the **central** Prometheus on dock-prod since 2026-10-22, not by this cluster (so a dead cluster can't hide a full disk on dock-prod) |
+| Docker hosts (Athena, dock-prod) | Ubuntu's `prometheus-node-exporter` package (declared in the Ansible playbooks `setup-athena` / `core-install`), scraped by the **central** Prometheus (monitor VM; dock-prod until 2026-12-07) since 2026-10-22, not by this cluster (so a dead cluster can't hide a full disk on dock-prod) |
 | Proxmox hosts (pve-srv-1 to 4) | Central Prometheus; this cluster also scrapes their node exporters as a fallback view (job `proxmox-hosts-fallback`, not remote-written) for the *Host temperatures* and *Proxmox hosts overview* dashboards |
-| Proxmox VMs (`pve-exporter`) | Not collected in the cluster since 2026-11-27: `pve-exporter` runs on dock-prod and is scraped by the central Prometheus (`apps/docker/promgraftail/pve-exporter/README.md`) |
+| Proxmox VMs (`pve-exporter`) | Not collected in the cluster since 2026-11-27: `pve-exporter` runs in the central stack (monitor VM) and is scraped by the central Prometheus (`apps/docker/monitoring/pve-exporter/README.md`) |
 | Production apps | HTTPS uptime checks (group *Applications*) |
 | PBS, Synology, TrueNAS | `storage-exporters` app, see 10.7 |
 
@@ -241,7 +241,7 @@ After upgrading the kube-prometheus-stack chart, run `scripts/k8s-dashboards-exp
 
 Four storage systems, one Grafana folder of dashboards. Everything lives in
 `apps/kubernetes/talos/apps/storage-exporters/` (exporters) and
-`apps/docker/promgraftail/grafana/dashboards/` (dashboards, one copy for both Grafanas). Each exporter starts fine **without** its secret;
+`apps/docker/monitoring/grafana/dashboards/` (dashboards, one copy for both Grafanas). Each exporter starts fine **without** its secret;
 its dashboard is just empty until you do the one-time step below.
 
 | System | How metrics get in | Dashboard | One-time step |

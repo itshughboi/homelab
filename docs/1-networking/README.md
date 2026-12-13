@@ -16,7 +16,7 @@ on top of it.
 
 ## UniFi
 
-UniFi is configured **with scripts from git** (`scripts/unifi-*.sh`, with their data in `network/unifi/`): each one shows a plan and writes only with `--apply`. How to use them and what they cover: [network/unifi/README.md](../../network/unifi/README.md). Terraform is not used (the providers lag behind the controller). What the scripts do not cover yet is still done in the UI.
+UniFi is configured **with scripts from git** (`scripts/unifi-*.sh`, with their data in `network/unifi/`): each one shows a plan and writes only with `--apply`. How to use them and what they cover: [network/unifi/README.md](../../network/unifi/README.md). OpenTofu is not used (the providers lag behind the controller). What the scripts do not cover yet is still done in the UI.
 
 | File | Contents |
 | --- | --- |
@@ -34,5 +34,5 @@ UniFi is configured **with scripts from git** (`scripts/unifi-*.sh`, with their 
 
 ## Retired
 
-Netboot/PXE, other routers (EdgeRouter 4, OPNsense, MikroTik), UniFi as code (Terraform, Ansible) and
+Netboot/PXE, other routers (EdgeRouter 4, OPNsense, MikroTik), UniFi as code (OpenTofu, Ansible) and
 an internal NTP source are retired: see the [index of retired pages](../_sunset/index.md) (Network and Node install rows).

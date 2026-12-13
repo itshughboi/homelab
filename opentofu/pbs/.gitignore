@@ -1,0 +1,6 @@
+.terraform/
+*.tfplan
+# The state is in Postgres (state.tf). A leftover local state file holds secrets in plain text:
+# never commit one.
+*.tfstate
+*.tfstate.*

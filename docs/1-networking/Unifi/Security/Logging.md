@@ -69,9 +69,9 @@ before/after; you won't see a meaningful difference at residential-WAN scale.
 
 UniFi's built-in speed test doesn't export results to external systems directly. Two options:
 
-**Option A — unpoller (UniFi Poller) ✅ (in use):** Polls the UniFi controller API and exports general network metrics (throughput, client counts, switch stats). Here it runs in the `unifi` stack on dock-prod ([compose](../../../../apps/docker/unifi/compose.yaml)) with InfluxDB output **off** (`UP_INFLUXDB_DISABLE=true`); Prometheus scrapes it on `unifi-poller:9130` (job `unifipoller` in [prometheus.yaml](../../../../apps/docker/promgraftail/prometheus/prometheus.yaml)). The Grafana dashboards are in `apps/docker/promgraftail/grafana/dashboards/Unifi Poller/`. It does not export scheduled speed test results.
+**Option A — unpoller (UniFi Poller) ✅ (in use):** Polls the UniFi controller API and exports general network metrics (throughput, client counts, switch stats). It runs on the `unifi` VM next to the controller (`ansible/playbooks/ubuntu/unifi-poller`), and the central Prometheus scrapes it on `10.10.10.13:9130` (job `unifipoller`, in [prometheus.yaml](../../../../apps/docker/monitoring/prometheus/prometheus.yaml)). The Grafana dashboards are in `apps/docker/monitoring/grafana/dashboards/Unifi Poller/`. It does not export scheduled speed test results.
 
-**Option B (not running) — standalone speedtest container:** a `speedtest-cli` or LibreSpeed container on a schedule, exposing results to Prometheus. Independent of UniFi. (The earlier `speedtest-tracker` app is retired: `apps/docker/_sunset/speedtest-tracker/`. InfluxDB is slated for retirement, Roadmap 1.6, so don't build new things on it.)
+**Option B (not running) — standalone speedtest container:** a `speedtest-cli` or LibreSpeed container on a schedule, exposing results to Prometheus. Independent of UniFi. (The earlier `speedtest-tracker` app is retired: `apps/docker/_sunset/speedtest-tracker/`. InfluxDB is retired (2026-12-07).)
 
 ---
 
@@ -82,7 +82,7 @@ Settings → CyberSecure → Traffic Logging → Activity Logging
 Syslog is the gateway sending its event log (firewall hits, logins, config changes) to another
 machine as it happens.
 
-> [!NOTE] State on 2026-11-27: remote syslog is **on**, sent to Alloy on dock-prod: `10.10.10.10` UDP `1542`. Alloy listens inside its container on 1515 (`loki.source.syslog "unifi"` in `apps/docker/promgraftail/alloy/config.alloy`; the compose file publishes `1542:1515/udp`) and writes to Loki with the labels `job="unifi"`, `host="gateway"`. Query in Grafana: `{job="unifi"}`. Confirmed working on 2026-11-27: gateway lines arrive in Loki with correct times. The gateway is chatty (`earlyoom` memory lines and `mcad` inform-interval lines every few seconds); Alloy drops both (`stage.drop` rules in the same file).
+> [!NOTE] State on 2026-11-27: remote syslog is **on**, sent to Alloy on dock-prod: `10.10.10.10` UDP `1542`. Alloy listens inside its container on 1515 (`loki.source.syslog "unifi"` in `apps/docker/alloy-dock-prod/config.alloy`; the compose file publishes `1542:1515/udp`) and writes to the central Loki (monitor VM) with the labels `job="unifi"`, `host="gateway"`. Query in Grafana: `{job="unifi"}`. Confirmed working on 2026-11-27: gateway lines arrive in Loki with correct times. The gateway is chatty (`earlyoom` memory lines and `mcad` inform-interval lines every few seconds); Alloy drops both (`stage.drop` rules in the same file).
 
 The old plan (send syslog to Wazuh, block with CrowdSec) is retired:
 [5-security/_sunset/UniFi-Syslog-SIEM.md](../../../5-security/_sunset/UniFi-Syslog-SIEM.md).

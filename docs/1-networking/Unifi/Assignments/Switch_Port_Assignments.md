@@ -34,4 +34,4 @@ The U6 LR is offline and all three Wi-Fi networks are disabled: [WiFi.md](../Net
 
 ## Controller
 
-The UniFi Network application runs as a container on dock-prod (`apps/docker/unifi`), at `https://unifi.hughboi.cc`. Accounts: `homelab-api` (local Site Administrator, used by the scripts for changes) and the read-only unpoller account. Passwords are in Vaultwarden.
+The UniFi controller is UniFi OS Server on its own VM (`unifi`, 10.10.10.13, `ansible/playbooks/ubuntu/setup-unifi`), at `https://unifi.hughboi.cc`. Local accounts: your own admin, `homelab-api` (Site Administrator, used by the scripts for changes) and `unifi-poller` (view-only: unpoller and the drift checks). Passwords are in Vaultwarden.

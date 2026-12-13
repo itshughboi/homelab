@@ -2,11 +2,10 @@
 
 **cloud-init** is a small tool inside the Ubuntu cloud image. On a VM's first boot it reads the
 settings Proxmox attaches as a virtual CD (the *cloud-init drive*) and applies them: user name, SSH
-keys, IP config. That's why a clone of Template 9999 comes up ready to SSH into.
+keys, IP config. That's why a clone of template 9026 comes up ready to SSH into.
 
 **Building the template** is documented once, in
-[provisioning/README.md → VM Template](../../provisioning/README.md#vm-template) (the
-`vm-template-refresh` playbook, or a manual `qm` sequence). This page covers what to set on a VM
+[provisioning/README.md → VM Template](../../provisioning/README.md#vm-template) (built by OpenTofu, `opentofu/vms/template.tf`). This page covers what to set on a VM
 and how to fix SSH when it doesn't work.
 
 ---

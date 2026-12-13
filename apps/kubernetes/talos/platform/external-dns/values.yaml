@@ -1,5 +1,5 @@
 # Registers DNS for LoadBalancer Services in BIND9 (Athena, 10.10.10.8) with RFC 2136
-# dynamic updates - the same TSIG mechanism terraform/bind9 uses. Scoped to
+# dynamic updates - the same TSIG mechanism scripts/dns-records.sh uses. Scoped to
 # talos.hughboi.cc so it can never touch production records; TXT ownership records
 # (owner talos-lab) mean it only ever deletes what it created.
 provider:

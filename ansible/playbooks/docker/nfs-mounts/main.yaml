@@ -10,7 +10,9 @@
 #   2. Mounts what is listed and not mounted. Unmounts what is marked "state: absent".
 #   3. Never remounts a mount that is in use: when the options in the list differ from the live
 #      mount it only says so (the new options apply at the next reboot or manual remount).
-#   4. Checks and reports: listed but not mounted, mounted but not listed, folders under
+#   4. Installs nfs-mount-check with a one-minute timer: it writes nfs_mount_up per mount for the
+#      node exporter, and the central Prometheus alerts when one is 0 (NfsMountMissing).
+#   5. Checks and reports: listed but not mounted, mounted but not listed, folders under
 #      /mnt/truenas that are not mounts at all, and mounts no service uses.
 #
 # Not here: the Synology SMB share (playbooks/docker/synology-mount, it needs a credentials file).
@@ -115,13 +117,72 @@
         cmd: |
           p="{{ base }}/{{ item.name }}"
           if findmnt -n "$p" >/dev/null; then umount "$p" && echo unmounted; fi
-          if [ -d "$p" ] && [ -z "$(ls -A "$p")" ]; then rmdir "$p"; fi
+          # the folder goes too when nothing but empty folders is left in it (Docker makes those
+          # when it starts a container while the share isn't mounted); a real file keeps it
+          if [ -d "$p" ] && ! findmnt -n "$p" >/dev/null && [ -z "$(find "$p" -mindepth 1 ! -type d -print -quit)" ]; then rm -r "$p" && echo "removed $p"; fi
         executable: /bin/bash
       loop: "{{ retired }}"
       loop_control:
         label: "{{ item.name }}"
       register: do_umount
-      changed_when: "'unmounted' in do_umount.stdout"
+      changed_when: "'unmounted' in do_umount.stdout or 'removed' in do_umount.stdout"
+
+    # The watch: a one-minute check that writes nfs_mount_up for the node exporter (alert
+    # NfsMountMissing). The node exporter's own filesystem metrics leave /mnt out on Ubuntu.
+    - name: The mount check script
+      ansible.builtin.copy:
+        src: files/nfs-mount-check
+        dest: /usr/local/sbin/nfs-mount-check
+        owner: root
+        group: root
+        mode: "0755"
+      when: mounts | length > 0
+
+    - name: Its service and timer
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        owner: root
+        group: root
+        mode: "0644"
+        content: "{{ item.content }}"
+      loop:
+        - name: nfs-mount-check.service
+          content: |
+            [Unit]
+            Description=Check the NFS mounts for the node exporter (ansible/playbooks/docker/nfs-mounts)
+            [Service]
+            Type=oneshot
+            ExecStartPre=/usr/bin/mkdir -p /var/lib/prometheus/node-exporter
+            ExecStart=/usr/local/sbin/nfs-mount-check
+        - name: nfs-mount-check.timer
+          content: |
+            [Unit]
+            Description=Check the NFS mounts every minute
+            [Timer]
+            OnBootSec=2min
+            OnUnitActiveSec=1min
+            AccuracySec=10s
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: "{{ item.name }}"
+      when: mounts | length > 0
+      register: check_units
+
+    - name: The timer runs
+      ansible.builtin.systemd_service:
+        name: nfs-mount-check.timer
+        enabled: true
+        state: started
+        daemon_reload: "{{ check_units is changed }}"
+      when: mounts | length > 0 and not ansible_check_mode
+
+    - name: One check now, so the metric is there (and current) straight away
+      ansible.builtin.systemd_service:
+        name: nfs-mount-check.service
+        state: started
+      when: mounts | length > 0 and not ansible_check_mode
+      changed_when: false
 
     - name: Report
       ansible.builtin.shell:

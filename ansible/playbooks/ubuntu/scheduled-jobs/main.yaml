@@ -1,0 +1,99 @@
+---
+# The scheduled Semaphore jobs, started from Athena: one systemd timer per cadence runs
+# scripts/scheduled-jobs.sh, which starts the templates listed for it in
+# ansible/semaphore/scheduled-jobs.tsv with merge-watch's Semaphore token (SOPS, decrypted here,
+# sent over localhost). They used to be started by Gitea Actions with a token that any pushed
+# branch could read (Audit-2026-12-09 S-49). README.md next to this file.
+#
+#   cd ansible
+#   ansible-playbook playbooks/ubuntu/scheduled-jobs/main.yaml --check --diff
+#   ansible-playbook playbooks/ubuntu/scheduled-jobs/main.yaml
+#   Semaphore: template scheduled-jobs
+- name: Scheduled jobs, started from Athena
+  hosts: athena
+  gather_facts: false
+  become: true
+  vars:
+    sj_user: hughboi
+    sj_repo: /home/hughboi/homelab
+    # When each cadence runs. Weekly and monthly as they were in Gitea (11:00 and 12:00 UTC);
+    # quarterly away from the nightly backups and the Wednesday restore drill, which use the PBS login.
+    sj_cadences:
+      - {name: weekly, when: "Sun *-*-* 04:00:00 America/Denver"}
+      - {name: monthly, when: "*-*-01 05:00:00 America/Denver"}
+      - {name: quarterly, when: "*-01,04,07,10-15 10:00:00 America/Denver"}
+  tasks:
+    - name: The checkout, the script, the job list, the token and the age key are there
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ sj_repo }}/scripts/scheduled-jobs.sh"
+        - "{{ sj_repo }}/ansible/semaphore/scheduled-jobs.tsv"
+        - "{{ sj_repo }}/ansible/semaphore/merge-watch.sops.yaml"
+        - "/home/{{ sj_user }}/.config/sops/age/keys.txt"
+      register: sj_need
+      failed_when: not sj_need.stat.exists and not ansible_check_mode
+
+    - name: Tools the script needs
+      ansible.builtin.apt:
+        name: [jq, curl, git]
+        state: present
+
+    - name: The service (one per cadence, from the template)
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/scheduled-jobs@.service
+        mode: "0644"
+        content: |
+          # Managed by ansible/playbooks/ubuntu/scheduled-jobs
+          [Unit]
+          Description=Scheduled Semaphore jobs: %i (ansible/semaphore/scheduled-jobs.tsv)
+          Wants=network-online.target
+          After=network-online.target
+          [Service]
+          Type=oneshot
+          User={{ sj_user }}
+          # The list and the script as they are on main now. A failed pull is not fatal.
+          ExecStartPre=-/usr/bin/git -C {{ sj_repo }} pull --ff-only --quiet
+          ExecStart={{ sj_repo }}/scripts/scheduled-jobs.sh %i
+          # Jobs run one after another; ssh-baseline and the audits take a while on every host.
+          TimeoutStartSec=6h
+
+    - name: One timer per cadence
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/scheduled-jobs-{{ item.name }}.timer"
+        mode: "0644"
+        content: |
+          # Managed by ansible/playbooks/ubuntu/scheduled-jobs
+          [Unit]
+          Description=Scheduled Semaphore jobs: {{ item.name }}
+          [Timer]
+          OnCalendar={{ item.when }}
+          # Athena off at the time: run at the next boot instead of skipping it.
+          Persistent=true
+          Unit=scheduled-jobs@{{ item.name }}.service
+          [Install]
+          WantedBy=timers.target
+      loop: "{{ sj_cadences }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Timers enabled
+      ansible.builtin.systemd:
+        name: "scheduled-jobs-{{ item.name }}.timer"
+        enabled: true
+        state: started
+        daemon_reload: true
+      loop: "{{ sj_cadences }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when: not ansible_check_mode
+
+    - name: When they run next
+      ansible.builtin.command: systemctl list-timers 'scheduled-jobs-*' --no-pager
+      register: sj_timers
+      changed_when: false
+      check_mode: false
+
+    - name: Report
+      ansible.builtin.debug:
+        var: sj_timers.stdout_lines

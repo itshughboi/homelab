@@ -14,14 +14,16 @@ ns1	3600	A	10.10.10.8	the name server itself (BIND on Athena)
 athena	300	A	10.10.10.8	
 bind9	300	A	10.10.10.8	
 dock-prod	300	A	10.10.10.10	
+romm	300	A	10.10.30.71	RomM on Talos: the cluster's Traefik (apps/kubernetes/talos/apps/romm)
 gitea	300	A	10.10.10.10	on Athena, served through Traefik
 semaphore	300	A	10.10.10.10	on Athena, served through Traefik
 truenas	300	A	10.10.10.10	web UI through Traefik; the box itself is 10.10.10.5
+synology	300	A	10.10.10.10	DSM through Traefik; the box itself is 10.10.10.15
 pbs	300	A	10.10.10.6	PBS itself: own certificate, 443 forwarded to 8007 (docs/5-security/Certificates.md)
 pve-srv-1	300	A	10.10.10.1	the host itself: own certificate, 443 forwarded to 8006
 pve-srv-2	300	A	10.10.10.2	
 pve-srv-3	300	A	10.10.10.3	
 pve-srv-4	300	A	10.10.10.4	
 pve-nas	300	A	10.10.10.7	the NAS box (Proxmox: TrueNAS and PBS); not built yet
-runner	300	A	10.10.10.11	Gitea Actions runner VM (terraform/vms)
-monitor	300	A	10.10.10.12	Monitoring VM: Prometheus, Alertmanager, Grafana, Loki (terraform/vms)
+runner	300	A	10.10.10.11	Gitea Actions runner VM (opentofu/vms)
+monitor	300	A	10.10.10.12	Monitoring VM: Prometheus, Alertmanager, Grafana, Loki (opentofu/vms)

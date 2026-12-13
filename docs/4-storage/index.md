@@ -3,7 +3,7 @@
 TrueNAS for primary NAS + NFS, Proxmox Backup Server (PBS) for VM backups. Both run on
 pve-srv-1 — TrueNAS as a VM with disk passthrough, **PBS as a VM that owns its own disks**.
 
-> ▸ **Build order:** [BUILD.md](../BUILD.md) **Phase 5 (Storage: TrueNAS and PBS)** — after Proxmox and the VM template, *before* Athena. (Folder number ≠ build order.)
+> ▸ **Build order:** [BUILD.md](../BUILD.md) **Phase 4 (Storage: TrueNAS and PBS)** — after Proxmox, *before* Athena. (Folder number ≠ build order.)
 
 | Doc | Contents |
 | --- | --- |
@@ -23,7 +23,7 @@ pve-srv-1 (physical)
     │
     ├── TrueNAS VM (disk passthrough — direct disk access)
     │       ZFS pool on 2× Samsung 870 EVO 4TB SSD
-    │       NFS exports → Docker services; Longhorn backups + etcd snapshots (Talos, paused since 2026-11-30)
+    │       NFS exports → Docker services; Longhorn backups + etcd snapshots (Talos, over VLAN 40)
     │
     └── PBS VM (ID 106, installed from the PBS ISO)
             2× 8TB HDD passed through → LOCAL ZFS datastore (PBS owns its disks)
@@ -73,8 +73,7 @@ The 2× 8TB HDDs are **not** TrueNAS — they're passed through to PBS (see PBS 
 | --- | --- | --- |
 | `YT-Audios` | Tube Archivist | mapall user: root |
 | `Restic` | Restic backup | owner: `hughboi:hughboi` |
-| `talos` | Talos: Longhorn backups (nightly) and etcd snapshots (`talos/etcd/`, nightly, 14 days) ([9-talos/06](../9-talos/06-Storage-Longhorn.md)). **Both paused since 2026-11-30** until the new pool exists; the PBS backups of the Talos VMs stand in | Mapall user `talos` |
-| `docker-volume-backups` | `ansible/playbooks/docker/volume-backup` | — |
+| `talos` | Talos: Longhorn backups (nightly) and etcd snapshots (`talos/etcd/`, nightly, 14 days) ([9-talos/06](../9-talos/06-Storage-Longhorn.md)). The snapshots are age-encrypted; the PBS backups of the Talos VMs are a second copy | Mapall user `talos` |
 
 > [!NOTE] TODO(owner): the `k3s-backups` dataset was for the k3s etcd playbook (retired,
 > `ansible/playbooks/_sunset/k3s/etcd-backup/`). Does it still exist on TrueNAS, and can it go?
@@ -110,8 +109,7 @@ job list: [Backup-Recovery.md](../Backup-Recovery.md).
 
 > A backup you've never restored from is not a backup — it's a hope.
 
-Restore a non-critical VM to a temporary VM ID, confirm it boots, delete it. This is by hand
-today: no scheduled job does a restore test (the scheduled jobs are in `.gitea/workflows/scheduled.yaml`).
+Restore a non-critical VM to a temporary VM ID, confirm it boots, delete it. This is by hand today: no scheduled job does a restore test (the scheduled jobs are in `ansible/semaphore/scheduled-jobs.tsv`).
 
 ---
 
@@ -120,7 +118,7 @@ today: no scheduled job does a restore test (the scheduled jobs are in `.gitea/w
 | Copy | Location | Tool | Working? |
 | --- | --- | --- | --- |
 | 1st | Talos app data: Longhorn replicas (2 copies, on different Talos workers) | Longhorn auto-replication | ✅ |
-| 2nd | PBS **local ZFS** datastore (2× 8TB HDD on pve-srv-1); restic → TrueNAS (Longhorn backups → TrueNAS are paused since 2026-11-30, the PBS backups of the Talos VMs stand in) | PBS + Proxmox schedule; restic | ✅ (all on pve-srv-1) |
+| 2nd | PBS **local ZFS** datastore (2× 8TB HDD on pve-srv-1); restic → TrueNAS (plus the Longhorn and etcd backups → TrueNAS) | PBS + Proxmox schedule; restic | ✅ (all on pve-srv-1) |
 | 3rd | Off-site: **Synology** via Tailscale | PBS sync job | ❌ not working (see above) |
 
 So today this is **not** 3-2-1: there is no off-site copy. The Talos cluster runs on pve-srv-2/3/4, so the Longhorn replicas are on the mini PCs, not on pve-srv-1 (3 workers, replica count 2: `apps/kubernetes/talos/platform/longhorn/values.yaml`; [9-talos/12](../9-talos/12-Operations.md)).

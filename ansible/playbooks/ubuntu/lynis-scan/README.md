@@ -15,7 +15,7 @@ scripts/semaphore-run.sh lynis-scan   # through Semaphore (template `lynis-scan`
 
 ## Schedule
 
-Monthly, on the 1st (`.gitea/workflows/scheduled.yaml` starts the Semaphore template `lynis-scan`), or by hand after major infrastructure changes. Much deeper than individual SSH/user/port checks — covers kernel hardening, authentication, package management, file permissions, active services, and more.
+Monthly, on the 1st (the scheduled-jobs timers on Athena start the Semaphore template `lynis-scan`), or by hand after major infrastructure changes. Much deeper than individual SSH/user/port checks — covers kernel hardening, authentication, package management, file permissions, active services, and more.
 
 ## Thresholds
 

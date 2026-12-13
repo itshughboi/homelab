@@ -28,7 +28,7 @@ apps/kubernetes/talos/
   platform/<component>/  # Helm values + manifests: longhorn, cert-manager, external-dns, traefik,
                          # argocd, monitoring (rules, Alertmanager peer), loki, alloy, blackbox,
                          # descheduler, headlamp, oauth2-proxy, etcd-backup; routes; *.sops.yaml platform secrets
-  components/            # Kustomize components shared by the apps (default-deny-ingress)
+  components/            # Kustomize components shared by the apps (default-deny-ingress, keep-volumes)
   apps/<app>/            # the app's manifests + kustomization.yaml + encrypted secrets
   apps/homepage/config/  # dashboard config (configMapGenerator)
   _sunset/<app>/         # retired apps, never deployed (see _sunset/README.md)
@@ -41,11 +41,11 @@ Each `kustomization.yaml` says *why* every patch exists. The patches fall into a
 |---|---|
 | Hostname → live Docker name + `.talos` | k3s names had drifted (`files.` vs `file.`, `ha.` vs `home-assistant.`, `pocket-id.` vs `pocket.`). The live Docker name means a cutover only drops `.talos` |
 | `tls: {}` | Traefik's default cert (Let's Encrypt wildcard) instead of per-namespace secrets + Reflector |
-| NFS PV deleted, PVC → Longhorn | **Production TrueNAS shares (10.10.40.5) are never mounted by the lab**. paperless deletes from its consume folder, and two instances on one data dir would corrupt it |
+| NFS PV deleted, PVC → Longhorn | **Production TrueNAS shares (10.10.40.5) are never mounted by the lab**. paperless deletes from its consume folder, and two instances on one data dir would corrupt it. The exception is an app moved from Docker ([runbook 11.7](../../../docs/9-talos/11-Apps.md#117-move-an-app-from-docker)), whose Docker container is stopped: RomM (`apps/romm/README.md`) |
 | PVC capped at 5 Gi | Lab disks; data is empty |
 | `enableServiceLinks: false` on every workload | Legacy `FOO_PORT=tcp://…` env vars crashed searxng and semaphore; immich reads `IMMICH_PORT` too |
 | Image pins | **Newer** of production (Docker) and the base manifest, so a Docker data import is never a downgrade |
-| Privileged namespace | home-assistant (hostNetwork), tube-archivist (ES sysctl + IPC_LOCK): Talos enforces `baseline` Pod Security by default |
+| Privileged namespace | none of the apps since 2026-12-12 (home-assistant and tube-archivist retired); Talos enforces `baseline` Pod Security by default |
 
 ## Results (2026-10-20)
 
@@ -61,19 +61,19 @@ Memory is the measured working set of a fresh instance (all pods, `kubectl top`)
 | Pocket ID | (sunset) | 14 Mi | Retired 2026-12-02: an empty lab copy; every login (oauth2-proxy here included) uses the Docker one, `pocket.hughboi.cc`. Manifests in `_sunset/pocket-id` |
 | Mailrise | (sunset) | 35 Mi | Retired 2026-10-22 with the Docker one: nothing sends email any more (`docs/Notifications.md`). Manifests in `_sunset/mailrise` |
 | FreshRSS | freshrss | 18 Mi | |
-| Gatus | (sunset) | 32 Mi | Replaced by blackbox uptime checks (on dock-prod since 2026-10-22: `apps/docker/promgraftail/prometheus/uptime-targets.yaml`) + the Grafana **Uptime** dashboard |
+| Gatus | (sunset) | 32 Mi | Replaced by blackbox uptime checks (central stack since 2026-10-22, monitor VM since 2026-12-07: `apps/docker/monitoring/prometheus/uptime-targets.yaml`) + the Grafana **Uptime** dashboard |
 | Fasten Health | fastenhealth | 22 Mi | |
 | Mealie | mealie | 270 Mi | |
 | ezBookkeeping | bookkeeping | 395 Mi | incl. MySQL |
 | Syncthing | syncthing | 15 Mi | sync port on its own LB IP |
 | AdGuard | adguard | 52 Mi | **DNS on 10.10.10.72**, blocking verified |
-| PVE exporter | (sunset) | 35 Mi | Moved to dock-prod 2026-11-27 (`apps/docker/promgraftail/pve-exporter`) |
+| PVE exporter | (sunset) | 35 Mi | Moved to the central stack 2026-11-27 (`apps/docker/monitoring/pve-exporter`, on the monitor VM) |
 | Storage exporters | (metrics) | – | PBS, Synology (SNMPv3), TrueNAS (Graphite push on 10.10.30.73); [runbook 10.7](../../../docs/9-talos/10-Observability.md#107-storage-dashboards) |
 | n8n | (sunset) | 304 Mi | incl. Postgres. Retired 2026-10-25, on Docker too. Manifests in `_sunset/n8n` |
 | Home Assistant | (sunset) | 385 Mi | Retired 2026-12-02: comes back as a Home Assistant OS VM on Proxmox (USB passthrough, NIC on IoT), not a pod. Manifests in `_sunset/home-assistant` |
 | Jellyfin | (sunset) | 204 Mi | Retired 2026-10-21: the Docker Jellyfin has the GPU. Manifests in `_sunset/jellyfin` |
 | UniFi | (removed) | 513 Mi | Tested, then removed: the controller stays off-cluster (moving to Athena) |
-| RomM | romm | 357 Mi | incl. MariaDB |
+| RomM | romm | 357 Mi | **Production** at romm.hughboi.cc since 2026-12-09 (moved from Docker). Library, saves and cache on TrueNAS (`Gaming` share); `apps/romm/README.md` |
 | Change Detection | (sunset) | 1093 Mi | headless Chrome is most of it. Not used: moved to `_sunset/` |
 | Hoarder | hoarder | 433 Mi | incl. Meilisearch + Chrome |
 | Paperless-ngx | paperless | 724 Mi | webserver 527, Tika 154 |
@@ -83,11 +83,11 @@ Memory is the measured working set of a fresh instance (all pods, `kubectl top`)
 
 Platform cost on the workers is about **5 Gi** (Longhorn ~2.0, kube-prometheus-stack ~2.1, Cilium, Argo CD, Traefik, cert-manager, ExternalDNS). Each control plane uses 2.3–2.7 Gi of 4 Gi (kube-apiserver ~1 Gi).
 
-**Running now (2026-11-30, from git):** the 16 folders in `apps/`, none parked. Hoarder, paperless-ngx and tube-archivist were parked (`replicas: 0`) to stay under ~80% memory on the first lab's 2 × 8 Gi workers; the cluster now has 3 × 20 Gi workers and their manifests run again. The retired apps are in `_sunset/` (see its README).
+**Running now (2026-12-12, from git):** the folders in `apps/`, none parked (Tube Archivist retired 2026-12-12: the Docker one on dock-prod is the real one). Hoarder, paperless-ngx and tube-archivist were parked (`replicas: 0`) to stay under ~80% memory on the first lab's 2 × 8 Gi workers; the cluster now has 3 × 20 Gi workers and their manifests run again. The retired apps are in `_sunset/` (see its README).
 
 ### Sizing for the 3-host cluster (1 CP + 1 worker per host)
 
-Built 2026-11-07 with 6 Gi control planes and 20 Gi workers (`terraform/talos/variables.tf`). The estimate it came from:
+Built 2026-11-07 with 6 Gi control planes and 20 Gi workers (`opentofu/talos/variables.tf`). The estimate it came from:
 
 - Apps (~9 Gi) + platform (~5 Gi) + 30% headroom for real data and spikes ≈ **18 Gi** of worker memory in use.
 - Survive one worker being down (maintenance or failure): the other two must hold it all, so **≥ 10–12 Gi per worker**. 12 Gi × 3 is comfortable.
@@ -135,14 +135,14 @@ Every one of these would also have failed on k3s (the base manifests had never a
 
 | Component | What it does here |
 |---|---|
-| Longhorn | Default StorageClass, 2 replicas, dedicated 100 GB disk per worker (`/var/mnt/longhorn`). Over-provisioning 400% (lab). **Backups**: every volume daily at 09:00 UTC to TrueNAS NFS (`nfs://10.10.40.5:/mnt/The Archive/talos`), 7 kept: **paused since 2026-11-30** until the new 40 TB pool exists (the job is commented out in `platform/longhorn/recurring-jobs.yaml`; the PBS backup of the Talos VMs stands in). Weekly filesystem trim still runs. `restore-drill.sh` proves a backup restores byte-for-byte |
+| Longhorn | Default StorageClass, 2 replicas, dedicated 100 GB disk per worker (`/var/mnt/longhorn`). Over-provisioning 400% (lab). **Backups**: every volume daily at 09:00 UTC to TrueNAS NFS (`nfs://10.10.40.5:/mnt/The Archive/talos`), 7 kept (`platform/longhorn/recurring-jobs.yaml`), through the nodes' VLAN 40 card (`net1`); only Longhorn's pods may reach that network (`platform/network/storage-vlan-egress.yaml`). The daily PBS backup of the Talos VMs is a second copy. Weekly filesystem trim still runs. `restore-drill.sh` proves a backup restores byte-for-byte |
 | cert-manager | Let's Encrypt **wildcard `*.talos.hughboi.cc`** via Cloudflare DNS-01 → Traefik's default cert. DNS-01 checks use public resolvers (split-horizon) |
 | ExternalDNS | Publishes `*.talos.hughboi.cc → 10.10.30.71` into BIND9 via RFC 2136/TSIG, owns only its own records |
 | Traefik | `10.10.30.71`, 3 replicas (one per worker, `externalTrafficPolicy: Local`) + PDB |
 | Descheduler | Every 15 min: rebalances by **real** usage (metrics-server), max 5 moves/node/run, respects PDBs |
 | Argo CD | GitOps layer in `argocd/` (root app → platform + every app folder); **live since 2026-10-21** (`deploy.sh`): every app auto-syncs with prune + self-heal, except `cilium` (manual) |
-| kube-prometheus-stack | Prometheus + Grafana + Alertmanager. Metrics are also pushed to the central Prometheus on dock-prod; the Alertmanager is the HA peer of the central one and uses its config file: every alert → ntfy topic `talos-alerts` (anonymous publish, no token), warning and critical also → Discord; Watchdog → healthchecks.io dead man's switch. Loki + Alloy for logs; the uptime checks run on dock-prod (runbook 10) |
-| etcd backup | CronJob in `kube-system`: nightly snapshot to the same TrueNAS share, 14 days kept (`platform/etcd-backup/`). **Suspended since 2026-11-30** with the Longhorn backups |
+| kube-prometheus-stack | Prometheus + Grafana + Alertmanager. Metrics are also pushed to the central Prometheus (monitor VM); the Alertmanager is the HA peer of the central one and uses its config file: every alert → ntfy topic `talos-alerts` (anonymous publish, no token), warning and critical also → Discord; Watchdog → healthchecks.io dead man's switch. Loki + Alloy for logs; the uptime checks run on dock-prod (runbook 10) |
+| etcd backup | CronJob in `kube-system`: nightly snapshot to the same TrueNAS share, 14 days kept, age-encrypted (`platform/etcd-backup/`) |
 | oauth2-proxy | Pocket ID login in front of Prometheus, Longhorn, Hubble and Headlamp (runbook 15) |
 | Homepage | Same services as Docker in even four-across groups; colour-coded node tiles; one status dot per card, CPU/memory in a bubble on hover; type anywhere to search |
 

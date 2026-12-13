@@ -16,9 +16,13 @@ One entry per template: its name, the playbook, where it may run, the variables 
 | `allow_override_limit` | Whether a task may choose the hosts itself (`sops-deploy`: the pipeline passes the host). |
 | `survey_vars` | Variables a run asks for: `name`, `required`, `description`. |
 
+Retired 2026-12-10, delete them in Semaphore by hand (the script never deletes and lists them as "extra" until then): `volume-backup`, `image-update` (playbooks in `ansible/playbooks/_sunset/`) and `proxmox-cluster-update` (broken until rewritten, see `no-template.tsv`).
+
 Left out on purpose: `debug-delegate`. Its playbook (`ansible/playbooks/docker/debug-delegate/`) is no longer in the repo, so the template cannot run; delete it in Semaphore. Until then the script lists it as "extra".
 
-A new template: add an entry, open a pull request, and after the merge run `scripts/semaphore-templates.sh --apply`.
+**Every playbook you'd run more than once is a template**, so it can be started from Semaphore or from the repo (`scripts/semaphore-run.sh TEMPLATE`, or `ansible-playbook` from the Mac). The few that can't or shouldn't be are listed with the reason in `no-template.tsv`. CI (`scripts/ci/playbooks-index.sh`) fails when a playbook is in neither file.
+
+A new template: add an entry, open a pull request, and after the merge run `scripts/semaphore-templates.sh --apply`. A playbook that takes the host as a variable (`my_hosts`) asks for it; one meant for one host has it in `limit`; the rest let a run pick the hosts (`allow_override_limit`). A template can't ask "are you sure", so a playbook that upgrades, reboots or restarts things guards itself: it fails when the run has no limit (the assert on `ansible_limit` in `ansible/playbooks/ubuntu/update/update.yaml` and `ansible/playbooks/proxmox/repos/main.yaml`) and works through its hosts one at a time (`serial: 1`). Say DISRUPTIVE at the start of such a template's description.
 
 ## Not in the file
 
@@ -34,15 +38,15 @@ Set up once by hand in Semaphore; a rebuild needs them before `--apply` works:
 
 There are no schedules inside Semaphore, on purpose. Two kinds of timer exist instead:
 
-- **`.gitea/workflows/scheduled.yaml`** starts templates on a timer through `scripts/semaphore-run.sh` (the list with each job's cadence is at the top of that file). The schedule is in git, a failed run is red in Gitea and pings ntfy, and any job can be started by hand from the Actions page.
+- **`ansible/semaphore/scheduled-jobs.tsv`** is the list of templates on a timer, with each job's cadence. Three timers on Athena (`ansible/playbooks/ubuntu/scheduled-jobs`) start them through `scripts/scheduled-jobs.sh` with merge-watch's token from SOPS; a failed one pings ntfy, and any job can be started by hand: `scripts/scheduled-jobs.sh <template>` on Athena, or the template in Semaphore.
 - **systemd timers on the hosts**, installed by playbooks, for jobs that must run even when Gitea or Semaphore is down: backups, database dumps, the hourly drift check, repo-sync.
 
-`scripts/schedules.sh` reads every timer from where it really lives and prints one table; `--write` keeps it as [docs/Schedules.md](../../docs/Schedules.md). No job goes into plain cron: a job is either in `scheduled.yaml` or a systemd timer installed by a playbook, so it is in git either way.
+`scripts/schedules.sh` reads every timer from where it really lives and prints one table; `--write` keeps it as [docs/Schedules.md](../../docs/Schedules.md). No job goes into plain cron: a job is either in `scheduled-jobs.tsv` or a systemd timer installed by a playbook, so it is in git either way.
 
 How a missed run is noticed:
 
-- A job in `scheduled.yaml` that fails is red in Gitea and pings ntfy.
-- A systemd job that runs and fails: `HostSystemdUnitFailed`. A timer that stopped firing: `HostTimerOverdue`, which names each timer under its cadence (both in `apps/docker/promgraftail/prometheus/rules/hosts.yaml`). `scripts/schedules.sh` ends with the timers that rule does not name yet, so a new timer cannot be forgotten quietly.
+- A job in `scheduled-jobs.tsv` that fails pings ntfy and leaves `scheduled-jobs@<cadence>` failed on Athena.
+- A systemd job that runs and fails: `HostSystemdUnitFailed`. A timer that stopped firing: `HostTimerOverdue`, which names each timer under its cadence (both in `apps/docker/monitoring/prometheus/rules/hosts.yaml`). `scripts/schedules.sh` ends with the timers that rule does not name yet, so a new timer cannot be forgotten quietly.
 - A backup that ran but produced nothing useful: its own success timestamp (`BackupStale`, `BackupNeverReported`; in the cluster `BackupJobMissing`).
 
-To put another playbook on a timer: a template for it in `templates.json`, `scripts/semaphore-templates.sh --apply`, and a line in the matrix of `scheduled.yaml`.
+To put another playbook on a timer: a template for it in `templates.json`, `scripts/semaphore-templates.sh --apply`, and a line in `scheduled-jobs.tsv`.

@@ -1,5 +1,5 @@
 ---
-# The Gitea Actions runner, on its own VM (runner, 10.10.10.11; terraform/vms). Deployed by
+# The Gitea Actions runner, on its own VM (runner, 10.10.10.11; opentofu/vms). Deployed by
 # ansible/playbooks/docker/gitea-runner into /srv/gitea-runner, never from a checkout on the host
 # (it keeps none). Not deployed on merge: a deploy started by CI would stop the job running it.
 services:

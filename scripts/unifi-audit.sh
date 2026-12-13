@@ -5,24 +5,22 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 OUT=talos/lab/rendered/unifi-audit; mkdir -p "$OUT"
-BASE=https://unifi.hughboi.cc
+BASE=${UNIFI_URL:-https://unifi.hughboi.cc}
 JAR=$(mktemp); trap 'rm -f "$JAR"' EXIT
-if env=$(sops -d --input-type dotenv --output-type dotenv apps/docker/unifi/.env.sops 2>/dev/null); then
-  U=$(sed -n 's/^UNIFI_USER=//p' <<<"$env"); P=$(sed -n 's/^UNIFI_PASS=//p' <<<"$env"); unset env
-elif env=$(ssh -o ConnectTimeout=6 hughboi@10.10.10.10 "docker inspect unifi-poller --format '{{range .Config.Env}}{{println .}}{{end}}'" 2>/dev/null) && grep -q '^UP_UNIFI_DEFAULT_PASS=' <<<"$env"; then
-  # this Mac has no key for the Docker secrets: read the login from the running unpoller container on dock-prod
-  U=$(sed -n 's/^UP_UNIFI_DEFAULT_USER=//p' <<<"$env"); P=$(sed -n 's/^UP_UNIFI_DEFAULT_PASS=//p' <<<"$env"); unset env
-  echo "login: unpoller account, read from dock-prod"
+if [[ -n ${UNIFI_USER:-} ]]; then   # a named account: ask for its password, skip the stored logins
+  U=$UNIFI_USER; P=${UNIFI_PASS:-}; [[ -n $P ]] || { printf 'Password for %s: ' "$U" >&2; read -rs P; echo >&2; }
+elif env=$(sops -d --output-type json network/unifi/poller-secrets.sops.yaml 2>/dev/null); then   # the view-only account (Athena can decrypt it)
+  U=$(jq -r .unifi_poller_user <<<"$env"); P=$(jq -r .unifi_poller_password <<<"$env"); unset env
 else
   printf 'UniFi username (a local account): '; read -r U
   printf 'Password: '; read -rs P; echo
 fi
-code=$(curl -sS -o /dev/null -w '%{http_code}' -c "$JAR" -H 'Content-Type: application/json' \
-  -d "$(jq -n --arg u "$U" --arg p "$P" '{username:$u, password:$p}')" "$BASE/api/login")
+# shellcheck source=scripts/unifi-login.sh
+. scripts/unifi-login.sh
+unifi_session "$U" "$P" || { echo "!! login failed"; exit 1; }
 unset U P
-[[ $code == 200 ]] || { echo "!! login failed (HTTP $code)"; exit 1; }
 get() {  # get <name> <path>; saves the JSON, strips secret fields (keys starting with x_)
-  local c; c=$(curl -sS -b "$JAR" -o "$OUT/$1.raw" -w '%{http_code}' "$BASE$2")
+  local c; c=$(uc -sS -b "$JAR" -o "$OUT/$1.raw" -w '%{http_code}' "$BASE$2")
   if [[ $c == 200 ]] && jq -e . "$OUT/$1.raw" >/dev/null 2>&1; then
     jq 'walk(if type=="object" then with_entries(select(.key|startswith("x_")|not)) else . end)' "$OUT/$1.raw" > "$OUT/$1.json"
     printf '  %-18s %s items\n' "$1" "$(jq 'if type=="array" then length elif .data then (.data|length) else 1 end' "$OUT/$1.json")"
@@ -30,7 +28,7 @@ get() {  # get <name> <path>; saves the JSON, strips secret fields (keys startin
   rm -f "$OUT/$1.raw"
 }
 S=default
-echo "version: $(curl -sS -b "$JAR" "$BASE/api/s/$S/stat/sysinfo" | jq -r '.data[0].version')"
+echo "version: $(uc -sS -b "$JAR" "$BASE/api/s/$S/stat/sysinfo" | jq -r '.data[0].version')"
 echo "exported:"
 get networks       "/api/s/$S/rest/networkconf"
 get wlans          "/api/s/$S/rest/wlanconf"
@@ -52,5 +50,5 @@ get zones          "/v2/api/site/$S/firewall/zone"
 get traffic-rules  "/v2/api/site/$S/trafficrules"
 get traffic-routes "/v2/api/site/$S/trafficroutes"
 get admins         "/api/stat/admin"
-curl -sS -o /dev/null -b "$JAR" -X POST "$BASE/api/logout" || true
+unifi_logout
 echo "done: $OUT"

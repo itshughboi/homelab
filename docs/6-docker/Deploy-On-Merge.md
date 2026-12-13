@@ -1,24 +1,20 @@
 # Deploy on merge (Docker services)
 
-Merging a PR that changes `apps/docker/<service>/` deploys that service. Nobody SSHes into a host
-and nobody clicks "Run" in Semaphore: git is the trigger, the same way Argo CD does it for the
-Kubernetes routes.
+Merging a PR that changes `apps/docker/<service>/` deploys that service. Nobody SSHes into a host and nobody clicks "Run" in Semaphore: git is the trigger, the same way Argo CD does it for the Kubernetes routes.
+
+Since 2026-12-12 the deploy is started by merge-watch on Athena (`ansible/playbooks/ubuntu/merge-watch`), not by CI: CI used to hold a Semaphore token that any pushed branch could read (Audit-2026-12 S-41). Re-running a deploy: [merge-watch README](../../ansible/playbooks/ubuntu/merge-watch/README.md).
 
 ```
 PR merged to main
   └─ Gitea Actions: .gitea/workflows/ci.yaml, every check green for the merged commit (ci-ok)
-       └─ job deploy-docker → scripts/deploy-on-merge.sh: which services changed? where do they run?
+       └─ merge-watch on Athena (every minute) → scripts/deploy-on-merge.sh: which services changed? where do they run?
             └─ Semaphore API: start sops-deploy (Limit = host) or bind9-deploy, one at a time
                  └─ Ansible on the host: pull, decrypt secrets, docker compose up, health gate
 ```
 
-The deploy is the last job of the CI workflow and only starts after **All checks passed**
-(`ci-ok`) for the very commit being deployed: a merge that turns CI red deploys nothing. (Until
-2026-11-07 it was a separate workflow that ran in parallel with CI, so a broken compose file could
-reach a host before CI finished saying so.)
+The deploy only starts after **All checks passed** (`ci-ok`) for the very commit being deployed: a merge that turns CI red deploys nothing, and the next green merge deploys the whole range.
 
-The runner never touches a host. It only calls Semaphore's API with a token; Semaphore holds the
-SSH key and the SOPS age key, as it did before.
+Neither the CI runner nor merge-watch touches a host. merge-watch calls Semaphore's API over localhost with a token from SOPS that only Athena can decrypt; Semaphore holds the SSH key and the SOPS age key.
 
 ## What decides where a service goes
 
@@ -29,7 +25,7 @@ SSH key and the SOPS age key, as it did before.
 | `sops` | Runs the `sops-deploy` template with `service=<name>` and Limit = the host |
 | `plain` | Same, plus `allow_no_secrets=true` (the service has no `.env.sops` or `*.sops` files) |
 | `bind9` | Runs the `bind9-deploy` template (sandbox test, verify, auto-rollback) |
-| `manual` | Nothing. The workflow prints a warning with the note from the file |
+| `manual` | Nothing. merge-watch logs a warning with the note from the file |
 
 `manual` services and why:
 
@@ -43,7 +39,7 @@ so. Add the line in the same PR as the service.
 
 ## What a deploy does on the host (sops-deploy)
 
-1. Pull `main` on the host.
+1. Pull `main` on the host, then check that the service's files there are the ones of the commit CI tested (`deploy_sha`). If a newer merge already changed them, this deploy stops for that service and the newer merge's own deploy, after its CI, puts them in place: nothing untested is ever deployed, even when two merges come close together.
 2. List the service's files that changed since the commit it was last deployed from
    (`/home/hughboi/.deployed/<service>.rev`). If anything other than `*.md` changed, the
    containers are **recreated**. Without this, a change to a bind-mounted file (Traefik's

@@ -15,7 +15,7 @@ Day 1+  Semaphore (on Athena) runs every playbook from then on — laptop retire
 
 - Source of truth: **Gitea** (`gitea.hughboi.cc`), mirrored to GitHub.
 - Runner: **Semaphore** at `https://semaphore.hughboi.cc` (setup steps in [index.md](index.md#semaphore-setup)).
-- A run starts in one of three ways: a merge to `main` (`scripts/deploy-on-merge.sh`, `scripts/apply-on-merge.sh`), the schedule in `.gitea/workflows/scheduled.yaml` (Semaphore itself has no schedules), or by hand in Semaphore. The task templates are in git: `ansible/semaphore/templates.json`.
+- A run starts in one of three ways: a merge to `main` (`scripts/deploy-on-merge.sh`, `scripts/apply-on-merge.sh`), the schedule in `ansible/semaphore/scheduled-jobs.tsv` (timers on Athena; Semaphore itself has no schedules), or by hand in Semaphore. The task templates are in git: `ansible/semaphore/templates.json`.
 - Secrets: **SOPS + Age**, decrypted at runtime on Athena — see [8-gitops/sops-secrets.md](../8-gitops/sops-secrets.md).
 - Playbooks are idempotent — re-running skips anything already correct, so UI changes and
   Ansible runs coexist safely.
@@ -47,7 +47,7 @@ page doesn't duplicate (and drift from) the network/host docs:
 
 1. Manually configure UniFi (VLANs + firewall) — the minimum so Athena is reachable. See
    [1-networking/](../1-networking/README.md).
-2. Provision the Athena VM (Terraform clones the template: `terraform/proxmox/athena.tf`) — see
+2. Provision the Athena VM (restore from PBS; it's in OpenTofu as an imported VM, `opentofu/vms/imported.tf`) — see
    [provisioning/README.md](../2-proxmox/provisioning/README.md).
 3. From the laptop, run `setup-athena` to install Docker + the management stack.
 4. Set up Semaphore ([index.md](index.md#semaphore-setup)); from here all Ansible runs there.

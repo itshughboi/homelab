@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Starts one Semaphore task template by name, waits for it, and exits non-zero if it fails.
-# Used by the scheduled workflows (.gitea/workflows/scheduled.yaml) and usable by hand.
+# Used by scripts/scheduled-jobs.sh (the timers on Athena) and usable by hand.
 #
 #   scripts/semaphore-run.sh docker-image-prune
 #   scripts/semaphore-run.sh sops-deploy --limit dock-prod service=traefik

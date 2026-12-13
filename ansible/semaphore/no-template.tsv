@@ -1,0 +1,9 @@
+# Playbooks that are not Semaphore templates, and why. Every other playbook is one
+# (templates.json); scripts/ci/playbooks-index.sh fails when a playbook is in neither.
+# Tab-separated: playbook path, reason.
+ansible/playbooks/ubuntu/add-ssh-key.yaml	Reads the user and public key from the machine that runs it (the Mac's ~/.ssh): only makes sense from there
+ansible/playbooks/proxmox/root-password/main.yaml	Asks for the new password at a hidden prompt (vars_prompt), which Semaphore can't answer: from the Mac
+ansible/playbooks/proxmox/network-setup/main.yaml	Once, on a freshly installed Proxmox host, before it is reachable the normal way
+ansible/playbooks/ubuntu/setup-athena/main.yaml	Builds Athena, the host Semaphore itself runs on: from the Mac
+ansible/playbooks/ubuntu/vm-base/main.yaml	Runs through setup-monitor, setup-runner and setup-unifi, which are templates
+ansible/playbooks/proxmox/cluster-update/main.yaml	Broken until it is rewritten for a cluster of Talos VMs (audit 2026-12-09, P-16): a real run skips every step and still reports success. Patch the mini PCs with proxmox-repos, one host at a time

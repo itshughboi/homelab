@@ -1,5 +1,5 @@
-# Throwaway Proxmox Backup Server VM (VM 206 on pve-srv-1, address above the DHCP pool), built by terraform/pbs. Served by the
-# answer server, matched by the MAC that terraform/pbs/variables.tf gives the VM's first card.
+# Throwaway Proxmox Backup Server VM (VM 206 on pve-srv-1, address above the DHCP pool), built by opentofu/pbs. Served by the
+# answer server, matched by the MAC that opentofu/pbs/variables.tf gives the VM's first card.
 [global]
 keyboard = "en-us"
 country = "us"

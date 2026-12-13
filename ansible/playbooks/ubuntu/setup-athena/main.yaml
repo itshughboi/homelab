@@ -1,10 +1,10 @@
 ---
 # Bootstrap playbook for Athena (10.10.10.8)
-# Run from laptop after Terraform creates the VM:
+# Run from laptop after OpenTofu creates the VM:
 #   ansible-playbook -i ../../../inventories/hosts.ini main.yaml --ask-vault-pass
 #
 # What this does:
-#   1. Installs Docker, Git, OpenTofu, SOPS, age
+#   1. Installs Docker, Git, SOPS, age, and OpenTofu (ubuntu/opentofu, at the end)
 #   2. Clones the homelab repo to ~hughboi/homelab (where every deploy expects it)
 #   3. Starts bind9, Gitea, and Semaphore via Docker Compose
 #
@@ -19,9 +19,11 @@
   gather_facts: true
 
   vars:
-    homelab_repo: "https://github.com/itshughboi/homelab-v2.git"
+    # The private, complete GitHub copy (the public itshughboi/homelab has no secrets). A fresh
+    # Athena has no GitHub login: pass one for this run, -e homelab_repo=https://USER:TOKEN@github.com/itshughboi/homelab-mirror.git
+    # with a short-lived read-only token, or copy the Mac's clone to homelab_dest first.
+    homelab_repo: "https://github.com/itshughboi/homelab-mirror.git"
     homelab_dest: /home/hughboi/homelab
-    tofu_version: "1.8.1"
     sops_version: "3.9.0"
     age_version: "1.2.0"
 
@@ -88,14 +90,16 @@
         state: directory
         mode: "0755"
 
-    - name: Pin bind9 as the preferred DNS resolver
+    # The same file ubuntu/dns-client writes: no fallback (it used to be 9.9.9.9 in plain text,
+    # which bypasses the encrypted path and BIND's view of internal names).
+    - name: Pin bind9 as the only DNS resolver
       ansible.builtin.copy:
         dest: /etc/systemd/resolved.conf.d/dns.conf
         mode: "0644"
         content: |
           [Resolve]
           DNS=10.10.10.8
-          FallbackDNS=9.9.9.9
+          FallbackDNS=
       notify: Restart systemd-resolved
 
     # ── Docker ────────────────────────────────────────────────────────────────
@@ -123,13 +127,7 @@
         groups: docker
         append: yes
 
-    # ── OpenTofu ──────────────────────────────────────────────────────────────
-
-    - name: Install OpenTofu
-      ansible.builtin.shell: |
-        curl -fsSL https://get.opentofu.org/install-opentofu.sh | sh -s -- --install-method deb
-      args:
-        creates: /usr/bin/tofu
+    # OpenTofu: its own playbook (ubuntu/opentofu), imported at the end of this file.
 
     # ── SOPS + age ────────────────────────────────────────────────────────────
 
@@ -179,14 +177,16 @@
         msg:
           - "Athena is up. Complete these steps manually:"
           - "1. Run ./scripts/age-setup.sh on Athena to generate the AGE key and update .sops.yaml"
-          - "2. Push repo to Gitea: http://{{ ansible_host }}:3000 — configure GitHub push mirror"
+          - "2. Push repo to Gitea: http://{{ ansible_host }}:3000 — add the push mirror to github.com/itshughboi/homelab-mirror, then run the repo-mirror-check playbook"
           - "3. Log into Semaphore: http://{{ ansible_host }}:3001 — add inventory and repo"
           - "4. Enable TOTP on Gitea admin account"
           - "5. Set SIGNUPS_ALLOWED=false in Vaultwarden after it's deployed"
-          - "6. Run terraform init -migrate-state once Gitea is confirmed running"
 
   handlers:
     - name: Restart systemd-resolved
       ansible.builtin.service:
         name: systemd-resolved
         state: restarted
+
+- name: OpenTofu, from its apt repository
+  ansible.builtin.import_playbook: ../opentofu/main.yaml

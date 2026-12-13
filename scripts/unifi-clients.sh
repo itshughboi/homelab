@@ -16,13 +16,13 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 MAP=${CLIENTS:-network/unifi/clients.tsv}; APPLY=${1:-}
 [[ -r $MAP ]] || { echo "cannot read $MAP"; exit 2; }
-BASE=https://unifi.hughboi.cc; S=default; D=$(mktemp -d); JAR=$D/jar; trap 'rm -rf "$D"' EXIT
+BASE=${UNIFI_URL:-https://unifi.hughboi.cc}; S=default; D=$(mktemp -d); JAR=$D/jar; trap 'rm -rf "$D"' EXIT
 # shellcheck source=scripts/unifi-login.sh
 . scripts/unifi-login.sh; unifi_login "$APPLY"
-curl -fsS -b "$JAR" "$BASE/api/s/$S/rest/user" > "$D/users.json"
-curl -fsS -b "$JAR" "$BASE/api/s/$S/rest/networkconf" > "$D/nets.json"
-curl -fsS -b "$JAR" "$BASE/api/s/$S/stat/sta" > "$D/online.json"
-ok() { jq -e '.meta.rc == "ok"' "$D/out.json" >/dev/null 2>&1 && echo "   done" || { echo "   FAILED: $(head -c 300 "$D/out.json")"; curl -sS -o /dev/null -b "$JAR" -X POST "$BASE/api/logout"; exit 5; }; }
+uc -fsS -b "$JAR" "$BASE/api/s/$S/rest/user" > "$D/users.json"
+uc -fsS -b "$JAR" "$BASE/api/s/$S/rest/networkconf" > "$D/nets.json"
+uc -fsS -b "$JAR" "$BASE/api/s/$S/stat/sta" > "$D/online.json"
+ok() { jq -e '.meta.rc == "ok"' "$D/out.json" >/dev/null 2>&1 && echo "   done" || { echo "   FAILED: $(head -c 300 "$D/out.json")"; unifi_logout; exit 5; }; }
 n=0
 while IFS=$'\t' read -r act mac name ip net; do
   [[ -z $act || $act == \#* ]] && continue
@@ -38,7 +38,7 @@ while IFS=$'\t' read -r act mac name ip net; do
       body=$(jq -c --arg ip "$ip" --arg nid "$nid" '. + {use_fixedip:true, fixed_ip:$ip, network_id:$nid}' <<<"$body")
     fi
     echo "add    $mac  $name${ip:+  (fixed $ip)}"; n=$((n + 1))
-    [[ $APPLY == --apply ]] && { curl -sS -b "$JAR" -o "$D/out.json" -X POST -H 'Content-Type: application/json' -d "$body" "$BASE/api/s/$S/rest/user"; ok; }
+    [[ $APPLY == --apply ]] && { uc -sS -b "$JAR" -o "$D/out.json" -X POST -H 'Content-Type: application/json' -d "$body" "$BASE/api/s/$S/rest/user"; ok; }
     continue
   fi
   cur=$(jq -r '.name // "(no name)"' <<<"$rec"); id=$(jq -r ._id <<<"$rec")
@@ -48,7 +48,7 @@ while IFS=$'\t' read -r act mac name ip net; do
   fi
   if [[ $act == forget ]]; then
     echo "forget $mac  $cur"; n=$((n + 1))
-    [[ $APPLY == --apply ]] && { curl -sS -b "$JAR" -o "$D/out.json" -H 'Content-Type: application/json' -d "$(jq -cn --arg m "$mac" '{cmd:"forget-sta", macs:[$m]}')" "$BASE/api/s/$S/cmd/stamgr"; ok; }
+    [[ $APPLY == --apply ]] && { uc -sS -b "$JAR" -o "$D/out.json" -H 'Content-Type: application/json' -d "$(jq -cn --arg m "$mac" '{cmd:"forget-sta", macs:[$m]}')" "$BASE/api/s/$S/cmd/stamgr"; ok; }
   elif [[ $act == name ]]; then
     body=$(jq -cn --arg n "$name" '{name:$n}')
     if [[ -n ${ip:-} ]]; then
@@ -59,8 +59,8 @@ while IFS=$'\t' read -r act mac name ip net; do
     same=$(jq -r --arg n "$name" --arg ip "${ip:-}" 'if .name == $n and ($ip == "" or (.use_fixedip == true and .fixed_ip == $ip)) then "y" else "n" end' <<<"$rec")
     [[ $same == y ]] && { echo "ok     $mac  $cur"; continue; }
     echo "name   $mac  $cur  ->  $name${ip:+  (fixed $ip)}"; n=$((n + 1))
-    [[ $APPLY == --apply ]] && { curl -sS -b "$JAR" -o "$D/out.json" -X PUT -H 'Content-Type: application/json' -d "$body" "$BASE/api/s/$S/rest/user/$id"; ok; }
+    [[ $APPLY == --apply ]] && { uc -sS -b "$JAR" -o "$D/out.json" -X PUT -H 'Content-Type: application/json' -d "$body" "$BASE/api/s/$S/rest/user/$id"; ok; }
   fi
 done < "$MAP"
-curl -sS -o /dev/null -b "$JAR" -X POST "$BASE/api/logout"
+unifi_logout
 unifi_finish "$n" "$APPLY"

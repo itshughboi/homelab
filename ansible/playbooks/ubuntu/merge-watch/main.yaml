@@ -1,0 +1,87 @@
+---
+# Deploy on merge, pulled by Athena (Audit-2026-12 S-41): a timer runs scripts/merge-watch.sh every
+# minute. When main moves and CI's "All checks passed" is green for the new commit, it runs
+# scripts/deploy-on-merge.sh and scripts/apply-on-merge.sh, which start the Semaphore tasks, with a
+# Semaphore token that is decrypted here and never leaves Athena. README.md next to this file.
+#
+#   cd ansible
+#   ansible-playbook playbooks/ubuntu/merge-watch/main.yaml --check --diff
+#   ansible-playbook playbooks/ubuntu/merge-watch/main.yaml                           deploys (live)
+#   ansible-playbook playbooks/ubuntu/merge-watch/main.yaml -e merge_watch_live=false plan only
+#
+# Live since 2026-12-12: it is the only thing that deploys a merge (CI's deploy jobs are gone). It
+# needs ansible/semaphore/merge-watch.sops.yaml on main (scripts/merge-watch-token.sh). Plan only
+# writes what it would deploy and apply into ~/.local/state/merge-watch/plan.log and starts nothing.
+- name: Deploy on merge, pulled by Athena
+  hosts: athena
+  gather_facts: false
+  become: true
+  vars:
+    mw_user: hughboi
+    mw_repo: /home/hughboi/homelab
+    merge_watch_live: true
+  tasks:
+    - name: The repo checkout and the age key are there
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ mw_repo }}/scripts/merge-watch.sh"
+        - "/home/{{ mw_user }}/.config/sops/age/keys.txt"
+      register: mw_need
+      failed_when: not mw_need.stat.exists and not ansible_check_mode
+
+    - name: Live needs the Semaphore token in SOPS
+      ansible.builtin.stat:
+        path: "{{ mw_repo }}/ansible/semaphore/merge-watch.sops.yaml"
+      register: mw_secret
+      failed_when: (merge_watch_live | bool) and not mw_secret.stat.exists and not ansible_check_mode
+
+    - name: Tools the script needs
+      ansible.builtin.apt:
+        name: [jq, curl, git, util-linux]
+        state: present
+
+    - name: Units
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        mode: "0644"
+        content: "{{ item.content }}"
+      loop:
+        - name: merge-watch.service
+          content: |
+            # Managed by ansible/playbooks/ubuntu/merge-watch
+            [Unit]
+            Description=Deploy and apply what was merged to main, once CI passed ({{ 'live' if merge_watch_live | bool else 'plan only' }})
+            Wants=network-online.target
+            After=network-online.target
+            [Service]
+            Type=oneshot
+            User={{ mw_user }}
+            Environment=MERGE_WATCH_MODE={{ 'live' if merge_watch_live | bool else 'plan' }}
+            # The script itself from main as it is now. A failed pull is not fatal: it then runs as
+            # checked out, and fetches main into its own clone anyway.
+            ExecStartPre=-/usr/bin/git -C {{ mw_repo }} pull --ff-only --quiet
+            ExecStart={{ mw_repo }}/scripts/merge-watch.sh
+            # A deploy waits for its Semaphore tasks (bind9 and Traefik take minutes).
+            TimeoutStartSec=2h
+        - name: merge-watch.timer
+          content: |
+            # Managed by ansible/playbooks/ubuntu/merge-watch
+            [Unit]
+            Description=Check main for something to deploy, every minute
+            [Timer]
+            OnBootSec=2min
+            OnUnitInactiveSec=1min
+            AccuracySec=10s
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Enable the timer
+      ansible.builtin.systemd:
+        name: merge-watch.timer
+        enabled: true
+        state: started
+        daemon_reload: true
+      when: not ansible_check_mode

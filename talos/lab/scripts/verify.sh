@@ -51,7 +51,7 @@ for h in 10.10.10.1 10.10.10.2; do
   check "$h ping ${VIP%.*}.62"       "${SSH[@]}" root@$h "ping -c2 -W2 ${VIP%.*}.62"
   check "$h node-exporter :9100"   "${SSH[@]}" root@$h "curl -sf -m5 -o /dev/null http://${VIP%.*}.62:9100/metrics"
 done
-up=$("${SSH[@]}" hughboi@10.10.10.10 'docker exec prometheus wget -qO- "http://localhost:9090/api/v1/query?query=probe_success" 2>/dev/null' |
+up=$("${SSH[@]}" hughboi@10.10.10.12 'docker exec prometheus wget -qO- "http://localhost:9090/api/v1/query?query=probe_success" 2>/dev/null' |
   python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin)["data"]["result"] if x["metric"].get("group","").startswith("Talos")]; print(sum(x["value"][1]=="1" for x in r), len(r))' 2>/dev/null)
 [[ -n $up && ${up% *} == "${up#* }" ]] && ok "central uptime checks for Talos: ${up% *}/${up#* } up" || bad "central uptime checks for Talos: ${up:-no data}"
 

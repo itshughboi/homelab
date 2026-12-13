@@ -4,6 +4,8 @@
 # lives on the same host as everything else.
 #   gitea      pg_dump -Fc (checked with pg_restore --list) + tar of /home/hughboi/data/gitea
 #   semaphore  mysqldump --single-transaction (checked for "Dump completed")
+#   tofu-state pg_dump -Fc of OpenTofu's state database (checked with pg_restore --list; the state in
+#              it is already encrypted by OpenTofu)
 #   bind9      rndc sync, then tar of the config + zones (dynamic records included)
 # Everything is age-encrypted (homelab + Mac keys) and pushed to dock-prod with a write-only
 # key (/home/hughboi/backups/athena), where restic ships it to TrueNAS. 7 days kept.
@@ -35,6 +37,11 @@ semaphore_db() {
     | gzip > "$work/semaphore.sql.gz" && gzip -dc "$work/semaphore.sql.gz" | tail -1 | grep "Dump completed" >/dev/null &&
   enc semaphore.sql.gz
 }
+tofu_state_db() {
+  docker exec tofu-state pg_dump -U tofu -Fc tofu_state > "$work/tofu-state.pgdump" &&
+  docker exec -i tofu-state pg_restore --list < "$work/tofu-state.pgdump" >/dev/null &&
+  enc tofu-state.pgdump
+}
 bind_zones() {
   docker exec bind9 rndc sync -clean >/dev/null 2>&1 || true    # best effort: writes .jnl into the zone files
   tar -czf "$work/bind9.tar.gz" -C /home/hughboi bind9 && enc bind9.tar.gz
@@ -43,6 +50,7 @@ bind_zones() {
 run gitea     "postgres dump" gitea_db
 run gitea     "data folder"   gitea_data
 run semaphore "mysql dump"    semaphore_db
+run tofu-state "postgres dump" tofu_state_db
 run bind9     "zones+config"  bind_zones
 
 find "$LOCAL" -maxdepth 1 -type f -name '*.age' -mtime +7 -delete

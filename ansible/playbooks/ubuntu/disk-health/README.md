@@ -20,4 +20,4 @@ scripts/semaphore-run.sh disk-health   # through Semaphore (template `disk-healt
 
 ## Schedule
 
-Weekly, Sunday 11:00 UTC: `.gitea/workflows/scheduled.yaml` starts the Semaphore template `disk-health`, which is limited to the `proxmox` group (pve-srv-1 to 4). Semaphore itself has no schedules.
+Weekly, Sunday 04:00 Denver: the scheduled-jobs timers on Athena start the Semaphore template `disk-health`, which is limited to the `proxmox` group (pve-srv-1 to 4). The list: `ansible/semaphore/scheduled-jobs.tsv`.

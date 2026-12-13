@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Read-only Proxmox API tokens for the Proxmox exporter on dock-prod (promgraftail stack),
+# Read-only Proxmox API tokens for the Proxmox exporter (apps/docker/monitoring, on the monitor VM),
 # written straight into SOPS.
 #
 #   scripts/pve-monitor-token.sh            # look only: what exists on each cluster
@@ -10,17 +10,18 @@
 #   module "default" -> pve-srv-1                      (root@10.10.10.1)
 #   module "minipc"  -> the mini-PC cluster pve-srv-2/3/4 (root@10.10.10.4, any member answers
 #                       for the whole cluster; pve-srv-4 is the one that stays up)
-# On each: user prometheus@pve (PVE realm, no system account), token "dock-prod" with privilege
-# separation, role PVEAuditor on / (read-only). The secrets go from Proxmox into
-# apps/docker/promgraftail/pve-exporter/pve.yaml.sops without being printed or written to disk in
+# On each: user prometheus@pve (PVE realm, no system account), token "dock-prod" (named after the
+# host the exporter first ran on; renaming it means recreating it) with privilege separation,
+# role PVEAuditor on / (read-only). The secrets go from Proxmox into
+# apps/docker/monitoring/pve-exporter/pve.yaml.sops without being printed or written to disk in
 # plaintext. The file is always written whole (both modules), so nothing has to be decrypted and
 # the Mac only needs the public key in .sops.yaml. Then commit the file; sops-deploy decrypts it
-# to pve.yaml on dock-prod.
+# to pve.yaml on the monitor VM.
 #
 # Run from the Mac. SSH key: ~/.ssh/homelab-mac_id_ed25519 (override with SSH_KEY=...).
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-REL=apps/docker/promgraftail/pve-exporter/pve.yaml.sops
+REL=apps/docker/monitoring/pve-exporter/pve.yaml.sops
 PVEUSER=prometheus@pve
 TOKEN=dock-prod
 TID="$PVEUSER!$TOKEN"
@@ -62,7 +63,7 @@ for c in "${CLUSTERS[@]}"; do
   # with privilege separation a token can never have more than its user: the user needs the role too
   "${SSH[@]}" "$host" "pveum acl modify / --users '$PVEUSER' --roles PVEAuditor"
   if has_token "$host"; then "${SSH[@]}" "$host" "pveum user token remove $PVEUSER $TOKEN"; fi
-  SECRET=$("${SSH[@]}" "$host" "pveum user token add $PVEUSER $TOKEN --privsep 1 --comment 'pve-exporter on dock-prod (read-only, PVEAuditor)' --output-format json" \
+  SECRET=$("${SSH[@]}" "$host" "pveum user token add $PVEUSER $TOKEN --privsep 1 --comment 'pve-exporter in apps/docker/monitoring (read-only, PVEAuditor)' --output-format json" \
     | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')
   [ ${#SECRET} -ge 30 ] || { echo "$mod: token creation failed"; exit 1; }
   "${SSH[@]}" "$host" "pveum acl modify / --tokens '$TID' --roles PVEAuditor"

@@ -2,7 +2,7 @@
 
 UniFi is changed with scripts, not by hand in the UI. Each script reads what it should set from a file in this folder (or holds it in the script when it is one small thing), shows what it would change, and only writes with `--apply`. Running a script twice changes nothing the second time, so the files here are the record of how the controller is set up and can be applied again after a rebuild.
 
-Terraform was tried first and dropped: the UniFi providers lag behind the controller (zone firewall, Network 10). The scripts call the controller's own API with `curl` and `jq`, which is what the UI does.
+OpenTofu was tried first and dropped: the UniFi providers lag behind the controller (zone firewall, Network 10). The scripts call the controller's own API with `curl` and `jq`, which is what the UI does.
 
 | What | Kept in | Script |
 |---|---|---|
@@ -24,6 +24,8 @@ How to make a change (since 2026-12-01 the five files `networks.tsv`, `dhcp.tsv`
 4. By hand still works (and is the way for `unifi-ports.sh`, `unifi-speedtest.sh` and the firewall zone commands, which have no file): run the script with `--apply`; it asks for the password of `homelab-api`, typed hidden, not stored.
 
 The admin login is stored with `scripts/unifi-apply-secret.sh` (hidden prompt, tests the login first, writes the encrypted file; run it again after changing the password).
+
+Every script here works with both kinds of controller and finds out which one it is talking to: the old standalone controller (retired 2026-12-10, `apps/docker/_sunset/unifi`) and UniFi OS Server on the `unifi` VM (`ansible/playbooks/ubuntu/setup-unifi`). They talk to `https://unifi.hughboi.cc` unless told otherwise. One run against the server directly, past Traefik (its own certificate is self-signed, hence the second variable): `UNIFI_URL=https://10.10.10.13:11443 UNIFI_INSECURE=1 scripts/unifi-networks.sh`. How it tells them apart and what differs: the top of `scripts/unifi-login.sh`. Two things UniFi OS does differently that the scripts allow for: it refuses logins that come too fast (HTTP 429 after a handful within a few minutes), so the hourly drift check logs in once and shares that session between its checks; and from Network 11 IGMP snooping is one site setting with a list of networks, so the IGMP column of `networks.tsv` is compared with, and written to, that list.
 
 What still happens in the UI: creating a Wi-Fi network (its password is a secret and is not kept in git), deleting anything (the scripts never delete; they list what is on the controller but not in the file as `extra`), the order of firewall policies, and settings no file covers yet (port names, switch ports). When one of those is needed a second time, it gets a script.
 
@@ -51,7 +53,7 @@ The file is written by a script, not by hand:
 | `scripts/unifi-firewall.sh export` | Rewrites `firewall.yaml` from the live controller. |
 | `scripts/unifi-firewall.sh diff` | Compares the live controller with the file. Exit code 1 and a diff when they disagree. |
 
-Both only read from the controller. The login is the read-only unpoller account: the script takes it from `apps/docker/unifi/.env.sops` where the age key is (Athena), and otherwise from the running `unifi-poller` container on dock-prod over SSH, so nothing has to be typed.
+Both only read from the controller. The login is the view-only account `unifi-poller`: the script takes it from `network/unifi/poller-secrets.sops.yaml` where the age key is (Athena, so the hourly drift check types nothing). On the Mac, which cannot decrypt that file, it asks for a login.
 
 Three commands write to the controller, for the things the UI cannot do or that are tedious by hand. They need the local admin account: `UNIFI_USER=homelab-api scripts/unifi-firewall.sh <command>`, and the password is asked for (it is in Vaultwarden).
 
@@ -78,7 +80,7 @@ To retire a rule, set `enabled: false` and apply: rules are paused, not deleted.
 
 - **Port names and switch ports from a file**, after the re-cabling (#283).
 
-Built since: the drift check. `scripts/config-drift.sh` runs `unifi-firewall.sh diff` and the plans of the networks, DHCP, Wi-Fi and clients scripts every hour on Athena (`ansible/playbooks/ubuntu/config-drift`), and the alert rules are in `apps/docker/promgraftail/prometheus/rules/drift.yaml`. `unifi-ports.sh` and `unifi-speedtest.sh` are not checked.
+Built since: the drift check. `scripts/config-drift.sh` runs `unifi-firewall.sh diff` and the plans of the networks, DHCP, Wi-Fi and clients scripts every hour on Athena (`ansible/playbooks/ubuntu/config-drift`), and the alert rules are in `apps/docker/monitoring/prometheus/rules/drift.yaml`. `unifi-ports.sh` and `unifi-speedtest.sh` are not checked.
 
 ## Reading a policy
 

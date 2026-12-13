@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Memory sizing report for the Talos cluster, from the central Prometheus (dock-prod), so limits are
+# Memory sizing report for the Talos cluster, from the central Prometheus (monitor VM), so limits are
 # set from real use instead of guesses. For each container: typical use (p50) and peak (max) over
 # the window, its current request/limit, and a suggestion. Read-only.
 #   talos/lab/scripts/memory-report.sh            # last 7 days
@@ -9,7 +9,7 @@
 # than 4 × peak on anything over 256Mi (probably wasteful). Run it after a week of normal use.
 set -euo pipefail
 WINDOW=${1:-7d}
-q() { ssh -o BatchMode=yes -o ConnectTimeout=8 -o IdentitiesOnly=yes -i ~/.ssh/homelab-mac_id_ed25519 hughboi@10.10.10.10 \
+q() { ssh -o BatchMode=yes -o ConnectTimeout=8 -o IdentitiesOnly=yes -i ~/.ssh/homelab-mac_id_ed25519 hughboi@10.10.10.12 \
   "docker exec prometheus wget -qO- 'http://localhost:9090/api/v1/query?query=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$1")'"; }
 SEL='cluster="talos",container!="",container!="POD"'
 q "max by (namespace,container) (max_over_time(container_memory_working_set_bytes{$SEL}[$WINDOW]))"      > /tmp/mr-peak.$$

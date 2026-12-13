@@ -1,0 +1,73 @@
+---
+# OpenTofu from Semaphore: plan or apply one opentofu/ folder, on Athena, from main.
+#
+# Runs scripts/tofu.sh in Athena's checkout of main (~/homelab, pulled first), as its owner: that
+# is where the state database is (localhost) and the age key that opens the state and the tokens.
+# Plans use the read-only Proxmox token (opentofu/vms/proxmox-plan.sops.yaml) where the folder has
+# one; apply uses the token that may change things.
+#
+#   Semaphore templates (ansible/semaphore/templates.json):
+#     opentofu-plan    folder=vms                          look, change nothing
+#     opentofu-apply   folder=vms [allow_destroy=true]     plan, then apply that plan
+#   From a checkout: cd ansible && ansible-playbook playbooks/ubuntu/opentofu-run/main.yaml -e folder=vms [-e tofu_action=apply]
+#
+# apply has no one to ask, so it applies the plan it just showed, and refuses one that destroys or
+# replaces anything unless allow_destroy=true. Read the plan first (opentofu-plan, or the PR), merge,
+# then apply. Not for bootstrap (Athena's own state is a committed file: apply it from the Mac).
+- name: OpenTofu plan or apply, on Athena
+  hosts: mgmt
+  gather_facts: false
+  vars:
+    folder: ""
+    tofu_action: plan   # not "action": Ansible reserves that name
+    allow_destroy: false
+    repo: "/home/{{ ansible_user }}/homelab"
+
+  tasks:
+    - name: A dry run (check mode) never applies
+      ansible.builtin.assert:
+        that: not (ansible_check_mode and tofu_action == 'apply')
+        fail_msg: "Dry run does not exist for apply: this playbook would apply for real. Use opentofu-plan (tofu_action=plan) to look."
+
+    - name: A known folder and action
+      ansible.builtin.assert:
+        that:
+          - folder in ['bootstrap', 'vms', 'talos', 'pbs']
+          - tofu_action in ['plan', 'apply']
+          - not (folder == 'bootstrap' and tofu_action == 'apply')
+        fail_msg: "folder: bootstrap, vms, talos or pbs; tofu_action: plan or apply (bootstrap: plan only, apply it from the Mac)"
+
+    - name: The checkout is on main  # noqa: command-instead-of-module
+      ansible.builtin.command: git -C {{ repo | quote }} rev-parse --abbrev-ref HEAD
+      register: branch
+      changed_when: false
+      failed_when: branch.stdout != 'main'
+      check_mode: false
+      vars:
+        ansible_become: false
+
+    - name: Pull main  # noqa: command-instead-of-module
+      ansible.builtin.command: git -C {{ repo | quote }} pull --ff-only
+      register: pull
+      changed_when: "'Already up to date' not in pull.stdout"
+      check_mode: false   # a plan started as a dry run still reads the newest main
+      vars:
+        ansible_become: false
+
+    - name: OpenTofu {{ tofu_action }} of opentofu/{{ folder }}
+      ansible.builtin.command:
+        cmd: "{{ repo }}/scripts/tofu.sh {{ folder }} {{ tofu_action }}"
+        chdir: "{{ repo }}"
+      environment:
+        TOFU_YES: "{{ '1' if tofu_action == 'apply' else '' }}"
+        TOFU_ALLOW_DESTROY: "{{ '1' if (allow_destroy | bool) else '' }}"
+      register: out
+      changed_when: tofu_action == 'apply' and 'Apply complete' in out.stdout
+      failed_when: out.rc != 0
+      check_mode: false
+      vars:
+        ansible_become: false
+
+    - name: What OpenTofu said
+      ansible.builtin.debug:
+        msg: "{{ out.stdout_lines }}"

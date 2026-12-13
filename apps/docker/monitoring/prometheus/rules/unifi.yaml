@@ -1,0 +1,25 @@
+# UniFi: the poller on the unifi VM (ansible/playbooks/ubuntu/unifi-poller) and what it reports about
+# updates. The controller's updates are set to manual on purpose (ansible/playbooks/ubuntu/setup-unifi),
+# so something has to say when one is waiting.
+groups:
+  - name: unifi
+    rules:
+      - alert: UniFiUpdateAvailable
+        expr: |
+          unpoller_console_update_available == 1
+            or unpoller_controller_update_available == 1
+            or unpoller_console_application_update_available == 1
+        for: 24h
+        labels:
+          severity: info
+        annotations:
+          summary: 'UniFi: an update for {{ or $labels.application $labels.name $labels.site_name }} has been waiting for a day'
+          description: 'Updates are installed by hand: https://unifi.hughboi.cc, Settings, Control Plane, Updates. Check first that the nightly PBS backup of the unifi VM succeeded.'
+      - alert: UniFiDeviceFirmwareAvailable
+        expr: unpoller_device_upgradable == 1
+        for: 24h
+        labels:
+          severity: info
+        annotations:
+          summary: 'UniFi: firmware for {{ $labels.name }} has been waiting for a day'
+          description: 'In the UniFi UI: UniFi Devices, the device, Update. The gateway restarts when it updates: pick a quiet moment.'

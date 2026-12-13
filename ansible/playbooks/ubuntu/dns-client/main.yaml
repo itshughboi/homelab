@@ -24,7 +24,7 @@
 # Until a second BIND exists (Le Potato, DNS-Design phase 6), Athena is these hosts' only DNS server.
 
 - name: Ubuntu servers resolve through BIND9 only
-  hosts: docker:runners
+  hosts: docker:runners:tofu_vms
   gather_facts: true
   become: true
   serial: 1
@@ -52,11 +52,28 @@
         src: /etc/netplan/50-cloud-init.yaml
       register: netplan_main
 
+    # The interface's entry in the netplan file. cloud-init names it by its final name (eth0 on the
+    # opentofu/vms VMs) and finds the card by MAC address, renaming it on the next apply; until then
+    # the card can still be called ens18 (the monitor VM, 2026-12-04). So: find the entry by MAC, then
+    # by name, and use the name that entry gives the card (set-name) for the checks after the apply.
+    - name: Read the netplan file's interfaces
+      ansible.builtin.set_fact:
+        netplan_doc: "{{ netplan_main.content | b64decode | from_yaml }}"
+        dns_mac: "{{ ansible_facts.default_ipv4.macaddress | lower }}"
+
+    - name: The interface's entry (by MAC, else by name)
+      ansible.builtin.set_fact:
+        netplan_key: >-
+          {{ (netplan_doc.network.ethernets | dict2items
+              | selectattr('value.match.macaddress', 'defined')
+              | selectattr('value.match.macaddress', 'equalto', dns_mac)
+              | map(attribute='key') | list)
+             | first | default(ansible_facts.default_ipv4.interface) }}
+
     - name: Work out the interface and whether it uses DHCP
       ansible.builtin.set_fact:
-        dns_iface: "{{ ansible_facts.default_ipv4.interface }}"
-        netplan_doc: "{{ netplan_main.content | b64decode | from_yaml }}"
-        netplan_iface: "{{ (netplan_main.content | b64decode | from_yaml).network.ethernets[ansible_facts.default_ipv4.interface] | default({}) }}"
+        netplan_iface: "{{ netplan_doc.network.ethernets[netplan_key] | default({}) }}"
+        dns_iface: "{{ (netplan_doc.network.ethernets[netplan_key] | default({}))['set-name'] | default(netplan_key) }}"
 
     - name: DHCP or static
       ansible.builtin.set_fact:
@@ -84,6 +101,7 @@
               DNS={{ bind_dns }}
               FallbackDNS=
               Domains=hughboi.cc
+          register: resolved_conf
 
         - name: Netplan (DHCP host) - ignore DHCP's DNS servers, use BIND
           ansible.builtin.copy:
@@ -95,12 +113,13 @@
               network:
                 version: 2
                 ethernets:
-                  {{ dns_iface }}:
+                  {{ netplan_key }}:
                     dhcp4-overrides:
                       use-dns: false
                     nameservers:
                       addresses: [{{ bind_dns }}]
                       search: [hughboi.cc]
+          register: netplan_dhcp
           when: dns_dhcp
 
         - name: Netplan (static host) - nameservers = BIND only
@@ -109,9 +128,10 @@
             mode: "0600"
             content: "{{ netplan_doc | combine(dns_patch, recursive=True) | to_nice_yaml(indent=4) }}"
           vars:
-            # built in Jinja: a plain YAML key "{{ dns_iface }}" would not be templated
+            # built in Jinja: a plain YAML key "{{ netplan_key }}" would not be templated
             dns_nameservers: {nameservers: {addresses: ["{{ bind_dns }}"], search: [hughboi.cc]}}
-            dns_patch: "{{ {'network': {'ethernets': {dns_iface: dns_nameservers}}} }}"
+            dns_patch: "{{ {'network': {'ethernets': {netplan_key: dns_nameservers}}} }}"
+          register: netplan_static
           when: not dns_dhcp
 
         - name: Cloud-init (static host) - stop rewriting the network config at boot
@@ -127,10 +147,28 @@
           ansible.builtin.command: netplan generate
           changed_when: false
 
+        # Applying takes the link down for a moment, so it happens only when a file above changed,
+        # or when what is running does not match the files yet: a new VM's first boot leaves its
+        # card as ens18 on a DHCP lease until the first apply (ubuntu/vm-base explains why), and
+        # the files can already be right then.
+        - name: Is the running network already what the files say
+          ansible.builtin.shell:
+            cmd: |
+              set -o pipefail
+              ip -o link show dev {{ dns_iface }} >/dev/null 2>&1 || { echo "no link {{ dns_iface }}"; exit 1; }
+              servers=$(resolvectl dns {{ dns_iface }} | sed 's/^[^:]*: *//')
+              [ "$servers" = "{{ bind_dns }}" ] || { echo "link DNS is '$servers'"; exit 1; }
+            executable: /bin/bash
+          register: net_live
+          changed_when: false
+          failed_when: false
+          check_mode: false
+
         - name: Apply netplan and restart resolved
           ansible.builtin.shell:
             cmd: netplan apply && systemctl restart systemd-resolved
           changed_when: true
+          when: resolved_conf is changed or netplan_dhcp is changed or netplan_static is changed or net_live.rc != 0
 
         - name: Check - the link lists only BIND, and both names resolve
           ansible.builtin.shell:

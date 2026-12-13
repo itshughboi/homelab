@@ -38,8 +38,8 @@ config:
 # pod-to-pod traffic (NetworkPolicies cover that), traffic to LoadBalancer IPs (Cilium handles it
 # in eBPF first), loopback, replies to connections the node opened, ICMP (rate-limited).
 # Sources: 10.10.30.0/24 = the nodes' network (VLAN 30); 10.10.10.0/24 = management (central
-# Prometheus on dock-prod, Tailscale arrives as 10.10.80.10 via the gateway); 10.244.0.0/16 = pods (Prometheus, Hubble Relay
-# and CoreDNS reach node services from their pod IPs: Cilium doesn't masquerade pod-to-node).
+# Prometheus on the monitor VM, Tailscale arrives as 10.10.80.10 via the gateway);
+# 10.244.0.0/16 = pods (Prometheus, Hubble Relay and CoreDNS reach node services from their pod IPs: Cilium doesn't masquerade pod-to-node).
 # Change these with `talosctl apply-config --mode=try` first: a mistake can lock you out.
 apiVersion: v1alpha1
 kind: NetworkDefaultActionConfig

@@ -113,6 +113,38 @@
         ansible_become: false   # as hughboi: `become: false` alone loses to the inventory's ansible_become=yes
       register: repo_pull
 
+    # deploy_sha (from scripts/deploy-on-merge.sh): the commit CI tested. The checkout follows main,
+    # and main may already hold a newer merge whose CI hasn't finished. Deploy only if this
+    # service's files are the same at HEAD as at the tested commit; if a newer commit changed them,
+    # stop here: that commit's own deploy, after its CI, puts them in place (Audit-2026-12 P-08).
+    # Without deploy_sha (a run started by hand) it deploys main as before.
+    - name: The service's files are those of the commit CI tested
+      when: deploy_sha | default('') | length > 0
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          git -C {{ remote_repo_dir }} cat-file -e "{{ deploy_sha }}^{commit}" \
+            || { echo "commit {{ deploy_sha }} is not in the checkout"; exit 1; }
+          if git -C {{ remote_repo_dir }} diff --quiet "{{ deploy_sha }}" HEAD -- apps/docker/{{ service }}; then
+            echo same
+          else
+            echo newer
+          fi
+        executable: /bin/bash
+      vars:
+        ansible_become: false
+      register: pin_check
+      changed_when: false
+
+    - name: A newer commit changed this service; its own deploy will do it
+      when: pin_check.stdout | default('same') == 'newer'
+      ansible.builtin.debug:
+        msg: "{{ service }}: main has a newer change to apps/docker/{{ service }} than {{ deploy_sha[:8] }}; skipping (its deploy follows its CI)"
+
+    - name: Stop here
+      when: pin_check.stdout | default('same') == 'newer'
+      ansible.builtin.meta: end_host
+
     # Docker only recreates a container when its compose definition, .env or image changed. A
     # change to a bind-mounted config file (traefik's config.yml, unbound.conf, a decrypted
     # *.sops file) isn't one of those, and the old container keeps reading the old file: git
@@ -254,7 +286,7 @@
             project_src: "{{ remote_repo_dir }}/apps/docker/{{ service }}"
             state: present
             pull: always
-            # Services built from the repo (docs, jellyfin, promgraftail parts): rebuild on every
+            # Services built from the repo (docs, jellyfin, alloy-dock-prod): rebuild on every
             # deploy. Without this, compose reused the existing image, so docs.hughboi.cc stayed on
             # its 2026-10-21 build through every "successful" deploy (#7).
             build: always

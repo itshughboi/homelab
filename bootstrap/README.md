@@ -1,6 +1,6 @@
 # Bootstrap: install Proxmox on a node
 
-Bare metal → Proxmox on its static IP, with no clicks. After that, Ansible and Terraform take
+Bare metal → Proxmox on its static IP, with no clicks. After that, Ansible and OpenTofu take
 over.
 
 | | |
@@ -175,7 +175,7 @@ The installer's job ends at "Proxmox on the NVMe with the right IP." The rest is
 4. **Root password:** the node already has the install password (from `root-password-hash.age`,
    saved in Vaultwarden). To change it on every node and for future installs at once:
    [docs/2-proxmox/pve/Root-Password.md](../docs/2-proxmox/pve/Root-Password.md).
-5. **VMs:** the mini PCs host the Talos cluster, built from [terraform/talos](../terraform/talos/README.md). VMs on pve-srv-1: [docs/2-proxmox/provisioning/Terraform.md](../docs/2-proxmox/provisioning/Terraform.md).
+5. **VMs:** the mini PCs host the Talos cluster, built from [opentofu/talos](../opentofu/talos/README.md). VMs on pve-srv-1: [docs/2-proxmox/provisioning → OpenTofu](../docs/2-proxmox/provisioning/README.md#opentofu).
 
 ---
 

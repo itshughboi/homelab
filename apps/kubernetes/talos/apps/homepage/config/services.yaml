@@ -1,4 +1,4 @@
-# Talos lab dashboard (https://home.talos.hughboi.cc). Same services as the Docker homepage,
+# Talos lab dashboard (https://home.talos.hughboi.cc). Same services as the retired Docker homepage,
 # pointing at *.talos.hughboi.cc.
 #
 # - siteMonitor: in-cluster HTTP check (no TLS/DNS dependency) = the card's dot.
@@ -20,8 +20,8 @@
 #   playbooks/proxmox/thermal loads; pve-srv-4 has two SATA SSDs). No sensor = "-".
 # - PBS: Homepage's own widget, read-only token homepage@pbs!talos (pbs-token.sh ->
 #   HOMEPAGE_VAR_PBS_*). Needs the firewall rule Talos -> 10.10.10.6:8007 (issue #176).
-# - Hoarder, Paperless-ngx and Tube Archivist are parked on Talos (replicas 0, Talos README); their
-#   tiles point at production on Docker.
+# - Hoarder and Paperless-ngx: their tiles point at production on Docker until they move. Tube
+#   Archivist is Docker only (its Talos copy retired 2026-12-12).
 
 - Proxmox:
   - pve-srv-1:
@@ -226,7 +226,7 @@
       # through Traefik on dock-prod: the firewall allows Talos -> dock-prod 443, not 8443
       siteMonitor: https://unifi.hughboi.cc
       # Live WAN throughput + the gateway's last speed test. The UniFi poller's metrics only exist
-      # in the central Prometheus on dock-prod, read through its query-only route
+      # in the central Prometheus on the monitor VM, read through its query-only route
       # (metrics.hughboi.cc, Talos nodes only, the existing Talos -> dock-prod 443 rule). Same
       # numbers and 15 s refresh as the tile on dock-prod's Homepage. Empty when dock-prod is down.
       widget:
@@ -280,7 +280,7 @@
       app: hubble-ui
       podSelector: k8s-app=hubble-ui
   # Firing alerts in this cluster's Prometheus. Watchdog (always firing by design) and InfoInhibitor
-  # are left out. The alerts for the Docker hosts live in the central Prometheus on dock-prod.
+  # are left out. The alerts for the Docker hosts live in the central Prometheus on the monitor VM.
   - Alerts:
       href: https://prometheus.talos.hughboi.cc/alerts
       description: Firing now
@@ -361,7 +361,7 @@
       icon: jellyfin.png
       siteMonitor: https://jellyfin.hughboi.cc
   - Romm:
-      href: https://romm.talos.hughboi.cc
+      href: https://romm.hughboi.cc
       description: Game library
       icon: romm.png
       siteMonitor: http://romm.romm.svc.cluster.local:8080
@@ -395,7 +395,7 @@
       namespace: syncthing
       app: syncthing
       podSelector: app=syncthing
-  # FileBrowser Quantum on dock-prod (apps/docker/filebrowser-quantum), Pocket ID login. The old
+  # FileBrowser Quantum, a TrueNAS app since 2026-12-12 (storage/truenas/apps/filebrowser-quantum), Pocket ID login. The old
   # File Browser in this cluster was retired 2026-11-14 (_sunset/file-browser).
   - File Quantum:
       href: https://files.hughboi.cc
@@ -428,25 +428,33 @@
       description: NAS · 10.10.10.5
       icon: truenas.png
       siteMonitor: https://10.10.10.5
-      # TrueNAS's Graphite feed has no pool capacity (only system mounts), so: pool health,
-      # uptime, free RAM. Needs the custom netdata.conf (TrueNAS README).
-      widget:
-        type: prometheusmetric
-        url: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
-        refreshInterval: 60000
-        metrics:
-          - label: Pools OK
-            query: count(zfs_pool{job="truenas", state="online"} == 1)
-          - label: Pool issues
-            query: count(zfs_pool{job="truenas", state!="online"} == 1) or vector(0)
-          - label: Uptime
-            query: max(uptime{job="truenas"})
-            format: {type: duration}
-          - label: Free RAM
-            query: max(memory_available{job="truenas"}) * 1024 * 1024
-            format: {type: bytes}
+      # Two widgets. Homepage's own TrueNAS widget asks TrueNAS directly, with the API key of the
+      # read-only "homepage" user (storage/truenas/README.md), and lists every pool with how full
+      # it is: a new pool shows up by itself. The Prometheus one adds pool health and free RAM
+      # (TrueNAS's Graphite feed has no pool capacity; it needs the custom netdata.conf, TrueNAS README).
+      # version 2 = TrueNAS's WebSocket API. The old REST API (version 1) answers 403 to this key on
+      # 25.10 and is gone in 26.04. (This Homepage is v1.x: the tag is set in kustomization.yaml.)
+      widgets:
+        - type: truenas
+          version: 2
+          url: https://10.10.10.5
+          key: '{{HOMEPAGE_VAR_TRUENAS_KEY}}'
+          enablePools: true
+          nasType: scale
+          fields: ["load", "uptime", "alerts"]
+        - type: prometheusmetric
+          url: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+          refreshInterval: 60000
+          metrics:
+            - label: Pools OK
+              query: count(zfs_pool{job="truenas", state="online"} == 1)
+            - label: Pool issues
+              query: count(zfs_pool{job="truenas", state!="online"} == 1) or vector(0)
+            - label: Free RAM
+              query: max(memory_available{job="truenas"}) * 1024 * 1024
+              format: {type: bytes}
   - Synology:
-      href: http://10.10.10.15:5000
+      href: https://synology.hughboi.cc
       description: NAS · 10.10.10.15
       icon: synology-dsm.png
       siteMonitor: http://10.10.10.15:5000

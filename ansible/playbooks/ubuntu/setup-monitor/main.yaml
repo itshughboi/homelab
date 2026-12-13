@@ -1,8 +1,9 @@
 ---
-# Everything the monitoring VM needs before its services, after terraform/vms created it: the base
-# every VM of terraform/vms gets (ubuntu/vm-base: SSH, DNS, Docker, node exporter, the data disk at
+# Everything the monitoring VM needs before its services, after opentofu/vms created it: the base
+# every VM of opentofu/vms gets (ubuntu/vm-base: SSH, DNS, Docker, node exporter, the data disk at
 # /home/hughboi/data), then a checkout of this repo with a read-only deploy key and repo-sync keeping
-# it on main, so its services deploy on merge like dock-prod's (sops-deploy). Runs from the Mac (the
+# it on main, so its services deploy on merge like dock-prod's (sops-deploy), and the firewall in front
+# of the ports its stack publishes (docker/published-ports-firewall). Runs from the Mac (the
 # deploy key is added to Gitea with the token in the macOS keychain):
 #   (cd ansible && ansible-playbook playbooks/ubuntu/setup-monitor/main.yaml -l monitor -e ansible_ssh_private_key_file=~/.ssh/homelab-mac_id_ed25519)
 # The same steps rebuild the VM after `tofu apply` has made a new one (the data disk's contents come
@@ -20,7 +21,7 @@
         fail_msg: "add -l monitor: the imported playbooks would otherwise run on every host they target"
       run_once: true
 
-- name: The base every terraform/vms VM gets
+- name: The base every opentofu/vms VM gets
   ansible.builtin.import_playbook: ../vm-base/main.yaml
 
 - name: This repo, read-only
@@ -28,3 +29,6 @@
 
 - name: The checkout follows main
   ansible.builtin.import_playbook: ../../docker/repo-sync/main.yaml
+
+- name: Only the expected sources reach the published ports
+  ansible.builtin.import_playbook: ../../docker/published-ports-firewall/main.yaml

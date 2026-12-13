@@ -20,4 +20,4 @@ scripts/semaphore-run.sh audit-users   # through Semaphore (template `audit-user
 
 ## Schedule
 
-Monthly, on the 1st, as a standing security check (`.gitea/workflows/scheduled.yaml` starts the Semaphore template `audit-users`). Run immediately if you suspect unauthorized access.
+Monthly, on the 1st, as a standing security check (the scheduled-jobs timers on Athena start the Semaphore template `audit-users`). Run immediately if you suspect unauthorized access.

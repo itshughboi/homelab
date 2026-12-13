@@ -7,7 +7,7 @@
 
 **One USB stick, written with `dd`, holding a generic Proxmox auto-installer. At boot it asks an
 answer server on pve-srv-1 for its config, by MAC.** It installs onto the node's NVMe and comes
-back on its static management IP. Then Ansible (network, cluster, updates) and Terraform (VMs)
+back on its static management IP. Then Ansible (network, cluster, updates) and OpenTofu (VMs)
 take over.
 
 - **GitOps:** each node's config is a file in git (`bootstrap/answers/`). Changing a node is a

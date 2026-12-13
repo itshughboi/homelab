@@ -24,6 +24,7 @@
   hosts: docker:runners
   gather_facts: false
   become: true
+  serial: 1   # dockerd reloads and journald restarts on one host at a time
 
   vars:
     docker_daemon_defaults:

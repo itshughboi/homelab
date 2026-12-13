@@ -1,0 +1,160 @@
+# unpoller on the unifi VM: reads the UniFi controller next to it (UniFi OS Server, on localhost) with
+# the view-only account unifi-poller and serves the numbers as Prometheus metrics on :9130. Prometheus
+# on the monitor VM scrapes that. README.md next to this file has the rest.
+#
+#   (cd ansible && ansible-playbook playbooks/ubuntu/unifi-poller/main.yaml)
+#   Semaphore: template unifi-poller
+#
+# A plain binary from the project's release (pinned and checksummed in host_vars/unifi.yaml), its own
+# user and a systemd unit: no Docker on this VM (see setup-unifi), and nothing inside Ubiquiti's
+# Podman container. The password comes from network/unifi/poller-secrets.sops.yaml
+# (scripts/unifi-poller-secret.sh), decrypted where the playbook runs (Athena, so Semaphore) and
+# written to a file only the unpoller user's group can read; it is never logged.
+# Run it again after: a new version in host_vars, a new password, a change to the config.
+- name: unpoller on the unifi VM
+  hosts: unifi_os
+  gather_facts: false
+  become: true
+  vars:
+    poller_secrets: "{{ playbook_dir }}/../../../../network/unifi/poller-secrets.sops.yaml"
+    unpoller_dir: "/opt/unpoller/{{ unpoller_version }}"
+  tasks:
+    - name: The poller's login (decrypted on the controller)
+      ansible.builtin.command: sops -d --extract '["{{ item }}"]' {{ poller_secrets | quote }}
+      delegate_to: localhost
+      become: false
+      register: poller_login
+      changed_when: false
+      check_mode: false
+      no_log: true
+      loop: [unifi_poller_user, unifi_poller_password]
+
+    - name: Both are there
+      ansible.builtin.assert:
+        that: poller_login.results | map(attribute='stdout') | map('length') | min > 0
+        fail_msg: "no unifi_poller_user / unifi_poller_password in network/unifi/poller-secrets.sops.yaml (scripts/unifi-poller-secret.sh)"
+        quiet: true
+      no_log: true
+
+    - name: Group unpoller
+      ansible.builtin.group:
+        name: unpoller
+        system: true
+
+    - name: User unpoller (no login, no home)
+      ansible.builtin.user:
+        name: unpoller
+        group: unpoller
+        system: true
+        shell: /usr/sbin/nologin
+        home: /nonexistent
+        create_home: false
+
+    - name: Folder for this version
+      ansible.builtin.file:
+        path: "{{ unpoller_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Download unpoller {{ unpoller_version }} (refused unless it hashes to the value in git)
+      ansible.builtin.get_url:
+        url: "{{ unpoller_url }}"
+        dest: "{{ unpoller_dir }}/unpoller.tar.gz"
+        checksum: "sha256:{{ unpoller_sha256 }}"
+        owner: root
+        group: root
+        mode: "0644"
+        timeout: 120
+
+    - name: Unpack it
+      ansible.builtin.unarchive:
+        src: "{{ unpoller_dir }}/unpoller.tar.gz"
+        dest: "{{ unpoller_dir }}"
+        remote_src: true
+        owner: root
+        group: root
+        creates: "{{ unpoller_dir }}/unpoller"
+
+    - name: The binary in /usr/local/bin
+      ansible.builtin.copy:
+        src: "{{ unpoller_dir }}/unpoller"
+        dest: /usr/local/bin/unpoller
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0755"
+      notify: Restart unpoller
+
+    - name: /etc/unpoller
+      ansible.builtin.file:
+        path: /etc/unpoller
+        state: directory
+        owner: root
+        group: unpoller
+        mode: "0750"
+
+    - name: The password, in a file of its own
+      ansible.builtin.copy:
+        content: "{{ poller_login.results[1].stdout }}"
+        dest: /etc/unpoller/unifi-pass
+        owner: root
+        group: unpoller
+        mode: "0640"
+      no_log: true
+      notify: Restart unpoller
+
+    - name: The config
+      ansible.builtin.template:
+        src: up.conf.j2
+        dest: /etc/unpoller/up.conf
+        owner: root
+        group: unpoller
+        mode: "0640"
+      vars:
+        unpoller_user: "{{ poller_login.results[0].stdout }}"
+      notify: Restart unpoller
+
+    - name: The systemd unit
+      ansible.builtin.copy:
+        src: unpoller.service
+        dest: /etc/systemd/system/unpoller.service
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart unpoller
+
+    - name: Runs at boot
+      ansible.builtin.systemd_service:
+        name: unpoller
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Restart now if anything changed
+      ansible.builtin.meta: flush_handlers
+
+    - name: It serves metrics on 9130
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9130/metrics
+        return_content: true
+      register: metrics
+      retries: 12
+      delay: 5
+      until: metrics is succeeded
+      check_mode: false
+
+    # A refused login still serves a page, with no UniFi numbers in it: that must not pass as working.
+    - name: And they include the controller's numbers (the login worked)
+      ansible.builtin.assert:
+        that: metrics.content is search('(?m)^unpoller_(site|client|device)_')
+        fail_msg: "unpoller answers but has nothing from the controller. On the VM: journalctl -u unpoller -n 40"
+        success_msg: "{{ metrics.content | regex_findall('(?m)^unpoller_[a-z0-9_]+') | unique | length }} different unpoller metrics"
+
+  handlers:
+    - name: Restart unpoller
+      ansible.builtin.systemd_service:
+        name: unpoller
+        state: restarted
+        daemon_reload: true

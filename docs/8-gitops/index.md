@@ -3,7 +3,7 @@
 **GitOps** means git is the source of truth: you change something with a pull request, and
 automation makes the running system match what was merged. Nothing is changed by hand.
 
-> ▸ **Build order:** [BUILD.md](../BUILD.md) **Phase 7**: GitOps comes up with the Talos cluster;
+> ▸ **Build order:** [BUILD.md](../BUILD.md) **Phase 9**: GitOps comes up with the Talos cluster;
 > this folder is the overview. The Argo CD runbook is [9-talos/09](../9-talos/09-GitOps-ArgoCD.md).
 
 > [!TIP] Making a change? See **[Workflow.md](Workflow.md)**: the branch → PR → merge → deploy
@@ -23,10 +23,10 @@ automation makes the running system match what was merged. Nothing is changed by
 
 ```
 PR merged to main in Gitea (CI green: lint, kubeconform, gitleaks, Trivy, SOPS coverage)
- ├─ apps/docker/<service>/ changed ──► CI green ──► deploy-docker job ──► Semaphore sops-deploy / bind9-deploy
+ ├─ apps/docker/<service>/ changed ──► CI green ──► merge-watch on Athena ──► Semaphore sops-deploy / bind9-deploy
  │                                      (apps/docker/deploy-targets.txt says host + mode)
- ├─ network/tailscale/ or network/dns/hughboi.cc.tsv changed ──► CI green ──► apply-tailscale job ──► Semaphore
- │                                      (scripts/apply-on-merge.sh: tailscale-apply / dns-records)
+ ├─ network/, proxmox/ jobs changed ──► CI green ──► merge-watch on Athena ──► Semaphore
+ │                                      (scripts/apply-on-merge.sh: tailscale-apply, dns-records, unifi-apply, proxmox-jobs)
  └─ apps/kubernetes/talos/ changed ──► Argo CD on the Talos cluster notices (Gitea webhook: seconds; poll: ~3 min)
                                         ──► renders Kustomize/Helm, decrypts SOPS (KSOPS), applies
 
@@ -133,8 +133,7 @@ Majors, and Talos/Cilium/Argo CD platform charts, wait for you. Details: [Renova
 
 ## GitHub mirror
 
-Gitea is primary. GitHub is a read-only push mirror configured in Gitea (Repository Settings →
-Mirror → Push Mirror). Push to Gitea; GitHub follows.
+Gitea is primary. `itshughboi/homelab-mirror` on GitHub is a private, complete, read-only copy, pushed by Gitea (Repository Settings → Mirror → Push Mirror). Push to Gitea; GitHub follows. Athena checks every six hours that it has followed and is still private (`ansible/playbooks/backup/repo-mirror-check`). The public `itshughboi/homelab` is something else: a weekly filtered snapshot (`public/`, `.gitea/workflows/public-mirror.yaml`).
 
 ---
 
@@ -155,4 +154,4 @@ Mirror → Push Mirror). Push to Gitea; GitHub follows.
 - [ ] Tailscale auth keys
 - [ ] PBS datastore credentials
 
-Semaphore itself has no schedules: the scheduled jobs are started by `.gitea/workflows/scheduled.yaml`, and none of them is a rotation reminder, so use a Gitea issue as the yearly reminder.
+Semaphore itself has no schedules: the scheduled jobs are started by the scheduled-jobs timers on Athena (`ansible/semaphore/scheduled-jobs.tsv`), and none of them is a rotation reminder, so use a Gitea issue as the yearly reminder.

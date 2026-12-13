@@ -5,6 +5,8 @@
 
 Privacy-respecting metasearch engine. Aggregates results from Google, DuckDuckGo, Bing, Brave, and dozens of other engines without tracking or building a profile. Use it instead of going directly to any commercial search engine.
 
+By hand (first run, a fresh install): [MANUAL.md](MANUAL.md).
+
 ## Stack
 
 Single container. Runs as root with specific capabilities (`CHOWN`, `SETGID`, `SETUID`, `FOWNER`) for first-run file ownership setup inside the container. This is a SearXNG requirement, not a choice.
@@ -45,14 +47,6 @@ In `.env.sops` (none of them is a secret, but the file goes through the same dep
 | `SEARXNG_HOSTNAME` | Public host name; `compose.yaml` builds `SEARXNG_BASE_URL=https://<SEARXNG_HOSTNAME>/` from it (`https://search.hughboi.cc/`) |
 | `SEARXNG_UWSGI_WORKERS` | Number of uWSGI worker processes (default: 4) |
 | `SEARXNG_UWSGI_THREADS` | Threads per worker (default: 4) |
-
-## First Run
-
-1. Merge to `main`: deploy on merge runs Semaphore `sops-deploy` on dock-prod
-2. SearXNG creates default config files in the `searxng-config` volume on first start
-3. Navigate to https://search.hughboi.cc — should be working immediately
-4. Customize `settings.yml` to enable/disable engines, change theme, etc. (see Config Files above for how to edit)
-5. Restart after any `settings.yml` changes: `docker restart searxng`
 
 ## Enabling/Disabling Engines
 

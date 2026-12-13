@@ -18,5 +18,5 @@ containers created afterwards; the next reboot does both.
 ```sh
 cd ansible
 ansible-playbook playbooks/docker/daemon-config/main.yaml --check --diff   # see the change
-ansible-playbook playbooks/docker/daemon-config/main.yaml                  # both hosts
+ansible-playbook playbooks/docker/daemon-config/main.yaml                  # every Docker host, one at a time
 ```

@@ -3,7 +3,7 @@
 # everything else): Athena's databases and the Proxmox hosts' own config.
 #
 #   athena                 athena-dumps (23:15 Denver): Gitea (pg_dump + data), Semaphore
-#                          (mysqldump), BIND zones/config
+#                          (mysqldump), OpenTofu state (pg_dump of tofu-state), BIND zones/config
 #   pve-srv-1, -2, -3, -4  pve-config-backup (00:45 Denver): /etc/pve, network, ssh, apt, ...
 #
 # Both age-encrypt (homelab + Mac keys) and push with rsync to dock-prod over SSH, using a key

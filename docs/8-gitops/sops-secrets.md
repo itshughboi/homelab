@@ -13,8 +13,8 @@ committed; the private keys never are.
 | 1 | `apps/docker/.*\.sops$` | homelab key | Docker `.env.sops` and config-as-secret files |
 | 2 | `apps/kubernetes/talos/bootstrap/.*\.sops\.yaml$` | homelab key, Mac key | Talos GitOps bootstrap: the cluster's own age key, Argo CD repo credentials (they exist *before* the cluster can decrypt anything) |
 | 3 | `apps/kubernetes/talos/.*\.sops\.yaml$` | homelab key, Mac key, **cluster key** | Talos app and platform secrets, decrypted in-cluster by Argo CD (KSOPS) |
-| 4 | `terraform/talos/.*\.sops\.(yaml\|json)$` | homelab key, Mac key | OpenTofu for the Talos VMs: the Proxmox API token and the encrypted copy of the state |
-| 5 | `terraform/pbs/.*\.sops\.(yaml\|json)$` | homelab key, Mac key | OpenTofu for the PBS VMs: the same two files |
+| 4 | `opentofu/talos/.*\.sops\.(yaml\|json)$` | homelab key, Mac key | OpenTofu for the Talos VMs: the Proxmox API token and the encrypted copy of the state |
+| 5 | `opentofu/pbs/.*\.sops\.(yaml\|json)$` | homelab key, Mac key | OpenTofu for the PBS VMs: the same two files |
 | 6 | `talos/.*\.sops\.yaml$` | homelab key, Mac key | Talos cluster secrets (CAs, etcd keys, join tokens): `talos/lab/secrets.sops.yaml` |
 | 7 | `ansible/.*\.sops\.yaml$` | homelab key, Mac key | Playbook secrets: `ansible/playbooks/proxmox/tailscale/tailscale-oauth.sops.yaml` |
 | 8 | `.*secrets\.sops\.yaml$` | homelab key | Anything else named `secrets.sops.yaml`: today `network/tailscale/secrets.sops.yaml` and `apply-secrets.sops.yaml` |
@@ -54,7 +54,7 @@ The key setup, multi-machine, rotation and recovery sections apply to every rule
 11. [How the CI check works](#how-the-ci-check-works)
 12. [Troubleshooting](#troubleshooting)
 13. [Cheatsheet](#cheatsheet)
-14. [Ansible and Terraform secrets](#ansible-and-terraform-secrets)
+14. [Ansible and OpenTofu secrets](#ansible-and-opentofu-secrets)
 
 ---
 
@@ -127,7 +127,7 @@ creation_rules:
 Any file matching `apps/docker/**/*.sops` is encrypted with that public key, not just
 `.env.sops`. This also covers **config-as-secret** files, for services that bake secrets
 directly into a config file instead of reading them from env vars (e.g. Alertmanager's
-`alertmanager/*.sops` in promgraftail): see "Config-as-secret services" under
+`alertmanager/*.sops` in `apps/docker/monitoring`): see "Config-as-secret services" under
 [`ansible/playbooks/docker/sops-deploy/README.md`](../../ansible/playbooks/docker/sops-deploy/README.md#config-as-secret-services-no-separate-env)
 for the full pattern. SOPS reads `.sops.yaml` automatically when you run it from anywhere in the repo.
 
@@ -705,15 +705,15 @@ sops --decrypt apps/docker/vaultwarden/.env.sops
 
 ---
 
-## Ansible and Terraform secrets
+## Ansible and OpenTofu secrets
 
 Both read SOPS files directly today; nothing is kept as gitignored plaintext.
 
 | Who | File | How it is read |
 | --- | --- | --- |
-| OpenTofu (`terraform/talos`, `terraform/pbs`) | `proxmox.sops.yaml` (rules 4 and 5) | The `sops` provider (`data "sops_file"`), decrypted in memory |
+| OpenTofu (`opentofu/talos`, `opentofu/pbs`) | `proxmox.sops.yaml` (rules 4 and 5) | The `sops` provider (`data "sops_file"`), decrypted in memory |
 | Playbooks | `ansible/.../*.sops.yaml` (rule 7), `network/tailscale/*.sops.yaml` (rule 8) | A `sops -d --extract` task on the controller (Athena, through Semaphore) |
-| Scripts on Athena (the drift check) | `network/tailscale/secrets.sops.yaml`, `apps/docker/unifi/.env.sops` | `sops -d --extract` with the homelab key |
+| Scripts on Athena (the drift check) | `network/tailscale/secrets.sops.yaml`, `network/unifi/poller-secrets.sops.yaml` | `sops -d --extract` with the homelab key |
 
 A new secret for a playbook goes into a `*.sops.yaml` file next to it (rule 7: homelab and Mac keys). `sops <file>` creates and edits it; `sops -d <file>` prints it.
 

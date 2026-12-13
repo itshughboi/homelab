@@ -6,7 +6,7 @@
 #   backup-report <name> fail <max_age_seconds> [detail]
 #
 # 1. Writes Prometheus metrics for node_exporter's textfile collector, so the central Prometheus
-#    (apps/docker/promgraftail, rules/backups.yaml) alerts if the backup fails, goes stale (no
+#    (apps/docker/monitoring, rules/backups.yaml) alerts if the backup fails, goes stale (no
 #    success within max_age) or stops reporting at all. Those alerts are critical and repeat
 #    every 6 hours until fixed (ntfy + Discord).
 #      homelab_backup_last_success_timestamp_seconds{backup="<name>"}

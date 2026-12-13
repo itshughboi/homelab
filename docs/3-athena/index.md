@@ -2,7 +2,7 @@
 
 Athena (10.10.10.8) is the management plane — the VM that replaces your laptop as the control center. The Git server, Ansible UI, and DNS run here. (The reverse proxy / Traefik and the password manager run on **dock-prod**, not Athena.)
 
-> ▸ **Build order:** [BUILD.md](../BUILD.md) **Phase 6 (Athena)** — after storage; before Docker and Talos.
+> ▸ **Build order:** [BUILD.md](../BUILD.md) **Phase 5 (Athena)** — after storage; before OpenTofu (Athena holds its state), Docker and Talos.
 
 ---
 
@@ -11,8 +11,8 @@ Athena (10.10.10.8) is the management plane — the VM that replaces your laptop
 | Service | Purpose | URL |
 | --- | --- | --- |
 | Docker | Container runtime for the management services | — |
-| Gitea | Self-hosted Git — source of truth for all IaC; GitHub is a push mirror | https://gitea.hughboi.cc |
-| Semaphore | Ansible Web UI: runs playbooks from here (it has no schedules of its own: scheduled jobs are started by `.gitea/workflows/scheduled.yaml`) | https://semaphore.hughboi.cc |
+| Gitea | Self-hosted Git — source of truth for all IaC; GitHub holds a private push mirror (`homelab-mirror`) | https://gitea.hughboi.cc |
+| Semaphore | Ansible Web UI: runs playbooks from here (it has no schedules of its own: scheduled jobs are started by the scheduled-jobs timers on Athena, `ansible/semaphore/scheduled-jobs.tsv`) | https://semaphore.hughboi.cc |
 | Bind9 | Authoritative LAN DNS — `network_mode: host`, resolves `*.hughboi.cc` internally | 10.10.10.8:53 |
 
 > [!NOTE]
@@ -114,7 +114,7 @@ you to commit the **public** key.
 
 ## Bind9 DNS — records from git
 
-DNS records are a file in git, `network/dns/hughboi.cc.tsv`, applied to BIND as signed (TSIG) dynamic updates by `scripts/dns-records.sh` on merge (Semaphore template `dns-records`). The zone is dynamic, so the zone file in git is only a seed. The Terraform integration that came before is retired (`terraform/_sunset/bind9`); what it did, and how a dynamic zone behaves when its file is edited by hand, is in [Terraform Bind9.md](Terraform%20Bind9.md).
+DNS records are a file in git, `network/dns/hughboi.cc.tsv`, applied to BIND as signed (TSIG) dynamic updates by `scripts/dns-records.sh` on merge (Semaphore template `dns-records`). The zone is dynamic, so the zone file in git is only a seed. The Terraform integration that came before is retired (`opentofu/_sunset/bind9`); what it did, and how a dynamic zone behaves when its file is edited by hand, is in [Terraform Bind9.md](Terraform%20Bind9.md).
 
 Handy Athena-side check — query Bind9 directly, bypassing AdGuard (useful when DNS seems broken):
 
@@ -156,7 +156,7 @@ Access at `https://semaphore.hughboi.cc`. After first login:
 4. **Environment** → Add environment → `{}`
 5. **Task Templates** → apply them from git with `scripts/semaphore-templates.sh` (the list is `ansible/semaphore/templates.json`)
 
-From here, all Ansible runs through Semaphore. Semaphore itself has **no schedules**: a run is started by hand, by deploy-on-merge, or by the schedule in git, `.gitea/workflows/scheduled.yaml`, which starts Semaphore templates (the generated list is [Schedules.md](../Schedules.md)).
+From here, all Ansible runs through Semaphore. Semaphore itself has **no schedules**: a run is started by hand, by deploy-on-merge, or by the schedule in git, `ansible/semaphore/scheduled-jobs.tsv` (timers on Athena), which starts Semaphore templates (the generated list is [Schedules.md](../Schedules.md)).
 
 ---
 

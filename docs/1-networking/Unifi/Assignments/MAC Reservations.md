@@ -4,7 +4,7 @@
 > statically-reserved devices), VLAN, and node placement lives here. Other docs link here
 > rather than repeating tables — don't duplicate IPs elsewhere.
 >
-> **Resource sizing** (vCPU / RAM / disk) is the *other* source of truth, in the Terraform
+> **Resource sizing** (vCPU / RAM / disk) is the *other* source of truth, in the OpenTofu
 > spec table: [2-proxmox/provisioning/README.md](../../../2-proxmox/provisioning/README.md#vm-spec-table).
 >
 > Client names and fixed addresses in UniFi come from `network/unifi/clients.tsv`, applied by `scripts/unifi-clients.sh` (in the UI: **Client Devices → [device] → Settings → Fixed IP Address**). Only the Proxmox hosts, the Synology and tailscale-gateway have a fixed address there; the other lines only name the client.
@@ -44,7 +44,7 @@ Hardware detail per node: [Inventory/](Inventory/).
 | --------- | ----------- | --------- | ----------------------------------------------------------------------- |
 | truenas   | 10.10.10.5  | pve-srv-1 | NAS — management NIC (web UI, SSH); also on VLAN 40                     |
 | pbs       | 10.10.10.6  | pve-srv-1 | Proxmox Backup Server — management NIC; also on VLAN 40                 |
-| athena    | 10.10.10.8  | pve-srv-1 | Bind9 DNS (primary), Ansible, Terraform, Gitea, Semaphore               |
+| athena    | 10.10.10.8  | pve-srv-1 | Bind9 DNS (primary), Ansible, OpenTofu, Gitea, Semaphore               |
 | dock-prod | 10.10.10.10 | pve-srv-1 | Docker host — UniFi controller, AdGuard, app workloads; also on VLAN 40 |
 
 AdGuard runs on dock-prod (Docker) and is the resolver for the networks that want ad blocking; BIND9 on Athena is the resolver for the servers. The k3s plan for AdGuard is retired, and the copy on the Talos cluster (`10.10.30.70`) is a second instance, not the LAN's resolver. Which network uses which: [DNS-Design](../../DNS-Design.md) (checked 2026-11-28).

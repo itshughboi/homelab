@@ -1,0 +1,284 @@
+/*
+ * Grafana Alloy on dock-prod: everything this host sends to the central monitoring on the
+ * monitor VM (10.10.10.12, apps/docker/monitoring). Push only: nothing on dock-prod publishes
+ * a port for Prometheus or Loki.
+ *
+ * Logs -> Loki (10.10.10.12:3100):
+ *   - dock-prod host /var/log/*log
+ *   - docker container logs (json-file, the "docker" block below)
+ *   - UniFi gateway syslog on :1515 (published as 1542)
+ *   - AdGuard query log (JSON)
+ *
+ * Metrics -> Prometheus (10.10.10.12:9090, remote write): the exporters that live on this host's
+ * Docker networks (Traefik, unbound-exporter, the Intel GPU and Jellyfin exporters,
+ * cAdvisor) and Alloy's own metrics. Same job names, labels and sample limits as when the
+ * Prometheus scraped them itself on dock-prod, so the dashboards and alert rules are unchanged.
+ */
+
+// ── Output: Loki ────────────────────────────────────────────────────────────
+// Straight to the monitor VM: no Traefik, no DNS. Alloy keeps unsent lines in its WAL
+// (alloy_data) and retries while Loki is unreachable.
+loki.write "default" {
+  endpoint {
+    url = "http://10.10.10.12:3100/loki/api/v1/push"
+  }
+}
+
+// ── dock-prod host /var/log ─────────────────────────────────────────────────
+// Promtail job: dock-prod_system -> label job=dock-prod_varlogs, path /var/log/*log.
+local.file_match "varlogs" {
+  path_targets = [{
+    __address__ = "localhost",
+    __path__    = "/var/log/*log",
+    job         = "dock-prod_varlogs",
+    host        = "dock-prod",
+  }]
+}
+
+loki.source.file "varlogs" {
+  targets    = local.file_match.varlogs.targets
+  forward_to = [loki.write.default.receiver]
+}
+
+// ── UniFi gateway syslog (:1515/udp, published as 1542) ─────────────────────
+// The UXG Max sends its logs (firewall, IPS, DHCP, system) as BSD syslog (RFC 3164) over UDP.
+// UniFi: Settings -> CyberSecure / System -> Logging / SIEM: server 10.10.10.10, port 1542.
+// Replaces the old target wazuh.hughboi.cc (Wazuh was retired 2026-10-20). In Loki: {job="unifi"}.
+loki.source.syslog "unifi" {
+  listener {
+    address       = "0.0.0.0:1515"
+    protocol      = "udp"
+    syslog_format = "rfc3164"
+    labels        = {job = "unifi", host = "gateway"}
+  }
+  forward_to = [loki.process.unifi.receiver]
+}
+
+// Two gateway services log every few seconds and say nothing useful: earlyoom (memory
+// statistics) and mcad's "Changing LU inform interval". Dropped here so Loki keeps the rest.
+// Count of dropped lines: loki_process_dropped_lines_total{reason="unifi_noise"}.
+loki.process "unifi" {
+  stage.drop {
+    expression          = ".*earlyoom\\[\\d+\\]:.*"
+    drop_counter_reason = "unifi_noise"
+  }
+  stage.drop {
+    expression          = ".*mcad\\[\\d+\\]:.*inform interval.*"
+    drop_counter_reason = "unifi_noise"
+  }
+  forward_to = [loki.write.default.receiver]
+}
+
+// ── AdGuard query log (JSON) ────────────────────────────────────────────────
+// Port of the adguard-queries job: parse querylog.json, use AdGuard's own
+// timestamp, derive blocked from Result.IsFiltered, keep low-cardinality labels
+// (client, blocked, qtype). Raw JSON stays as the log body for `| json` in Grafana.
+local.file_match "adguard" {
+  path_targets = [{
+    __address__ = "localhost",
+    __path__    = "/adguard-querylog/querylog.json",
+    job         = "adguard-queries",
+    host        = "dock-prod",
+  }]
+}
+
+loki.source.file "adguard" {
+  targets    = local.file_match.adguard.targets
+  forward_to = [loki.process.adguard.receiver]
+}
+
+loki.process "adguard" {
+  // Extract fields from the JSON line.
+  stage.json {
+    expressions = {
+      timestamp   = "T",
+      query       = "QH",
+      qtype       = "QT",
+      client      = "IP",
+      upstream    = "Upstream",
+      cached      = "Cached",
+      elapsed     = "Elapsed",
+      is_filtered = "Result.IsFiltered",
+    }
+  }
+  // Use AdGuard's own RFC3339Nano timestamp.
+  stage.timestamp {
+    source = "timestamp"
+    format = "RFC3339Nano"
+  }
+  // Derive blocked=true/false from Result.IsFiltered.
+  stage.template {
+    source   = "blocked"
+    template = "{{ if eq .is_filtered \"true\" }}true{{ else }}false{{ end }}"
+  }
+  // Low-cardinality labels only (domain intentionally stays in the JSON body).
+  stage.labels {
+    values = {
+      client  = "",
+      blocked = "",
+      qtype   = "",
+    }
+  }
+  forward_to = [loki.write.default.receiver]
+}
+
+// ── Docker container logs (json-file) ───────────────────────────────────────
+// Replaced the Docker Loki logging driver (audit S-03; finished 2026-11-27, the plugin is gone).
+// Every service uses the json-file driver with `tag` and `labels` options, so Docker writes the container name
+// and the Compose labels into "attrs" on every log line; this block turns them into the labels the
+// plugin produced (container_name, compose_project, compose_service, host, source). Lines without
+// a tag (CI job containers, containers whose logs stay local on purpose) are dropped. BIND's query
+// log arrives this way from Athena's Alloy (container_name="bind9"); the old syslog receiver on
+// :1514 was unused and is removed. Reads log files only: no Docker socket.
+local.file_match "docker" {
+  path_targets = [{
+    __address__ = "localhost",
+    __path__    = "/var/lib/docker/containers/*/*-json.log",
+    job         = "docker",
+    host        = "dock-prod",
+  }]
+}
+
+loki.source.file "docker" {
+  targets    = local.file_match.docker.targets
+  forward_to = [loki.process.docker.receiver]
+}
+
+loki.process "docker" {
+  stage.json {
+    expressions = {
+      log    = "log",
+      stream = "stream",
+      time   = "time",
+      attrs  = "attrs",
+    }
+  }
+
+  stage.json {
+    source      = "attrs"
+    expressions = {
+      container_name  = "tag",
+      compose_project = "\"com.docker.compose.project\"",
+      compose_service = "\"com.docker.compose.service\"",
+    }
+  }
+
+  stage.timestamp {
+    source = "time"
+    format = "RFC3339Nano"
+  }
+
+  stage.labels {
+    values = {
+      container_name  = "",
+      compose_project = "",
+      compose_service = "",
+      source          = "stream",
+    }
+  }
+
+  stage.match {
+    selector            = "{job=\"docker\", container_name=\"\"}"
+    action              = "drop"
+    drop_counter_reason = "container_without_tag"
+  }
+
+  stage.label_drop {
+    values = ["filename"]
+  }
+
+  stage.output {
+    source = "log"
+  }
+  forward_to = [loki.write.default.receiver]
+}
+
+// ── Metrics → central Prometheus ─────────────────────────────────────────────
+// Alloy scrapes these like Prometheus did and remote-writes the samples, including each
+// target's "up" series, so up{job="cadvisor"} == 0 and the like still fire when an exporter
+// is down. If Alloy itself stops, the series stop arriving: LogShipperSilent (rules/logs.yaml).
+// sample_limit: the global 2000 of prometheus.yaml, or the job's own where it had one.
+prometheus.remote_write "central" {
+  endpoint {
+    url = "http://10.10.10.12:9090/api/v1/write"
+  }
+}
+
+// Traefik (entrypoint "metrics", not published; reached over the proxy network).
+// Router/service x status codes x histogram buckets is several thousand series.
+prometheus.scrape "traefik" {
+  job_name        = "traefik"
+  targets         = [{__address__ = "traefik:8082", instance = "dock-prod"}]
+  scrape_interval = "30s"
+  sample_limit    = 20000
+  forward_to      = [prometheus.remote_write.central.receiver]
+}
+
+// unbound_exporter sidecar (adguard stack, on the metrics network).
+prometheus.scrape "unbound" {
+  job_name        = "unbound"
+  targets         = [{__address__ = "unbound-exporter:9167"}]
+  scrape_interval = "60s"
+  sample_limit    = 2000
+  forward_to      = [prometheus.remote_write.central.receiver]
+}
+
+// Intel Arc A380 GPU, home-built exporter (./intel-gpu-exporter, in this stack).
+prometheus.scrape "intel_gpu" {
+  job_name        = "intel_gpu"
+  targets         = [{__address__ = "intel-gpu-exporter:8080"}]
+  scrape_interval = "15s"
+  sample_limit    = 2000
+  forward_to      = [prometheus.remote_write.central.receiver]
+}
+
+// Jellyfin playback/transcode stats (jellyfin stack's jellyfin-exporter, on the metrics network).
+prometheus.scrape "jellyfin" {
+  job_name        = "jellyfin"
+  targets         = [{__address__ = "jellyfin-exporter:8080"}]
+  scrape_interval = "15s"
+  sample_limit    = 2000
+  forward_to      = [prometheus.remote_write.central.receiver]
+}
+
+// Per-container CPU, memory, network and disk on dock-prod (dashboard "Docker containers",
+// rules/containers.yaml). ~66 containers x a few dozen metrics.
+prometheus.scrape "cadvisor" {
+  job_name        = "cadvisor"
+  targets         = [{__address__ = "cadvisor:8080", host = "dock-prod"}]
+  scrape_interval = "30s"
+  sample_limit    = 20000
+  forward_to      = [prometheus.remote_write.central.receiver]
+}
+
+// Alloy's own metrics (job "alloy", host="dock-prod"): whether logs are delivered or dropped
+// (rules/logs.yaml). The exporter's targets come with their own labels, job="integrations/self"
+// and the container's ID as instance, and a target's job label wins over job_name below. Both are
+// set here: without the first, nothing matched job="alloy" and LogShipperSilent fired for as long
+// as Prometheus was up while LogsDropped could never fire for this host (2026-12-07 to 12-11);
+// without the second, every redeploy starts a new set of series.
+prometheus.exporter.self "alloy" { }
+
+discovery.relabel "alloy" {
+  targets = prometheus.exporter.self.alloy.targets
+  rule {
+    target_label = "host"
+    replacement  = "dock-prod"
+  }
+  rule {
+    target_label = "job"
+    replacement  = "alloy"
+  }
+  rule {
+    target_label = "instance"
+    replacement  = "dock-prod"
+  }
+}
+
+prometheus.scrape "alloy" {
+  job_name        = "alloy"
+  targets         = discovery.relabel.alloy.output
+  scrape_interval = "30s"
+  sample_limit    = 2000
+  forward_to      = [prometheus.remote_write.central.receiver]
+}

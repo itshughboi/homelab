@@ -3,7 +3,7 @@
 Goal: `kubectl` can create PVCs that survive a worker dying, every volume is backed up nightly to
 TrueNAS, and you have **proved** a backup restores.
 
-> [!WARNING] **Backups are paused since 2026-11-30.** The nightly Longhorn job `backup-daily` is commented out in `platform/longhorn/recurring-jobs.yaml` and the etcd backup CronJob is suspended (chapter 12.9). Both had been failing since 2026-11-28, probably because the TrueNAS pool they write to is nearly full; they come back when the new 40 TB pool is in. Until then the only backup of the volumes is the daily PBS backup of the six Talos VMs (whole VMs, the Longhorn disks too: `proxmox/backup-jobs.json`, job `talos-nodes`). Sections 6.3 to 6.6 describe the setup as it runs when it is on.
+> [!NOTE] **Paused 2026-11-30 to 2026-12-08.** The backups failed because the nodes, since their move to VLAN 30, had no path to TrueNAS's storage network (not because the pool was full). Each node now has a second card on VLAN 40 (`net1`), and only Longhorn's pods may send to that network (`platform/network/storage-vlan-egress.yaml`). The daily PBS backup of the six Talos VMs (`proxmox/backup-jobs.json`, job `talos-nodes`) runs as a second copy.
 
 ## 6.1 How it fits together
 
@@ -11,10 +11,10 @@ TrueNAS, and you have **proved** a backup restores.
 pod ──► PVC (StorageClass "longhorn") ──► Longhorn volume (iSCSI block device on the pod's node)
                                              ├── replica on w1:/var/mnt/longhorn  (100 GB data disk)
                                              └── replica on w2:/var/mnt/longhorn  (2 replicas, spread over w1-w3)
-nightly 09:00 UTC ──► snapshot ──► backup (incremental) ──► NFS 10.10.40.5:/mnt/The Archive/talos  (paused)
+nightly 09:00 UTC ──► snapshot ──► backup (incremental) ──► NFS 10.10.40.5:/mnt/The Archive/talos  (over net1, VLAN 40)
 ```
 
-- Each worker has a **dedicated 100 GB data disk** (`scsi1`, made by Terraform, [chapter 2](02-Build-From-Code.md)) that Talos mounts at
+- Each worker has a **dedicated 100 GB data disk** (`scsi1`, made by OpenTofu, [chapter 2](02-Build-From-Code.md)) that Talos mounts at
   `/var/mnt/longhorn` (`UserVolumeConfig` in `talos/lab/patches/worker.yaml`). OS and data never share a disk.
 - **2 replicas** on three workers (one worker per Proxmox host): any one host can die without losing data (`defaultReplicaCount: 2` in the values).
 - The Talos image carries `iscsi-tools` and `util-linux-tools`: Longhorn presents volumes over iSCSI
@@ -107,7 +107,7 @@ Point Longhorn at it: the Helm value above, or by hand
 
 | Job | Task | When (UTC) | Keeps | Applies to |
 |---|---|---|---|---|
-| `backup-daily` (**paused**: commented out in the file since 2026-11-30) | Snapshot + incremental backup to the target | 09:00 daily (3 AM Denver) | 7 | Group `default` = every volume without its own job labels |
+| `backup-daily` | Snapshot + incremental backup to the target | 09:00 daily (3 AM Denver) | 7 | Group `default` = every volume without its own job labels |
 | `trim-weekly` | `fstrim` inside the volume | Sundays 10:00 | – | Groups `default` and `no-backup` (volumes not worth backing up: Prometheus) |
 
 The first run (2026-10-20) backed up all 42 attached volumes, 8.7 GiB in total, in under 9 minutes.

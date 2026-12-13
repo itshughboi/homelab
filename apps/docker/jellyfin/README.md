@@ -5,13 +5,15 @@
 
 Self-hosted media server. Streams Films, TV Shows, Music, and Concerts from the TrueNAS NFS mount, plus a concert collection on the Synology (SMB). No subscription, no tracking, no telemetry.
 
+By hand (first run, a fresh install): [MANUAL.md](MANUAL.md).
+
 ## Stack
 
 Two containers: `jellyfin`, which runs as `1000:1000` (hughboi), and `jellyfin-exporter`, a small home-built Prometheus exporter (`./jellyfin-exporter`, built on dock-prod) that polls Jellyfin's API with `JELLYFIN_API_KEY` from `.env.sops`.
 
 ## Network Layout
 
-- `proxy` network — Traefik handles external access; the exporter is also on `promgraftail`, where Prometheus scrapes it
+- `proxy` network — Traefik handles external access; the exporter is also on `metrics`, where dock-prod's Alloy scrapes it for the central Prometheus (`apps/docker/alloy-dock-prod`)
 - No database container — Jellyfin uses its own internal SQLite database stored in `/config`
 
 ## Volumes
@@ -46,13 +48,6 @@ devices:
 ## NFS Mount Setup
 
 The TrueNAS share `Jellyfin` is one NFS mount at `/mnt/truenas/jellyfin` (NFS v3). `/etc/fstab` on dock-prod is generated from `ansible/playbooks/docker/nfs-mounts/mounts.yaml`: change the mount there, merge, and run the `nfs-mounts` playbook, not by editing fstab by hand.
-
-## First Run
-
-1. Merge to `main`: deploy on merge runs Semaphore `sops-deploy` on dock-prod (it also builds the exporter image)
-2. Navigate to https://jellyfin.hughboi.cc
-3. Complete the setup wizard — add libraries pointing to `/Films`, `/TVShows`, `/Music`, `/Concerts`
-4. Let the initial scan complete (can take a while for large libraries)
 
 ## Upgrade Notes
 

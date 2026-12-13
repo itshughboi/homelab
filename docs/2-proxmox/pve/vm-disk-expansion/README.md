@@ -5,8 +5,8 @@ the new space. The second step is always needed: Proxmox can't change what's ins
 
 ## 1. Make the disk bigger
 
-- **Terraform-managed VM:** change `size` in its `.tf` file under `terraform/proxmox/`, then
-  `terraform apply` ([provisioning → Terraform](../../provisioning/README.md#terraform)).
+- **OpenTofu-managed VM** (every VM on pve-srv-1 except TrueNAS and PBS, and the Talos VMs): change the disk's `size` in its folder (`opentofu/vms`: `variables.tf` for the cloned VMs, `imported.tf` for Athena, dock-prod and tailscale-gateway), then
+  `tofu apply` ([provisioning → OpenTofu](../../provisioning/README.md#opentofu)).
 - **Any other VM:** *VM → Hardware → select the disk → Disk Action → Resize*, or on the node:
   ```sh
   qm disk resize <vmid> scsi0 +20G

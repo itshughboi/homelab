@@ -5,6 +5,8 @@
 
 Self-hosted YouTube archiver. Subscribe to channels, download videos (audio + video or audio-only), and browse them from a local media library. Replaces depending on YouTube's availability for content I want to keep.
 
+By hand (first run, a fresh install): [MANUAL.md](MANUAL.md).
+
 ## Stack
 
 | Container | Role |
@@ -37,16 +39,6 @@ Self-hosted YouTube archiver. Subscribe to channels, download videos (audio + vi
 | `TA_USERNAME` | Admin username |
 | `TA_PASSWORD` | Admin password |
 | `ES_PASSWORD` | Elasticsearch password |
-
-## First Run
-
-1. Secrets are in `.env.sops` (`scripts/sops-set.sh tube-archivist KEY` on Athena to change one)
-2. Merge to `main`: deploy on merge runs Semaphore `sops-deploy` on dock-prod (Elasticsearch takes 60+ seconds to become healthy)
-3. Navigate to https://yt.hughboi.cc
-4. Log in with `TA_USERNAME` and `TA_PASSWORD`
-5. Go to **Settings → Application** and configure download quality, thumbnails, etc.
-6. Set **Settings → Application → PO Token Provider URL** to `http://bgutil-provider:4416`
-7. Add channels to subscribe to under **Channels → Add**
 
 ## Upgrade Notes
 

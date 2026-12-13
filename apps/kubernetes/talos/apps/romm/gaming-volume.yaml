@@ -1,0 +1,37 @@
+# The "The Archive/Gaming" share (storage/truenas/nfs-shares.tsv) as a volume claim, for RomM,
+# its nightly database dump and the restore drill. Through a claim, not an inline nfs: volume in
+# each pod: the pods then use only volume types Pod Security's "restricted" level allows, so the
+# API server stops warning on every apply (docs/9-talos/16-Pod-Security.md). The share is the
+# same; only how the pods name it changed (2026-12-12).
+# Retain + Prune=false (components/keep-volumes): nothing on the share is ever deleted with these.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: romm-gaming
+spec:
+  capacity:
+    storage: 1Ti                 # a label only: NFS does not enforce it
+  accessModes:
+    - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:                      # bound to this claim only
+    namespace: romm
+    name: romm-gaming
+  nfs:
+    server: 10.10.40.5           # TrueNAS on the storage VLAN, through the nodes' net1 (talos/lab/nodes)
+    path: /mnt/The Archive/Gaming
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: romm-gaming
+  namespace: romm
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: ""
+  volumeName: romm-gaming
+  resources:
+    requests:
+      storage: 1Ti

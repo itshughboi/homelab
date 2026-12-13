@@ -5,6 +5,8 @@
 
 AI-powered bookmarking app. Save links, it screenshots the page, archives the content, extracts text, and uses an LLM to auto-tag and summarize. Search across everything later.
 
+By hand (first run, a fresh install): [MANUAL.md](MANUAL.md).
+
 ## Stack
 
 Three containers:
@@ -45,13 +47,6 @@ showed the same two volumes, unchanged, after). No manual SSH needed for the dep
 | `MEILI_MASTER_KEY` | Meilisearch master key — generate with `openssl rand -base64 32` |
 | `OPENAI_API_KEY` | Optional — enables AI tagging and summarization |
 | `OPENAI_BASE_URL` | Override to point at a local Ollama or other OpenAI-compatible endpoint |
-
-## First Run
-
-1. Put `NEXTAUTH_SECRET`, `NEXTAUTH_URL`, `MEILI_MASTER_KEY` and the `OAUTH_*` variables in `.env.sops` (`scripts/sops-new.sh hoarder KEY...` for a new file, `scripts/sops-set.sh` on Athena to change one; `.env.example` lists them)
-2. Optionally add `OPENAI_API_KEY` for AI features (not set in `.env.sops` today)
-3. Merge to `main`: deploy on merge runs Semaphore `sops-deploy` on dock-prod
-4. Navigate to https://hoarder.hughboi.cc and sign in with Pocket ID
 
 ## Using a Local LLM (Ollama)
 
@@ -94,14 +89,6 @@ Set `INFERENCE_TEXT_MODEL` and `INFERENCE_IMAGE_MODEL` to the Ollama model names
   If `sqlite3` isn't installed on the host, `sudo apt install sqlite3` (Ubuntu) first. This same
   copy-out-then-query pattern works for any SQLite-backed container, not just this one.
 
-## Hoarder → Karakeep (2026-10-21)
-
-Hoarder was renamed Karakeep upstream; `hoarder-app/hoarder` stopped at 0.32.0. The container is now
-`ghcr.io/karakeep-app/karakeep:0.33.2` with the same data volume and env vars; Karakeep migrates the
-database on first start, one way. Rollback = restore the backup taken just before, then go back to
-`hoarder-app/hoarder:0.32.0`:
-
-```sh
 # on dock-prod, with the stack stopped (docker compose -p hoarder stop)
 cd /tmp && tar -xzf /home/hughboi/backups/hoarder/hoarder-data-pre-karakeep-<time>.tar.gz
 V=$(docker volume inspect hoarder_data --format '{{.Mountpoint}}')
@@ -111,3 +98,5 @@ sudo tar -C "$V" -xf rest.tar && sudo cp db.db "$V/db.db" && sudo rm -f "$V"/db.
 The folder, project and volume names stay `hoarder` so nothing else moves. Upstream now ships its own
 Chrome image (`alpine-chrome` is no longer fetchable for new pulls); the pinned one here still works.
 Swap it when it next needs changing.
+
+The app is Karakeep (`ghcr.io/karakeep-app/karakeep`); the folder, Compose project and volume keep the name `hoarder`, so nothing else had to move ([history](../../../docs/history/2026-10-21-hoarder-to-karakeep.md)).

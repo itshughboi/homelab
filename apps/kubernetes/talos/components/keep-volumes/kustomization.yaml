@@ -1,0 +1,21 @@
+# Kustomize component: Argo CD never prunes this app's volume claims (Audit-2026-12-09 R-22).
+# Without it, a claim that disappears from the app's files (a renamed pvc.yaml, a resource line
+# dropped from kustomization.yaml) is deleted by the automatic prune, and Longhorn's default
+# reclaim policy then deletes the volume with the data. With it, Argo CD only marks the claim as
+# out of sync; deleting one is done by hand (kubectl -n <app> delete pvc <name>).
+# Removing a whole app folder is already safe: the ApplicationSet preserves resources on deletion.
+# Use it from an app's kustomization.yaml:
+#   components:
+#     - ../../components/keep-volumes
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      kind: PersistentVolumeClaim
+    patch: |-
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: any
+        annotations:
+          argocd.argoproj.io/sync-options: Prune=false

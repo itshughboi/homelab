@@ -1,0 +1,79 @@
+# The alerting pipeline itself. The Watchdog (watchdog.yaml) proves Alertmanager can reach
+# healthchecks.io; these catch the rest of what could break silently: a rule file that fails to
+# load or evaluate, alerts that can't reach an Alertmanager, notifications that ntfy or Discord
+# refuse, and the stack's own parts going down (Audit-2026-12 O-02).
+# Prometheus's own metrics come from its self-scrape (job "prometheus", prometheus.yaml).
+groups:
+  - name: meta
+    rules:
+      - alert: PrometheusRuleEvaluationFailing
+        expr: increase(prometheus_rule_evaluation_failures_total{job="prometheus"}[15m]) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Prometheus: rule group {{ $labels.rule_group }} fails to evaluate'
+          description: 'Alerts in that group may not fire. The error: http://10.10.10.12:9090/rules (or Grafana → Alerting).'
+      - alert: PrometheusConfigReloadFailed
+        expr: prometheus_config_last_reload_successful{job="prometheus"} == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Prometheus is running an old configuration: the last reload failed'
+          description: 'A change to prometheus.yaml or a rule file did not load. On the monitor VM: docker logs prometheus.'
+      - alert: PrometheusCannotReachAlertmanager
+        expr: rate(prometheus_notifications_errors_total{job="prometheus"}[10m]) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Prometheus fails to send alerts to {{ $labels.alertmanager }}'
+          description: 'With the other Alertmanager up, alerts still arrive; with both failing, nothing does (the Watchdog notices that).'
+      - alert: AlertmanagerNotificationsFailing
+        expr: increase(alertmanager_notifications_failed_total{job="alertmanager"}[15m]) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Alertmanager fails to deliver to {{ $labels.integration }}'
+          description: 'Alerts for that receiver are being lost (ntfy down, a Discord webhook rejected, ...). On the monitor VM: docker logs alertmanager.'
+      # Every scrape job that has no alert of its own elsewhere (hosts, containers, alloy, pve and the
+      # three below have). Without this a target could be down for as long as nobody looked: the UniFi
+      # poller was, for a day, after its scrape went over its sample limit (2026-12-10). cluster="":
+      # only what this Prometheus scrapes or dock-prod pushes; the Talos cluster watches its own.
+      - alert: ScrapeTargetDown
+        expr: up{cluster="", job!~"node|talos-nodes|cadvisor|alloy|pve|alertmanager|loki|blackbox"} == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.job }} ({{ $labels.instance }}) cannot be scraped'
+          description: 'Prometheus gets nothing from this target: it is down, unreachable, or its scrape is rejected (see ScrapeOverSampleLimit). http://10.10.10.12:9090/targets shows the error.'
+      - alert: ScrapeOverSampleLimit
+        expr: increase(prometheus_target_scrapes_exceeded_sample_limit_total[15m]) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'A scrape target serves more series than its sample_limit allows'
+          description: 'Prometheus throws such a scrape away whole, so the target looks down. http://10.10.10.12:9090/targets names it; raise sample_limit for that job in prometheus.yaml or drop what is not needed.'
+      - alert: MonitoringComponentDown
+        expr: up{job=~"alertmanager|loki|blackbox"} == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Monitoring: {{ $labels.job }} does not answer'
+          description: 'alertmanager: alerts are not routed by the central one; loki: logs are not stored; blackbox: no uptime checks run.'
+      - alert: PrometheusTSDBProblems
+        expr: |
+          increase(prometheus_tsdb_compactions_failed_total{job="prometheus"}[3h]) > 0
+            or increase(prometheus_tsdb_head_truncations_failed_total{job="prometheus"}[3h]) > 0
+            or increase(prometheus_tsdb_wal_corruptions_total{job="prometheus"}[3h]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Prometheus storage errors (compaction, truncation or WAL)'
+          description: 'Usually a full or failing disk: df -h /home/hughboi/data on the monitor VM.'

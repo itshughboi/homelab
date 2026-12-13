@@ -1,7 +1,7 @@
 # Renovate: updates that propose (and mostly merge) themselves
 
 Live since 2026-10-22. Every version in this repo is pinned (images, Helm charts, Talos, Cilium,
-Terraform providers, CI actions, Ansible collections). Renovate notices newer versions and opens a PR
+OpenTofu providers, CI actions, Ansible collections). Renovate notices newer versions and opens a PR
 per update; the safe ones merge themselves once CI is green, and the merge deploys them (Docker:
 deploy-on-merge, Talos: Argo CD). You only see what needs a human.
 
@@ -31,7 +31,7 @@ would do).
 | Core infrastructure (BIND, Gitea and its runner, Longhorn, Argo CD, Cilium, Traefik) | always a PR, even for a patch, label `core-infra` |
 | Critical apps: Vaultwarden, Pocket ID, AdGuard, Unbound, Semaphore, restic, ntfy, UniFi, Immich, Paperless, Home Assistant | always a PR, even for a patch, label `needs-approval` (the label comes from `.gitea/labels.tsv`, created with `scripts/gitea-labels.sh --apply`; since 2026-12-01, after a Vaultwarden patch merged and deployed itself) |
 | Databases and search indexes (Postgres, MySQL, MariaDB, Mongo, Redis, Valkey, Meilisearch, Elasticsearch, InfluxDB) | always a PR |
-| Terraform providers | PR (state schema changes) |
+| OpenTofu providers | PR (state schema changes) |
 | Monitoring stack | grouped into one PR |
 | Immich server + machine learning | grouped (they must match) |
 

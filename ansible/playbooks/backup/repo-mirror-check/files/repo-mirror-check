@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# repo-mirror-check: is the private GitHub copy of this repo current, and still private?
+# Installed with a timer on Athena by ansible/playbooks/backup/repo-mirror-check; runs as hughboi.
+# Reports like a backup (backup-report repo-mirror): a mirror that stops, or a repo that turns
+# public, is a critical alert and an urgent ntfy. The mirror stopped once for four months
+# (2026-08-12, issue #175) and nothing said so.
+#
+# Three checks:
+#   1. Without any login, GitHub must answer "not found" for the repo. An answer means it is public:
+#      the full history has the firewall rules, the audits and every encrypted secret.
+#   2. GitHub's main is Gitea's main (read with a read-only deploy key that only exists on Athena).
+#   3. If GitHub is behind, that is fine for GRACE seconds after the newest commit (Gitea pushes on
+#      a timer as well as on push); longer, or anything that is not simply "behind", fails.
+set -uo pipefail
+REPO_DIR=${REPO_DIR:-/home/hughboi/homelab}
+GITHUB_REPO=${GITHUB_REPO:-itshughboi/homelab-mirror}
+GITHUB_REMOTE=${GITHUB_REMOTE:-github-mirror:$GITHUB_REPO.git}
+GITHUB_API=${GITHUB_API:-https://api.github.com}
+GRACE=${GRACE:-36000}        # 10 hours
+MAX_AGE=${MAX_AGE:-93600}    # runs every 6 hours; stale after 26
+REPORT=${REPORT:-backup-report}
+
+fail() { echo "FAIL: $1"; "$REPORT" repo-mirror fail "$MAX_AGE" "$1"; exit 1; }
+
+code=000
+for _ in 1 2 3; do
+  code=$(curl -s -m 20 -o /dev/null -w '%{http_code}' "$GITHUB_API/repos/$GITHUB_REPO") || true
+  [[ $code == 404 || $code == 200 ]] && break
+  sleep 20
+done
+case $code in
+  404) ;;
+  200) fail "github.com/$GITHUB_REPO is PUBLIC: make it private now (Settings, Danger Zone)" ;;
+  *) fail "could not check whether github.com/$GITHUB_REPO is private (HTTP $code)" ;;
+esac
+
+gitea=$(git -C "$REPO_DIR" ls-remote origin refs/heads/main 2>/dev/null | cut -f1)
+[[ -n $gitea ]] || fail "cannot read main from Gitea (origin of $REPO_DIR)"
+github=$(git ls-remote "$GITHUB_REMOTE" refs/heads/main 2>/dev/null | cut -f1)
+[[ -n $github ]] || fail "cannot read main from GitHub: deploy key removed, or the repo renamed or deleted?"
+
+if [[ $gitea == "$github" ]]; then
+  echo "ok: GitHub and Gitea are both at ${gitea:0:7}; the repo is private"
+  "$REPORT" repo-mirror ok "$MAX_AGE"
+  exit 0
+fi
+
+git -C "$REPO_DIR" fetch -q origin main 2>/dev/null || fail "cannot fetch main from Gitea"
+age=$(( $(date +%s) - $(git -C "$REPO_DIR" log -1 --format=%ct FETCH_HEAD) ))
+if git -C "$REPO_DIR" merge-base --is-ancestor "$github" FETCH_HEAD 2>/dev/null && (( age < GRACE )); then
+  echo "ok: GitHub is behind (${github:0:7}, Gitea ${gitea:0:7}), newest commit is $((age / 60)) minutes old; the repo is private"
+  "$REPORT" repo-mirror ok "$MAX_AGE"
+  exit 0
+fi
+fail "GitHub is at ${github:0:7}, Gitea at ${gitea:0:7}: the push mirror is not syncing (Gitea: repo, Settings, Mirror Settings; token: scripts/github-mirror-token.sh --list)"

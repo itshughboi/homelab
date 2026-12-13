@@ -26,7 +26,7 @@
   },
   {
     "name": "audit-listening-ports",
-    "description": "Monthly (scheduled.yaml): every port listening beyond localhost, across all hosts.",
+    "description": "Monthly (scheduled-jobs.tsv): every port listening beyond localhost, across all hosts.",
     "playbook": "ansible/playbooks/ubuntu/audit-listening-ports/main.yaml",
     "inventory": "homelab",
     "repository": "homelab",
@@ -38,7 +38,7 @@
   },
   {
     "name": "audit-users",
-    "description": "Monthly (scheduled.yaml): user and privilege audit across all hosts.",
+    "description": "Monthly (scheduled-jobs.tsv): user and privilege audit across all hosts.",
     "playbook": "ansible/playbooks/ubuntu/audit-users/main.yaml",
     "inventory": "homelab",
     "repository": "homelab",
@@ -65,7 +65,7 @@
   },
   {
     "name": "check-ssh-config",
-    "description": "Monthly (scheduled.yaml): SSH configuration audit across all hosts.",
+    "description": "Monthly (scheduled-jobs.tsv): SSH configuration audit across all hosts.",
     "playbook": "ansible/playbooks/ubuntu/check-ssh-config/main.yaml",
     "inventory": "homelab",
     "repository": "homelab",
@@ -77,7 +77,7 @@
   },
   {
     "name": "disk-health",
-    "description": "Weekly (scheduled.yaml): SMART health of the physical disks; ntfy if one is failing. Limited to the Proxmox hosts: a VM has no real disks to read.",
+    "description": "Weekly (scheduled-jobs.tsv): SMART health of the physical disks; ntfy if one is failing. Limited to the Proxmox hosts: a VM has no real disks to read.",
     "playbook": "ansible/playbooks/ubuntu/disk-health/main.yaml",
     "inventory": "homelab",
     "repository": "homelab",
@@ -91,7 +91,7 @@
   },
   {
     "name": "docker-image-prune",
-    "description": "Weekly (scheduled.yaml): remove unused Docker images on dock-prod. The CI runner VM has its own cleanup timer (ci-cleanup).",
+    "description": "Weekly (scheduled-jobs.tsv): remove unused Docker images on dock-prod. The CI runner VM has its own cleanup timer (ci-cleanup).",
     "playbook": "ansible/playbooks/docker/image-prune/main.yaml",
     "inventory": "homelab",
     "repository": "homelab",
@@ -105,7 +105,7 @@
   },
   {
     "name": "host-inventory",
-    "description": "Monthly (scheduled.yaml): snapshot of every host (OS, kernel, CPU, RAM, disks, addresses). Read-only.",
+    "description": "Monthly (scheduled-jobs.tsv): snapshot of every host (OS, kernel, CPU, RAM, disks, addresses). Read-only.",
     "playbook": "ansible/playbooks/ubuntu/host-inventory/main.yaml",
     "inventory": "homelab",
     "repository": "homelab",
@@ -117,7 +117,7 @@
   },
   {
     "name": "lynis-scan",
-    "description": "Monthly (scheduled.yaml): Lynis hardening audit with a score per host. Read-only.",
+    "description": "Monthly (scheduled-jobs.tsv): Lynis hardening audit with a score per host. Read-only.",
     "playbook": "ansible/playbooks/ubuntu/lynis-scan/main.yaml",
     "inventory": "homelab",
     "repository": "homelab",
@@ -129,7 +129,7 @@
   },
   {
     "name": "postgres-maintenance",
-    "description": "Monthly (scheduled.yaml): VACUUM ANALYZE in every Postgres container on the Docker hosts.",
+    "description": "Monthly (scheduled-jobs.tsv): VACUUM ANALYZE in every Postgres container on the Docker hosts.",
     "playbook": "ansible/playbooks/docker/postgres-maintenance/main.yaml",
     "inventory": "homelab",
     "repository": "homelab",
@@ -141,7 +141,7 @@
   },
   {
     "name": "snapshot-prune",
-    "description": "Weekly (scheduled.yaml): deletes old pre-maintenance VM snapshots (ansible-*) on the Proxmox hosts.",
+    "description": "Weekly (scheduled-jobs.tsv): deletes old pre-maintenance VM snapshots (ansible-*) on the Proxmox hosts.",
     "playbook": "ansible/playbooks/proxmox/snapshot-prune/main.yaml",
     "inventory": "homelab",
     "repository": "homelab",
@@ -176,7 +176,7 @@
   },
   {
     "name": "ssh-baseline",
-    "description": "Weekly (scheduled.yaml): re-applies the SSH settings (keys only) on every Linux host, so a host that drifted is put back.",
+    "description": "Weekly (scheduled-jobs.tsv): re-applies the SSH settings (keys only) on every Linux host, so a host that drifted is put back.",
     "playbook": "ansible/playbooks/ubuntu/ssh-baseline/main.yaml",
     "inventory": "homelab",
     "repository": "homelab",
@@ -252,7 +252,7 @@
   },
   {
     "name": "vm-inventory",
-    "description": "Monthly (scheduled.yaml): every VM on the Proxmox hosts with its size and state. Read-only.",
+    "description": "Monthly (scheduled-jobs.tsv): every VM on the Proxmox hosts with its size and state. Read-only.",
     "playbook": "ansible/playbooks/proxmox/vm-inventory/main.yaml",
     "inventory": "homelab",
     "repository": "homelab",
@@ -300,7 +300,7 @@
   },
   {
     "name": "proxmox-sso",
-    "description": "Pocket ID login on both Proxmox installations: OIDC client, realm (new secret only when needed, on both), users and roles. API key from SOPS. Quarterly with rotate=true (scheduled.yaml): secret rotation.",
+    "description": "Pocket ID login on both Proxmox installations: OIDC client, realm (new secret only when needed, on both), users and roles. API key from SOPS. Quarterly with rotate=true (scheduled-jobs.tsv): secret rotation.",
     "playbook": "ansible/playbooks/proxmox/sso/main.yaml",
     "inventory": "homelab",
     "repository": "homelab",
@@ -318,7 +318,7 @@
   },
   {
     "name": "proxmox-pbs-storage",
-    "description": "Each Proxmox installation's own backup-only PBS login and its storage \"pbs\" (a new token only where needed, or rotate=true). Quarterly with rotate=true (scheduled.yaml): secret rotation.",
+    "description": "Each Proxmox installation's own backup-only PBS login and its storage \"pbs\" (a new token only where needed, or rotate=true). Quarterly with rotate=true (scheduled-jobs.tsv): secret rotation.",
     "playbook": "ansible/playbooks/proxmox/pbs-storage/main.yaml",
     "inventory": "homelab",
     "repository": "homelab",
@@ -360,7 +360,7 @@
   },
   {
     "name": "pbs-sso",
-    "description": "Pocket ID login on PBS: OIDC client, realm Pocket (new secret only when it is missing, or rotate=true), the admin user. API key from SOPS. Quarterly with rotate=true (scheduled.yaml): secret rotation.",
+    "description": "Pocket ID login on PBS: OIDC client, realm Pocket (new secret only when it is missing, or rotate=true), the admin user. API key from SOPS. Quarterly with rotate=true (scheduled-jobs.tsv): secret rotation.",
     "playbook": "ansible/playbooks/backup/pbs-sso/main.yaml",
     "inventory": "homelab",
     "repository": "homelab",
@@ -411,6 +411,817 @@
       "runner"
     ],
     "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "opentofu-plan",
+    "description": "Plan one opentofu/ folder from main, on Athena, with the read-only Proxmox token: what an apply would change. Changes nothing.",
+    "playbook": "ansible/playbooks/ubuntu/opentofu-run/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [
+      "athena"
+    ],
+    "allow_override_limit": false,
+    "survey_vars": [
+      {
+        "name": "folder",
+        "required": true,
+        "description": "bootstrap, vms, talos or pbs"
+      }
+    ]
+  },
+  {
+    "name": "opentofu-apply",
+    "description": "Plan and apply one opentofu/ folder from main, on Athena. Read the plan first (opentofu-plan or the PR). Refuses a plan that destroys or replaces anything unless allow_destroy=true. Not bootstrap (from the Mac).",
+    "playbook": "ansible/playbooks/ubuntu/opentofu-run/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [
+      "--extra-vars",
+      "tofu_action=apply"
+    ],
+    "limit": [
+      "athena"
+    ],
+    "allow_override_limit": false,
+    "survey_vars": [
+      {
+        "name": "folder",
+        "required": true,
+        "description": "vms, talos or pbs"
+      },
+      {
+        "name": "allow_destroy",
+        "required": false,
+        "description": "true to allow a plan that destroys or replaces something"
+      }
+    ]
+  },
+  {
+    "name": "host-backups",
+    "description": "Athena dumps and Proxmox host config, age-encrypted, pushed to dock-prod for restic (installs the timers).",
+    "playbook": "ansible/playbooks/backup/host-backups/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "pbs-freshness",
+    "description": "Hourly metrics of the newest PBS snapshot per VM (installs the timer).",
+    "playbook": "ansible/playbooks/backup/pbs-freshness/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "pbs-restore-drill",
+    "description": "Weekly restore drill of Athena's newest PBS backup to scratch VM 9900 (installs the timer; runs it once unless run_now=false).",
+    "playbook": "ansible/playbooks/backup/pbs-restore-drill/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": [
+      {
+        "name": "run_now",
+        "required": false,
+        "description": "false: install the timer without running a drill now"
+      }
+    ]
+  },
+  {
+    "name": "repo-mirror-check",
+    "description": "Installs the six-hourly check that the private GitHub copy of this repo is current and still private, and runs it once. First run prints a deploy key to add in GitHub.",
+    "playbook": "ansible/playbooks/backup/repo-mirror-check/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [
+      "athena"
+    ],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "ci-cleanup",
+    "description": "Weekly Docker cleanup on the runner VM (installs the timer).",
+    "playbook": "ansible/playbooks/docker/ci-cleanup/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "compose-health",
+    "description": "Report: health of every Docker Compose service.",
+    "playbook": "ansible/playbooks/docker/compose-health/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "daemon-config",
+    "description": "Docker daemon defaults and journald size, one host at a time; no container restarts.",
+    "playbook": "ansible/playbooks/docker/daemon-config/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "db-dumps",
+    "description": "dock-prod nightly database dumps before restic: the script and timer, then one run now.",
+    "playbook": "ansible/playbooks/docker/db-dumps/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [
+      "dock-prod"
+    ],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "image-audit",
+    "description": "Report: containers on :latest, untagged or very old images.",
+    "playbook": "ansible/playbooks/docker/image-audit/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "host-settings",
+    "description": "dock-prod host settings the containers depend on (Arc GPU, sysctl, resolved). A changed modprobe file needs a reboot; no reboot here.",
+    "playbook": "ansible/playbooks/docker/host-settings/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [
+      "dock-prod"
+    ],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "install-docker",
+    "description": "Docker Engine on a host named in my_hosts.",
+    "playbook": "ansible/playbooks/docker/install-docker.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": [
+      {
+        "name": "my_hosts",
+        "required": true,
+        "description": "Host or group from the inventory (hosts.ini)"
+      }
+    ]
+  },
+  {
+    "name": "nfs-mounts",
+    "description": "The Docker hosts' NFS mounts from mounts.yaml: fstab block, mounts what is missing, unmounts what is retired, reports the rest.",
+    "playbook": "ansible/playbooks/docker/nfs-mounts/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "pocket-id-backup",
+    "description": "Pocket ID snapshots dock-prod -> Athena every 15 min, daily check and test restore (installs the timers).",
+    "playbook": "ansible/playbooks/docker/pocket-id-backup/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "repo-checkout",
+    "description": "~hughboi/homelab with a read-only deploy key on the hosts that have repo_checkout_managed.",
+    "playbook": "ansible/playbooks/docker/repo-checkout/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "published-ports-firewall",
+    "description": "Who may reach ports containers publish (DOCKER-USER chain) on hosts with published_ports_allow.",
+    "playbook": "ansible/playbooks/docker/published-ports-firewall/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "repo-sync",
+    "description": "Keeps ~/homelab on the Docker hosts fast-forwarded to main (installs the timer).",
+    "playbook": "ansible/playbooks/docker/repo-sync/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "synology-mount",
+    "description": "The Synology jellyfin share on dock-prod.",
+    "playbook": "ansible/playbooks/docker/synology-mount/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [
+      "dock-prod"
+    ],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "net-arp-table",
+    "description": "Report: ARP / neighbour tables.",
+    "playbook": "ansible/playbooks/network-tests/arp-table/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "net-bandwidth",
+    "description": "Report: iperf3 bandwidth between iperf_server and iperf_clients.",
+    "playbook": "ansible/playbooks/network-tests/bandwidth/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "net-connectivity-matrix",
+    "description": "Report: full-mesh connectivity.",
+    "playbook": "ansible/playbooks/network-tests/connectivity-matrix/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "net-interface-stats",
+    "description": "Report: NIC interface statistics.",
+    "playbook": "ansible/playbooks/network-tests/interface-stats/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "net-latency-jitter",
+    "description": "Report: latency, jitter and packet loss.",
+    "playbook": "ansible/playbooks/network-tests/latency-jitter/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "net-mtu-discovery",
+    "description": "Report: path MTU discovery.",
+    "playbook": "ansible/playbooks/network-tests/mtu-discovery/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "net-port-scan",
+    "description": "Report: port reachability (nmap).",
+    "playbook": "ansible/playbooks/network-tests/port-scan/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "net-traceroute",
+    "description": "Report: traceroute paths with per-hop RTT.",
+    "playbook": "ansible/playbooks/network-tests/traceroute/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "proxmox-thermal",
+    "description": "CPU boost off where listed, drivetemp module; ends with a temperature report.",
+    "playbook": "ansible/playbooks/proxmox/thermal/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "proxmox-no-nag",
+    "description": "No subscription pop-up at login; an apt hook re-patches after updates.",
+    "playbook": "ansible/playbooks/proxmox/no-nag/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "proxmox-repos",
+    "description": "DISRUPTIVE: no-subscription repos and full upgrade on the Proxmox host named in the run's limit (fails without one). Reboots only with pve_reboot=true, never pve-srv-1 by accident.",
+    "playbook": "ansible/playbooks/proxmox/repos/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": [
+      {
+        "name": "pve_upgrade",
+        "required": false,
+        "description": "false: skip apt full-upgrade"
+      },
+      {
+        "name": "pve_reboot",
+        "required": false,
+        "description": "true: reboot when done"
+      }
+    ]
+  },
+  {
+    "name": "proxmox-node-exporter",
+    "description": "Prometheus node exporter on the Proxmox hosts.",
+    "playbook": "ansible/playbooks/proxmox/node-exporter/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "proxmox-tailscale",
+    "description": "Tailscale on the Proxmox hosts (break-glass access). ts_retag=true needs a limit: it logs that host out first.",
+    "playbook": "ansible/playbooks/proxmox/tailscale/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": [
+      {
+        "name": "ts_retag",
+        "required": false,
+        "description": "true: re-tag a host joined by hand"
+      }
+    ]
+  },
+  {
+    "name": "proxmox-snapshot-all-vms",
+    "description": "DISRUPTIVE: snapshot every running VM on all Proxmox nodes.",
+    "playbook": "ansible/playbooks/proxmox/snapshot-all-vms/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "proxmox-storage-report",
+    "description": "Report: Proxmox storage pool usage.",
+    "playbook": "ansible/playbooks/proxmox/storage-report/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "proxmox-vm-startup-order",
+    "description": "VM start/shutdown order and delays from host_vars pve_vm_startup.",
+    "playbook": "ansible/playbooks/proxmox/vm-startup-order/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "backup-report-helper",
+    "description": "The backup-report helper every backup job calls (metrics + ntfy on failure).",
+    "playbook": "ansible/playbooks/ubuntu/backup-report/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "config-drift",
+    "description": "Hourly drift check on Athena (UniFi, Tailscale, DNS, Proxmox and PBS jobs vs git) and its read-only keys.",
+    "playbook": "ansible/playbooks/ubuntu/config-drift/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "core-install",
+    "description": "Base packages on the Docker hosts.",
+    "playbook": "ansible/playbooks/ubuntu/core-install/install.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "disk-usage-report",
+    "description": "Report: disk usage of every host, one ntfy message.",
+    "playbook": "ansible/playbooks/ubuntu/disk-usage-report/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "dns-client",
+    "description": "Servers resolve through BIND9 (10.10.10.8) only.",
+    "playbook": "ansible/playbooks/ubuntu/dns-client/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "drift-report",
+    "description": "Report: what on a host was configured outside packages (saved on Athena in /tmp/drift-report).",
+    "playbook": "ansible/playbooks/ubuntu/drift-report/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "journal-cleanup",
+    "description": "systemd journal cleanup.",
+    "playbook": "ansible/playbooks/ubuntu/journal-cleanup/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "scheduled-jobs",
+    "description": "The weekly, monthly and quarterly timers on Athena that start the templates in ansible/semaphore/scheduled-jobs.tsv (merge-watch's token, never in CI). Run again after changing a time.",
+    "playbook": "ansible/playbooks/ubuntu/scheduled-jobs/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "merge-watch",
+    "description": "The merge-watch timer on Athena: deploys and applies what was merged once CI is green (live; merge_watch_live=false for plan only).",
+    "playbook": "ansible/playbooks/ubuntu/merge-watch/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": [
+      {
+        "name": "merge_watch_live",
+        "required": false,
+        "description": "true: deploy and apply for real"
+      }
+    ]
+  },
+  {
+    "name": "nfs-health",
+    "description": "Report: NFS mount health on every host. remount=true also re-mounts what failed (containers on that mount need a restart after).",
+    "playbook": "ansible/playbooks/ubuntu/nfs-health/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": [
+      {
+        "name": "remount",
+        "required": false,
+        "description": "true: lazily unmount and re-mount the mounts that failed"
+      }
+    ]
+  },
+  {
+    "name": "opentofu-install",
+    "description": "OpenTofu and jq on Athena from OpenTofu's apt repository.",
+    "playbook": "ansible/playbooks/ubuntu/opentofu/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "reboot-machine",
+    "description": "DISRUPTIVE: reboot the host(s) in my_hosts, one at a time.",
+    "playbook": "ansible/playbooks/ubuntu/reboot-machine.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": [
+      {
+        "name": "my_hosts",
+        "required": true,
+        "description": "Host or group from the inventory (hosts.ini)"
+      }
+    ]
+  },
+  {
+    "name": "reboot-machine-check",
+    "description": "Reboot the host(s) in my_hosts if a reboot is pending.",
+    "playbook": "ansible/playbooks/ubuntu/reboot-machine-check.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": [
+      {
+        "name": "my_hosts",
+        "required": true,
+        "description": "Host or group from the inventory (hosts.ini)"
+      }
+    ]
+  },
+  {
+    "name": "setup-monitor",
+    "description": "The monitoring VM before its services (vm-base, repo-checkout, repo-sync). Re-runs work here; the first run after a rebuild is from the Mac (registering the new deploy key needs a Gitea token).",
+    "playbook": "ansible/playbooks/ubuntu/setup-monitor/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [
+      "monitor"
+    ],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "setup-runner",
+    "description": "The runner VM before its runner (vm-base, ci-cleanup); after opentofu-apply, also a rebuild.",
+    "playbook": "ansible/playbooks/ubuntu/setup-runner/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [
+      "runner"
+    ],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "setup-unifi",
+    "description": "The UniFi controller VM: vm-base without Docker, Podman, then Ubiquiti's UniFi OS Server installer (pinned and checksummed). After opentofu-apply, also a rebuild. Does nothing to a server that is already installed.",
+    "playbook": "ansible/playbooks/ubuntu/setup-unifi/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [
+      "unifi"
+    ],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "log-shipper",
+    "description": "Alloy as a native service on the VMs without an Alloy container (runner, unifi): their journal to Loki, Alloy's metrics to Prometheus. Run again after a new alloy_version or a config change.",
+    "playbook": "ansible/playbooks/ubuntu/log-shipper/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "unifi-poller",
+    "description": "unpoller on the unifi VM: UniFi numbers as Prometheus metrics (pinned binary, systemd unit, password from SOPS). Run again after a new version or password.",
+    "playbook": "ansible/playbooks/ubuntu/unifi-poller/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "ssl-cert-expiry",
+    "description": "Report: TLS certificate expiry of the HTTPS endpoints.",
+    "playbook": "ansible/playbooks/ubuntu/ssl-cert-expiry/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "tailscale-gateway",
+    "description": "The Tailscale subnet router: install, forwarding, routes from devices.tsv.",
+    "playbook": "ansible/playbooks/ubuntu/tailscale-gateway/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "time-sync-check",
+    "description": "Report: NTP time sync on every host.",
+    "playbook": "ansible/playbooks/ubuntu/time-sync-check/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "ubuntu-update",
+    "description": "DISRUPTIVE: apt dist-upgrade on the Ubuntu VMs named in the run's limit, one at a time, reboot when needed. Fails without a limit. Never Proxmox or PBS; Athena is upgraded but not rebooted from here.",
+    "playbook": "ansible/playbooks/ubuntu/update/update.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "vm-fwupd-off",
+    "description": "Firmware updates (fwupd) off on the Ubuntu VMs.",
+    "playbook": "ansible/playbooks/ubuntu/vm-fwupd-off/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "vaultwarden-backup",
+    "description": "The daily Vaultwarden backup timer on dock-prod (copy, age-encrypt, test-restore), then one run.",
+    "playbook": "ansible/playbooks/vaultwarden/backup.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "vaultwarden-db-vacuum",
+    "description": "DISRUPTIVE: stops Vaultwarden, vacuums its SQLite database, starts it again (under a minute).",
+    "playbook": "ansible/playbooks/vaultwarden/db-vacuum.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
     "survey_vars": []
   }
 ]

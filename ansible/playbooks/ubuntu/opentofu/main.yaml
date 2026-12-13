@@ -1,0 +1,59 @@
+---
+# OpenTofu (and jq) on Athena, from OpenTofu's own apt repository, so `apt upgrade` keeps it current.
+# Athena runs the applies for opentofu/ folders: it is on the LAN next to the Proxmox hosts and has the
+# age key for the encrypted state and tokens. setup-athena runs this at its end; on its own:
+#   (cd ansible && ansible-playbook playbooks/ubuntu/opentofu/main.yaml -e ansible_ssh_private_key_file=~/.ssh/homelab-mac_id_ed25519)
+# Repository and keys as in https://opentofu.org/docs/intro/install/deb (the repository key is kept
+# armored as .asc, which apt reads directly; no gpg --dearmor step).
+- name: OpenTofu
+  hosts: athena
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Tools the repository and the opentofu/ scripts need
+      ansible.builtin.apt:
+        name: [ca-certificates, curl, jq]
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Keyring folder
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+
+    - name: OpenTofu's signing key
+      ansible.builtin.get_url:
+        url: https://get.opentofu.org/opentofu.gpg
+        dest: /etc/apt/keyrings/opentofu.gpg
+        mode: "0644"
+
+    - name: The package repository's key
+      ansible.builtin.get_url:
+        url: https://packages.opentofu.org/opentofu/tofu/gpgkey
+        dest: /etc/apt/keyrings/opentofu-repo.asc
+        mode: "0644"
+
+    - name: The repository
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/opentofu.list
+        content: |
+          # Managed by ansible/playbooks/ubuntu/opentofu
+          deb [signed-by=/etc/apt/keyrings/opentofu.gpg,/etc/apt/keyrings/opentofu-repo.asc] https://packages.opentofu.org/opentofu/tofu/any/ any main
+        mode: "0644"
+
+    - name: OpenTofu
+      ansible.builtin.apt:
+        name: tofu
+        state: present
+        update_cache: true
+
+    - name: Version
+      ansible.builtin.command: tofu version
+      register: tofu_version
+      changed_when: false
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: "{{ tofu_version.stdout_lines | first }}"

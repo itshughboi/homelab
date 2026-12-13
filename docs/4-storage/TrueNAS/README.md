@@ -1,6 +1,6 @@
 # TrueNAS
 
-Primary bulk storage. **Manual appliance — intentionally NOT in Terraform** (set-once; this doc is
+Primary bulk storage. **Manual appliance — intentionally NOT in OpenTofu** (set-once; this doc is
 the source of truth — see [index.md](../index.md) for the rationale). Runs as a Proxmox VM on
 **pve-srv-1** with the storage SSDs passed through.
 
@@ -44,7 +44,7 @@ networking + jumbo → mount on clients. Do this **after** the network (VLANs 10
 
 ## 1. Provision the VM
 
-Create VM **105** by hand in the Proxmox UI on pve-srv-1 (appliance — no Terraform), boot the
+Create VM **105** by hand in the Proxmox UI on pve-srv-1 (appliance — no OpenTofu), boot the
 **TrueNAS SCALE** ISO, install to a small boot disk, set the `truenas_admin` password. Then pass
 through the data SSDs ↓.
 
@@ -141,15 +141,12 @@ space client-side); the final path segment is the per-app dataset. So server
 # <server>:<server export path>            <client mount>          <type> <options>                            0 0
 10.10.10.5:/mnt/The\040Archive/Jellyfin    /mnt/truenas/jellyfin   nfs    defaults,vers=3,_netdev,nofail,hard  0 0
 10.10.10.5:/mnt/The\040Archive/Restic      /mnt/truenas/restic     nfs    defaults,_netdev,nofail,hard         0 0
-10.10.10.5:/mnt/The\040Archive/Gaming/Romm /mnt/truenas/romm       nfs    defaults,_netdev,nofail,hard         0 0
 ```
 
 > [!IMPORTANT] Which IP — `.40.5` (jumbo) vs `.10.5` (mgmt)
 > Use **`10.10.40.5`** only from clients that are **on VLAN 40**. VLAN 40 has **no gateway**
-> (east-west only), so a VLAN-10-only host can't reach it. **dock-prod** has a VLAN 40
-> address (`10.10.40.10`, see `terraform/proxmox/dock-prod.tf`), but its fstab still mounts over
-> `10.10.10.5` ([NFS-Client-Mounts.md](NFS-Client-Mounts.md)); moving the mounts to VLAN 40 is issue #5. The
-> Talos nodes have one network card, on VLAN 30 (`terraform/talos/main.tf`), while the cluster's backup settings name `10.10.40.5` and say they need a VLAN 40 card (issue #176; those backups are paused since 2026-11-30). Anything on VLAN 10 only
+> (east-west only), so a VLAN-10-only host can't reach it. **dock-prod** is meant to have a VLAN 40 address (`10.10.40.10`), but its second network card is on **VLAN 10** in Proxmox (`tag=10`, found 2026-12-07; `opentofu/vms/imported.tf` keeps it as it runs), so that address can't reach `10.10.40.5`. Its fstab mounts over `10.10.10.5` anyway ([NFS-Client-Mounts.md](NFS-Client-Mounts.md)). Moving the mounts to VLAN 40 is issue #5, and needs that card on VLAN 40 (`vlan_id = 40`, MTU 9000, in `imported.tf`) first. The
+> Talos nodes have a second card on VLAN 40 since 2026-12-08 (`net1`, `opentofu/talos/main.tf`), and only Longhorn's pods may use it (`apps/kubernetes/talos/platform/network/storage-vlan-egress.yaml`). Anything on VLAN 10 only
 > must keep using `10.10.10.5`.
 
 **Verify:** `sudo mount -a && df -h | grep truenas`; a large sequential read should run at link rate.

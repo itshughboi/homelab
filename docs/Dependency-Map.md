@@ -16,9 +16,7 @@ Almost every recovery tool you'd reach for lives on the host that just failed.
 
 The mini PCs (pve-srv-2/3/4) are the way out: they are a Proxmox cluster of their own and the Talos cluster is spread over them ([Roadmap Phase 2](Roadmap.md#phase-2-the-mini-pc-cluster-pve-srv-234)). Until production apps and their data move there, they don't shrink this blast radius.
 
-What still works when pve-srv-1 is gone: the **healthchecks.io dead man's switch** (it notices the
-silence and alerts you; [Notifications](Notifications.md)), Discord, the **GitHub mirror** of the
-repo, the mini PCs themselves (each Proxmox host is on the tailnet for break-glass access: [5-security/Tailscale](5-security/Tailscale.md)), and WireGuard on the UXG gateway.
+What still works when pve-srv-1 is gone: the **healthchecks.io dead man's switch** (it notices the silence and alerts you; [Notifications](Notifications.md)), Discord, the private **GitHub copy** of the repo (`itshughboi/homelab-mirror`, complete and checked every 6 hours), the mini PCs themselves (each Proxmox host is on the tailnet for break-glass access: [5-security/Tailscale](5-security/Tailscale.md)), and WireGuard on the UXG gateway.
 
 ---
 
@@ -37,6 +35,7 @@ flowchart TD
 
     N1 --> ATH["Athena VM 108"]
     N1 --> DOCK["dock-prod VM 110"]
+    N1 --> MONVM["monitor VM 112"]
     N1 --> TN["TrueNAS VM 105<br/>(SSDs passed through)"]
     N1 --> PBS["PBS VM 106<br/>(HDDs passed through)"]
     N1 --> TS["Tailscale gateway VM 1000"]
@@ -45,7 +44,7 @@ flowchart TD
     ATH --> GIT["Gitea + Actions runner"]
     ATH --> SEM["Semaphore (Ansible)"]
     DOCK --> TRAEFIK["Traefik: ingress"]
-    DOCK --> MON["promgraftail: central Prometheus,<br/>Alertmanager, Grafana, Loki"]
+    MONVM --> MON["monitoring: central Prometheus,<br/>Alertmanager, Grafana, Loki"]
     DOCK --> APPS["AdGuard, Vaultwarden, Pocket ID,<br/>ntfy, UniFi controller, apps"]
 
     TAL2 --> ARGO["Argo CD"]
@@ -55,7 +54,9 @@ flowchart TD
     SEM -.-> DOCK
     LH -.->|"backups (paused 2026-11-30)"| TN
     N234 -.->|"VM backups"| PBS
-    TAL2 -.->|"alerts, metrics"| MON
+    TAL2 -.->|"alerts, metrics (through Traefik)"| MON
+    DOCK -.->|"logs, container metrics (Alloy push)"| MON
+    TRAEFIK -.->|"grafana, alertmanager, loki, metrics names"| MON
     DOCK -.->|"restic, NFS"| TN
     BIND -.->|"everything resolves through it"| DOCK
     BIND -.-> TAL2
@@ -81,18 +82,18 @@ flowchart TD
 | **pve-srv-1** | – | Everything in this table below this row | ✅✅ | Spread services over the mini PC cluster (planned) |
 | pve-srv-2/3/4 | – | They run the Talos cluster, one control plane and one worker each. A Proxmox cluster of 3 (pve-srv-1 is not a member), quorum 2: tolerates **1** down; with two down the last one keeps its VMs running but can't change anything | – | No QDevice, by choice ([Corosync](2-proxmox/pve/Corosync.md)) |
 | **BIND9** | Athena | Name resolution fails lab-wide → cascading failures | ✅ | Secondary BIND on the Le Potato (planned, #6) |
-| Gitea | Athena | No pushes, no CI, no deploy-on-merge, Argo CD can't sync changes (running apps keep running) | – | GitHub push mirror (read-only copy) |
+| Gitea | Athena | No pushes, no CI, no deploy-on-merge, Argo CD can't sync changes (running apps keep running) | – | The private GitHub copy `itshughboi/homelab-mirror` (read-only, complete) |
 | Gitea runner (`hermes`) | runner (VM 111) | No CI checks, no deploy-on-merge, no scheduled jobs (running services keep running) | – | Rebuilt from code in minutes ([apps/docker/gitea-runner](../apps/docker/gitea-runner/README.md#build-or-rebuild)); playbooks can still run from Semaphore by hand |
 | Semaphore | Athena | No Docker deploys, no playbook runs | – | Run `sops-deploy` from the Ansible CLI on Athena ([Deploy on merge](6-docker/Deploy-On-Merge.md#doing-it-by-hand-no-workflow-no-script)) |
 | Traefik | dock-prod | Every `*.hughboi.cc` UI on Docker unreachable by name | ✅ | IP:port fallbacks (Gitea `:3000`, Semaphore `:3001`). Proxmox and PBS don't go through Traefik: each serves its own name and certificate ([Certificates](5-security/Certificates.md)) |
-| Central monitoring (`promgraftail`) | dock-prod | No metric alerts from anywhere (Docker or Talos) | ✅ | The dead man's switch fires when the Watchdog stops |
+| Central monitoring (`monitoring`) | monitor (VM 112) | No metric alerts from anywhere (Docker or Talos); Grafana and Loki gone. With dock-prod down instead, Grafana and the Talos routes are unreachable by name (Traefik), but alerts still go out | ✅ | The dead man's switch fires when the Watchdog stops; the Talos Alertmanager still routes the cluster's own alerts |
 | ntfy | dock-prod | Push notifications stop | – | Discord gets warnings and worse; an uptime check alerts "ntfy down" via Discord |
 | Pocket ID | dock-prod | SSO logins fail | – | Local `root@pam` logins on Proxmox/PBS; 15-min snapshots on Athena |
 | AdGuard | dock-prod | Little today: per `network/unifi/dhcp.tsv` no network has it as its first DNS server (Talos and Tailscale list it second; IoT, Home and Guest ask Quad9). Moving the home network onto AdGuard is planned ([DNS-Design](1-networking/DNS-Design.md)) | – | Servers use BIND9, not AdGuard |
 | UniFi controller | dock-prod | Can't *change* network config; traffic keeps flowing | – | Not in the data path |
-| TrueNAS | pve-srv-1 | NFS gone: Docker media apps, restic, and the cluster's Longhorn backups and etcd snapshots (both paused since 2026-11-30) | ✅ | Disks passed through = tied to pve-srv-1 |
+| TrueNAS | pve-srv-1 | NFS gone: Docker media apps, restic, and the cluster's Longhorn backups and etcd snapshots | ✅ | Disks passed through = tied to pve-srv-1 |
 | PBS | pve-srv-1 | No new VM backups (Docker hosts, gateway, Talos nodes); existing ones restorable once it's back | – | None: no second copy yet, the Synology datastore is not in use ([Backup-Recovery](Backup-Recovery.md)) |
-| Talos cluster | pve-srv-2/3/4 (mini PCs) | Talos apps down; Docker unaffected. One control plane and one worker per host since 2026-11-07, so one mini PC down costs one etcd member and one worker: etcd keeps quorum and the cluster runs (the lost worker's pods move if memory allows). Two mini PCs down → etcd loses quorum and the Kubernetes API stops until one returns (running pods keep running) | – | Restore the VMs from PBS (daily, namespace `talos`), or rebuild from git: [terraform/talos](../terraform/talos/README.md) |
+| Talos cluster | pve-srv-2/3/4 (mini PCs) | Talos apps down; Docker unaffected. One control plane and one worker per host since 2026-11-07, so one mini PC down costs one etcd member and one worker: etcd keeps quorum and the cluster runs (the lost worker's pods move if memory allows). Two mini PCs down → etcd loses quorum and the Kubernetes API stops until one returns (running pods keep running) | – | Restore the VMs from PBS (daily, namespace `talos`), or rebuild from git: [opentofu/talos](../opentofu/talos/README.md) |
 | Tailscale gateway | pve-srv-1 | Remote access to the home networks down | – | Every Proxmox host is on the tailnet itself (break-glass); WireGuard on the UXG |
 
 ---
@@ -107,9 +108,9 @@ outage. (The deploy-on-merge workflow runs on the runner VM and calls Semaphore 
 | --- | --- | --- |
 | **Traefik (dock-prod)** | Argo CD pulls · IP traffic · Talos apps on `*.talos.hughboi.cc` (the cluster has its own Traefik) | Every Docker UI by hostname |
 | **BIND9 (Athena)** | Argo CD pulls · IP-addressed traffic | Hostname resolution lab-wide: web UIs, image pulls, anything using names |
-| **Gitea (Athena)** | Running apps (Docker and Talos) | Pushes, CI, deploy-on-merge, Argo CD syncs. Break-glass: point Argo CD at the GitHub mirror |
-| **dock-prod VM** | Athena (DNS, Git, Semaphore) · the Talos cluster | Traefik, all Docker apps, **all metric alerting** (the dead man's switch notices) |
-| **Athena VM** | Running Docker and Talos apps | DNS (!), Git, Semaphore, deploys |
+| **Gitea (Athena)** | Running apps (Docker and Talos) | Pushes, CI, deploy-on-merge, Argo CD syncs. Break-glass: point Argo CD at the private GitHub copy (`itshughboi/homelab-mirror`; it needs a GitHub deploy key or token) |
+| **dock-prod VM** | Athena (DNS, Git, Semaphore) · the monitor (alerts still go out by Discord) · the Talos cluster | Traefik, all Docker apps, ntfy, the Talos cluster's metrics and logs reaching the monitor (they go through Traefik) |
+| **Athena VM** | Running Docker and Talos apps | DNS (!), Git, Semaphore, deploys, OpenTofu (its state is on Athena) |
 | **pve-srv-1** | healthchecks.io, Discord, the GitHub mirror, WireGuard | Everything else |
 
 ---
@@ -124,8 +125,8 @@ Bring things up in dependency order; skipping ahead causes name-resolution and m
 3. **pve-srv-1**, and the mini PCs (at least two of the three, so their cluster has quorum; pve-srv-1 is standalone and needs none).
 4. **TrueNAS** (NFS must be up before anything mounts it) and **PBS**.
 5. **Athena**: BIND9 first (everything resolves through it), then Gitea, Semaphore.
-6. **dock-prod**: check `mount | grep nfs` before trusting the apps; Traefik, monitoring, the rest.
-7. **Talos cluster** on the mini PCs: its six VMs start with their hosts (Argo CD needs Gitea; names need BIND9; Longhorn backups and etcd snapshots need TrueNAS once they are switched back on). Building it is `terraform/talos` → bootstrap.sh → deploy.sh ([BUILD.md](BUILD.md), Phase 9).
+6. **dock-prod** and the **monitor**: on dock-prod check `mount | grep nfs` before trusting the apps, then Traefik and the rest; the monitor (central Prometheus, Alertmanager, Grafana, Loki) starts with it. The CI runner last: nothing depends on it.
+7. **Talos cluster** on the mini PCs: its six VMs start with their hosts (Argo CD needs Gitea; names need BIND9; Longhorn backups and etcd snapshots need TrueNAS once they are switched back on). Building it is `opentofu/talos` → bootstrap.sh → deploy.sh ([BUILD.md](BUILD.md), Phase 9).
 8. **Tailscale gateway** for remote access.
 
 > [!NOTE] The VM start order and delays on pve-srv-1 are in git: `pve_vm_startup` in `ansible/inventories/host_vars/pve-srv-1.yaml` (Tailscale gateway, TrueNAS, Athena, dock-prod, PBS), applied by `ansible/playbooks/proxmox/vm-startup-order`. So the gateway starts first there, not last as in step 8.

@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# nfs-mount-check: is every NFS mount of the managed block in /etc/fstab mounted and answering, and
+# how much room does it report? Installed with a one-minute timer by ansible/playbooks/docker/nfs-mounts.
+# Writes for the node exporter's textfile collector, per mount:
+#   nfs_mount_up            1 or 0 (alert NfsMountMissing)
+#   nfs_mount_avail_bytes   free space the server reports for the share
+#   nfs_mount_size_bytes    size the server reports for the share
+# The list is whatever the playbook wrote to fstab, so a new mount in mounts.yaml is watched as soon
+# as the playbook has run. A mount counts as down when it is not mounted, or when it does not answer
+# within 10 seconds (a stale handle: the folder is there and every read hangs).
+# The datasets on TrueNAS have no quotas, so "avail" of any share is the free space of the pool:
+# that is what the TrueNASPoolSpaceLow alert reads (TrueNAS itself does not export it).
+set -uo pipefail
+fstab=${NFS_CHECK_FSTAB:-/etc/fstab}
+out=${NFS_CHECK_OUT:-/var/lib/prometheus/node-exporter/nfs_mounts.prom}
+tmp=$(mktemp "${out}.XXXXXX") || exit 1
+trap 'rm -f "$tmp"' EXIT
+up="" avail="" size=""
+while read -r mp; do
+  ok=0
+  if findmnt -n "$mp" >/dev/null 2>&1 && st=$(timeout 10 stat -f -c '%a %b %S' "$mp" 2>/dev/null); then
+    ok=1
+    read -r a b s <<<"$st"
+    avail+="nfs_mount_avail_bytes{mountpoint=\"$mp\"} $((a * s))"$'\n'
+    size+="nfs_mount_size_bytes{mountpoint=\"$mp\"} $((b * s))"$'\n'
+  fi
+  up+="nfs_mount_up{mountpoint=\"$mp\"} $ok"$'\n'
+done < <(awk '/^# BEGIN NFS mounts: managed by ansible/{f=1;next} /^# END NFS mounts: managed by ansible/{f=0} f && $1 !~ /^#/ && NF>=3 {print $2}' "$fstab")
+{
+  echo "# HELP nfs_mount_up 1 when the NFS mount is mounted and answers, 0 when not."
+  echo "# TYPE nfs_mount_up gauge"
+  printf '%s' "$up"
+  echo "# HELP nfs_mount_avail_bytes Free space the NFS server reports for the mount."
+  echo "# TYPE nfs_mount_avail_bytes gauge"
+  printf '%s' "$avail"
+  echo "# HELP nfs_mount_size_bytes Size the NFS server reports for the mount."
+  echo "# TYPE nfs_mount_size_bytes gauge"
+  printf '%s' "$size"
+  echo "# HELP nfs_mount_check_timestamp_seconds When this check last ran."
+  echo "# TYPE nfs_mount_check_timestamp_seconds gauge"
+  echo "nfs_mount_check_timestamp_seconds $(date +%s)"
+} > "$tmp"
+chmod 0644 "$tmp"
+mv "$tmp" "$out"
+trap - EXIT

@@ -3,19 +3,21 @@
 # monitoring/values.yaml, storageSpec); they still get the weekly trim. A volume joins it with the
 # PVC labels recurring-job.longhorn.io/source=enabled and recurring-job-group.longhorn.io/no-backup=enabled. Times are UTC (Talos nodes): 09:00 UTC = 3 AM in Denver (MDT).
 # Prove the backups restore with apps/kubernetes/talos/restore-drill.sh.
-# PAUSED 2026-11-30: failing since 2026-11-28, probably because the TrueNAS pool it writes to is nearly full. Back on when the 40 TB pool is in:
-# uncomment this job (a RecurringJob has no suspend switch, so it is taken out; Argo CD removes it).
-# apiVersion: longhorn.io/v1beta2
-# kind: RecurringJob
-# metadata:
-#   name: backup-daily
-#   namespace: longhorn-system
-# spec:
-#   task: backup          # incremental after the first full backup
-#   cron: "0 9 * * *"
-#   retain: 7             # a week of dailies on the backup target
-#   concurrency: 2
-#   groups: [default]
+# Backups go to TrueNAS over the nodes' VLAN 40 NIC (net1); only longhorn-system may reach it
+# (platform/network/storage-vlan-egress.yaml). Paused 2026-11-30 to 2026-12-09: the nodes had no
+# path to that network since the move to VLAN 30, not (as first thought) the full pool.
+apiVersion: longhorn.io/v1beta2
+kind: RecurringJob
+metadata:
+  name: backup-daily
+  namespace: longhorn-system
+spec:
+  task: backup          # incremental after the first full backup
+  cron: "0 9 * * *"
+  retain: 7             # a week of dailies on the backup target
+  concurrency: 2
+  groups: [default]
+---
 apiVersion: longhorn.io/v1beta2
 kind: RecurringJob
 metadata:

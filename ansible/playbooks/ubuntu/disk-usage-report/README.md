@@ -28,14 +28,14 @@ without needing the Prometheus/Alertmanager stack up.
 > per-playbook inventory files. In Semaphore you just pick that inventory from the
 > dropdown; the `-i` flag is only for manual CLI runs.
 
-**Semaphore:** there is no template for it in `ansible/semaphore/templates.json` and it is not in `.gitea/workflows/scheduled.yaml`, so today it only runs by hand. To add one: an entry in `templates.json` (no survey vars needed), `scripts/semaphore-templates.sh --apply`, and a line in `scheduled.yaml` if it should run on a timer. Semaphore reaches Athena over SSH like every other host — its `homelab-athena` key must be in the Athena host's authorized_keys (see the `[mgmt]` comment in `ansible/inventories/hosts.ini`).
+**Semaphore:** there is no template for it in `ansible/semaphore/templates.json` and it is not in `ansible/semaphore/scheduled-jobs.tsv`, so today it only runs by hand. To add one: an entry in `templates.json` (no survey vars needed), `scripts/semaphore-templates.sh --apply`, and a line in `ansible/semaphore/scheduled-jobs.tsv` if it should run on a timer. Semaphore reaches Athena over SSH like every other host — its `homelab-athena` key must be in the Athena host's authorized_keys (see the `[mgmt]` comment in `ansible/inventories/hosts.ini`).
 
 ## Notes / limitations
 
 - **Snapshot, not alerting.** It reports whatever's there when you run it; it does
   not watch continuously. For "warn me the moment a disk crosses 85% at 3am,"
   that's a Prometheus alert rule (node_exporter exports `node_filesystem_avail_bytes`)
-  — a better fit for continuous monitoring; the central Prometheus on dock-prod (`apps/docker/promgraftail`) has those rules.
+  — a better fit for continuous monitoring; the central Prometheus on the monitor VM (`apps/docker/monitoring`) has those rules.
   This playbook is the quick manual check, complementary to that.
 - **Excludes pseudo-filesystems** (tmpfs, devtmpfs, overlay, squashfs) via `df -x`
   so it only reports disks that can actually fill.

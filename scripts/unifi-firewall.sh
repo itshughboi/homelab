@@ -18,8 +18,9 @@
 # zones and their networks are listed for reference, the built-in policies are left out.
 # "Match opposite" (to_match_opposite_ips / _ports: true) inverts the address or port list: the
 # DNS block rules use it for "port 53/853 to anything except Quad9".
-# Login, first that works: UNIFI_USER + UNIFI_PASS in the environment; apps/docker/unifi/.env.sops
-# (where the age key is, so on Athena); the running unpoller container on dock-prod over SSH; a prompt.
+# Login, first that works: UNIFI_USER + UNIFI_PASS in the environment; UNIFI_USER alone (asks for its
+# password); the view-only account in network/unifi/poller-secrets.sops.yaml (where the age key
+# is, so on Athena); a prompt.
 # Needs curl and jq.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -43,20 +44,20 @@ D=${UNIFI_FROM_DIR:-}   # tests: render from saved JSON (policies/zones/groups/n
 if [[ -z $D ]]; then
   D=$(mktemp -d); JAR=$D/cookies; trap 'rm -rf "$D"' EXIT
   U=${UNIFI_USER:-}; P=${UNIFI_PASS:-}
-  if [[ -z $P ]] && env=$(sops -d --input-type dotenv --output-type dotenv apps/docker/unifi/.env.sops 2>/dev/null); then
-    U=$(sed -n 's/^UNIFI_USER=//p' <<<"$env"); P=$(sed -n 's/^UNIFI_PASS=//p' <<<"$env")
-  elif [[ -z $P ]] && env=$(ssh -o ConnectTimeout=6 hughboi@10.10.10.10 "docker inspect unifi-poller --format '{{range .Config.Env}}{{println .}}{{end}}'" 2>/dev/null) && grep -q '^UP_UNIFI_DEFAULT_PASS=' <<<"$env"; then
-    U=$(sed -n 's/^UP_UNIFI_DEFAULT_USER=//p' <<<"$env"); P=$(sed -n 's/^UP_UNIFI_DEFAULT_PASS=//p' <<<"$env")
+  # A named account without a password (UNIFI_USER=homelab-api) means "ask me": the stored logins are skipped.
+  if [[ -z $P && -n $U ]]; then printf 'Password for %s: ' "$U" >&2; read -rs P; echo >&2
+  elif [[ -z $P ]] && env=$(sops -d --output-type json network/unifi/poller-secrets.sops.yaml 2>/dev/null); then
+    U=$(jq -r .unifi_poller_user <<<"$env"); P=$(jq -r .unifi_poller_password <<<"$env")
   elif [[ -z $P ]]; then
     printf 'UniFi username (a local account): ' >&2; read -r U
     printf 'Password: ' >&2; read -rs P; echo >&2
   fi
   unset env
-  code=$(curl -sS -o /dev/null -w '%{http_code}' -c "$JAR" -H 'Content-Type: application/json' \
-    -d "$(jq -n --arg u "$U" --arg p "$P" '{username:$u, password:$p}')" "$BASE/api/login")
+  # shellcheck source=scripts/unifi-login.sh
+  . scripts/unifi-login.sh
+  unifi_session "$U" "$P" || exit 3
   unset U P
-  [[ $code == 200 ]] || { echo "login failed (HTTP $code)" >&2; exit 3; }
-  get() { curl -fsS -b "$JAR" "$BASE$2" > "$D/$1.json"; }
+  get() { uc -fsS -b "$JAR" "$BASE$2" > "$D/$1.json"; }
   get networks "/api/s/$SITE/rest/networkconf"
   get groups   "/api/s/$SITE/rest/firewallgroup"
   get zones    "/v2/api/site/$SITE/firewall/zone"
@@ -66,9 +67,9 @@ if [[ -z $D ]]; then
     zone=$(jq -c --arg o "$OLD" '[.[] | select(.name == $o)] | if length == 1 then .[0] else empty end' "$D/zones.json")
     [[ -n $zone ]] || { echo "no zone named \"$OLD\" (zones: $(jq -r '[.[].name] | join(", ")' "$D/zones.json"))" >&2; exit 4; }
     id=$(jq -r ._id <<<"$zone")
-    code=$(curl -sS -o "$D/put.json" -w '%{http_code}' -b "$JAR" -X PUT -H 'Content-Type: application/json' \
+    code=$(uc -sS -o "$D/put.json" -w '%{http_code}' -b "$JAR" -X PUT -H 'Content-Type: application/json' \
       -d "$(jq -c --arg n "$NEW" '{_id, name: $n, network_ids: (.network_ids // [])}' <<<"$zone")" "$BASE/v2/api/site/$SITE/firewall/zone/$id")
-    curl -sS -o /dev/null -b "$JAR" -X POST "$BASE/api/logout" || true
+    unifi_logout
     [[ $code == 200 ]] || { echo "rename failed (HTTP $code): $(head -c 300 "$D/put.json")" >&2; exit 5; }
     echo "zone \"$OLD\" is now \"$NEW\". Run: scripts/unifi-firewall.sh export"
     exit 0
@@ -81,9 +82,9 @@ if [[ -z $D ]]; then
       [[ -n $nid ]] || { echo "no network named \"$net\" (networks: $(jq -r '[.data[].name] | join(", ")' "$D/networks.json"))" >&2; exit 4; }
       ids=$(jq -c --arg i "$nid" '. + [$i]' <<<"$ids")
     done
-    code=$(curl -sS -o "$D/post.json" -w '%{http_code}' -b "$JAR" -X POST -H 'Content-Type: application/json' \
+    code=$(uc -sS -o "$D/post.json" -w '%{http_code}' -b "$JAR" -X POST -H 'Content-Type: application/json' \
       -d "$(jq -cn --arg n "$NEW" --argjson ids "$ids" '{name: $n, network_ids: $ids}')" "$BASE/v2/api/site/$SITE/firewall/zone")
-    curl -sS -o /dev/null -b "$JAR" -X POST "$BASE/api/logout" || true
+    unifi_logout
     [[ $code == 200 || $code == 201 ]] || { echo "create failed (HTTP $code): $(head -c 300 "$D/post.json")" >&2; exit 5; }
     echo "zone \"$NEW\" created${NETS[*]:+ with: ${NETS[*]}}. Run: scripts/unifi-firewall.sh export"
     exit 0
@@ -98,16 +99,16 @@ if [[ -z $D ]]; then
       pol=$(jq -c --arg o "$old" '[.[] | select(.name == $o and (.predefined | not))] | if length == 1 then .[0] else empty end' "$D/policies.json")
       [[ -n $pol ]] || { echo "skip: no single policy named \"$old\" (already renamed?)"; continue; }
       id=$(jq -r ._id <<<"$pol")
-      code=$(curl -sS -o "$D/put.json" -w '%{http_code}' -b "$JAR" -X PUT -H 'Content-Type: application/json' \
+      code=$(uc -sS -o "$D/put.json" -w '%{http_code}' -b "$JAR" -X PUT -H 'Content-Type: application/json' \
         -d "$(jq -c --arg n "$new" '.name = $n' <<<"$pol")" "$BASE/v2/api/site/$SITE/firewall-policies/$id")
-      [[ $code == 200 ]] || { echo "rename of \"$old\" failed (HTTP $code): $(head -c 300 "$D/put.json")" >&2; curl -sS -o /dev/null -b "$JAR" -X POST "$BASE/api/logout" || true; exit 5; }
+      [[ $code == 200 ]] || { echo "rename of \"$old\" failed (HTTP $code): $(head -c 300 "$D/put.json")" >&2; unifi_logout; exit 5; }
       echo "ok: $old  ->  $new"; n=$((n + 1))
     done < "$MAP"
-    curl -sS -o /dev/null -b "$JAR" -X POST "$BASE/api/logout" || true
+    unifi_logout
     echo "$n renamed. Run: scripts/unifi-firewall.sh export"
     exit 0
   fi
-  [[ $cmd == apply ]] || curl -sS -o /dev/null -b "$JAR" -X POST "$BASE/api/logout" || true
+  [[ $cmd == apply ]] || unifi_logout
 fi
 
 # One deterministic rendering, so "diff" is a plain text diff. Values are JSON-quoted (valid YAML).
@@ -137,7 +138,7 @@ render() {
         "# disagree. Built-in policies are not listed. \"why\" is the rule description in UniFi. Keep values quoted as they are.",
         "",
         "zones:   # reference only: which networks are in which zone" ]
-      + [$z[0][] | select((.network_ids | length) > 0) | "  \(.name | tojson): \(.network_ids | map($N[.]) | sort | tojson)"]
+      + [$z[0] | sort_by(.name)[] | select((.network_ids | length) > 0) | "  \(.name | tojson): \(.network_ids | map($N[.]) | sort | tojson)"]
       + ["", "networks:   # reference only"]
       + [$n[0].data | sort_by(.vlan // 0)[] | select(.purpose != "wan")
          | "  \(.name | tojson): {vlan: \(.vlan // 1), subnet: \(.ip_subnet | tojson)}"]
@@ -213,7 +214,7 @@ case $cmd in
           jq -r '.[] | "\(if .op == "extra" then "extra " else .op end)  \(.name)   [\(.changed)]"' "$D/plan.json"
           todo=$(jq '[.[] | select(.op != "extra")] | length' "$D/plan.json")
           if [[ $WRITE != --apply || -z ${JAR:-} ]]; then
-            [[ -z ${JAR:-} ]] || curl -sS -o /dev/null -b "$JAR" -X POST "$BASE/api/logout" || true
+            [[ -z ${JAR:-} ]] || unifi_logout
             echo "$todo would change. Nothing was changed: run again with --apply. (\"extra\" policies are never touched: pause or delete them in the UI, or run export to put them in the file.)"; exit 0
           fi
           i=0
@@ -221,16 +222,16 @@ case $cmd in
             op=$(jq -r ".[$i].op" "$D/plan.json"); name=$(jq -r ".[$i].name" "$D/plan.json"); i=$((i + 1))
             [[ $op == extra ]] && continue
             if [[ $op == update ]]; then
-              code=$(curl -sS -o "$D/out.json" -w '%{http_code}' -b "$JAR" -X PUT -H 'Content-Type: application/json' \
+              code=$(uc -sS -o "$D/out.json" -w '%{http_code}' -b "$JAR" -X PUT -H 'Content-Type: application/json' \
                 -d "$(jq -c ".[$((i - 1))].body" "$D/plan.json")" "$BASE/v2/api/site/$SITE/firewall-policies/$(jq -r ".[$((i - 1))].id" "$D/plan.json")")
             else
-              code=$(curl -sS -o "$D/out.json" -w '%{http_code}' -b "$JAR" -X POST -H 'Content-Type: application/json' \
+              code=$(uc -sS -o "$D/out.json" -w '%{http_code}' -b "$JAR" -X POST -H 'Content-Type: application/json' \
                 -d "$(jq -c ".[$((i - 1))].body" "$D/plan.json")" "$BASE/v2/api/site/$SITE/firewall-policies")
             fi
-            [[ $code == 200 || $code == 201 ]] || { echo "$op of \"$name\" failed (HTTP $code): $(head -c 400 "$D/out.json")" >&2; curl -sS -o /dev/null -b "$JAR" -X POST "$BASE/api/logout" || true; exit 5; }
+            [[ $code == 200 || $code == 201 ]] || { echo "$op of \"$name\" failed (HTTP $code): $(head -c 400 "$D/out.json")" >&2; unifi_logout; exit 5; }
             echo "done: $op  $name"
           done
-          curl -sS -o /dev/null -b "$JAR" -X POST "$BASE/api/logout" || true
+          unifi_logout
           echo "$todo changed. Run: scripts/unifi-firewall.sh export" ;;
   export) mkdir -p "$(dirname "$FILE")"; render > "$FILE"
           echo "wrote $FILE: $(grep -c '^  - name:' "$FILE") policies, $(sed -n '/^groups:/,/^policies:/p' "$FILE" | grep -c '^  "') groups" ;;

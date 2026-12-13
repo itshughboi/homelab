@@ -5,6 +5,8 @@
 
 Self-hosted photo and video library. Replaces Google Photos. Used for the main household photo library with automatic backup from phones.
 
+By hand (first run, a fresh install): [MANUAL.md](MANUAL.md).
+
 ## Stack
 
 | Container | Image | Role |
@@ -41,15 +43,6 @@ Machine learning uses OpenVINO for Intel GPU acceleration (`SYS_ADMIN` cap + `ap
 | `DB_DATABASE_NAME` | Database name |
 | `DB_STORAGE_TYPE` | `SSD` or `HDD` — tunes Postgres for the storage type |
 | `TZ` | Timezone |
-
-## First Run
-
-1. Put the variables above in `.env.sops` (`scripts/sops-new.sh immich/home KEY...` for a new file, `scripts/sops-set.sh` on Athena to change one)
-2. Merge to `main`: deploy on merge runs Semaphore `sops-deploy` (service `immich/home`) on dock-prod
-3. Navigate to https://immich.hughboi.cc
-4. Create the admin account on the welcome screen
-5. Install the Immich mobile app and configure server URL to `https://immich.hughboi.cc`
-6. Enable automatic backup in the app settings
 
 ## External Library
 

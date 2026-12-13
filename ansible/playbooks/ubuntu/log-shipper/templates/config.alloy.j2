@@ -1,0 +1,73 @@
+/*
+ * Managed by ansible/playbooks/ubuntu/log-shipper: Grafana Alloy on {{ inventory_hostname }}.
+ *   - the systemd journal (every unit and the kernel) to Loki on the monitor VM:
+ *     {job="journal", host="{{ inventory_hostname }}"}, with the unit and the level as labels
+ *   - Alloy's own metrics to Prometheus there (job="alloy", host="{{ inventory_hostname }}"), which is
+ *     what the LogShipperSilent alerts watch
+ * Edit the template in the repo, not this file.
+ */
+
+loki.write "default" {
+  endpoint {
+    url = "http://10.10.10.12:3100/loki/api/v1/push"
+  }
+}
+
+loki.relabel "journal" {
+  forward_to = []
+
+  rule {
+    source_labels = ["__journal__systemd_unit"]
+    target_label  = "unit"
+  }
+
+  rule {
+    source_labels = ["__journal_priority_keyword"]
+    target_label  = "level"
+  }
+}
+
+loki.source.journal "journal" {
+  forward_to    = [loki.write.default.receiver]
+  relabel_rules = loki.relabel.journal.rules
+  max_age       = "12h"
+  labels        = {
+    job  = "journal",
+    host = "{{ inventory_hostname }}",
+  }
+}
+
+prometheus.remote_write "central" {
+  endpoint {
+    url = "http://10.10.10.12:9090/api/v1/write"
+  }
+}
+
+prometheus.exporter.self "alloy" { }
+
+discovery.relabel "alloy" {
+  targets = prometheus.exporter.self.alloy.targets
+
+  rule {
+    target_label = "host"
+    replacement  = "{{ inventory_hostname }}"
+  }
+
+  rule {
+    target_label = "job"
+    replacement  = "alloy"
+  }
+
+  rule {
+    target_label = "instance"
+    replacement  = "{{ inventory_hostname }}"
+  }
+}
+
+prometheus.scrape "alloy" {
+  job_name        = "alloy"
+  targets         = discovery.relabel.alloy.output
+  scrape_interval = "30s"
+  sample_limit    = 2000
+  forward_to      = [prometheus.remote_write.central.receiver]
+}

@@ -1,7 +1,10 @@
 ---
+# Reboot the hosts named in my_hosts, one at a time (a group never goes down together).
 - name: Reboot machine
   hosts: "{{ my_hosts | d([]) }}"
   become: true
+  serial: 1
+  any_errors_fatal: true
 
   tasks:
     - name: Reboot machine

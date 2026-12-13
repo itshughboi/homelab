@@ -5,11 +5,9 @@
 > use for what: [Deployment routes](../Deployment-Routes.md).
 
 Docker services split across two hosts: **Athena** (management stack) and **dock-prod** (production
-services). Both are VMs on pve-srv-1. Athena was cloned from Template 9999 (`terraform/proxmox/athena.tf`);
-**dock-prod was installed by hand** (`dock-prod.tf` describes it; rebuilding it from the template is
-Roadmap Phase 3).
+services). Both are VMs on pve-srv-1. Athena was cloned from an old template and **dock-prod was installed by hand**; both are imported into OpenTofu (`opentofu/vms/imported.tf`), which manages their size and network but can't rebuild them (rebuilding dock-prod from the template is Roadmap Phase 3).
 
-> ▸ **Build order:** [BUILD.md](../BUILD.md) **Phase 6 (Athena)** and **Phase 7 (dock-prod)**: after storage (Phase 5); before Talos (Phase 9).
+> ▸ **Build order:** [BUILD.md](../BUILD.md) **Phase 5 (Athena)**, **Phase 6 (the monitor and runner VMs)** and **Phase 7 (dock-prod)**: after storage (Phase 4); before Talos (Phase 9).
 
 > ▸ **Deploying a change:** merge the PR. A change under `apps/docker/<service>/` deploys itself
 > through Semaphore: [Deploy on merge](Deploy-On-Merge.md).
@@ -32,7 +30,7 @@ Roadmap Phase 3).
 **Open**
 - [ ] **mem_limit** on the memory-heavy apps (`jellyfin`, `immich`, `home-assistant`), so one OOM
   can't take its neighbours down.
-- [ ] **promgraftail** still runs two `privileged: true` containers, cAdvisor and the Intel GPU exporter (Telegraf no longer is): scope them down.
+- [ ] **alloy-dock-prod** runs two `privileged: true` containers, cAdvisor and the Intel GPU exporter (and the monitor VM's and Athena's cAdvisor are privileged too): scope them down.
 - [ ] **gitea runner** still mounts `docker.sock` read-write (= root on its host, audit **C3**). Since 2026-12-03 that host is its own VM (`runner`), which holds no repo checkout, SOPS key or SSH key; jobs themselves get no socket. Left: require PR approval for first-time contributors.
 - [ ] **vaultwarden** is publicly reachable and holds everything (audit **H4**): Pocket ID
   forward-auth in front + IP-restrict `/admin`.
@@ -46,14 +44,16 @@ Talos lab (DNS on LoadBalancer `10.10.30.70`, web UI behind the Pocket ID login,
 
 ---
 
-## The Two Docker Hosts
+## The Docker Hosts
 
 | Host | IP | Purpose |
 | --- | --- | --- |
 | Athena | 10.10.10.8 | Management: **Gitea, Semaphore, Bind9** |
 | dock-prod | 10.10.10.10 | Production: **Traefik** + everything user-facing (AdGuard, Vaultwarden, ntfy, apps) |
+| monitor | 10.10.10.12 | **Central monitoring**: Prometheus, Alertmanager, Grafana, Loki (since 2026-12-07; [below](#monitor--central-monitoring)) |
+| runner | 10.10.10.11 | The Gitea Actions runner (`hermes`) only |
 
-Athena runs first (BUILD Phase 6) because dock-prod depends on Athena's DNS and Git server. Once Semaphore is running on Athena, all remaining service startups can be triggered from the Semaphore UI.
+Athena runs first (BUILD Phase 5) because dock-prod depends on Athena's DNS and Git server. Once Semaphore is running on Athena, all remaining service startups can be triggered from the Semaphore UI.
 
 > Traefik (the reverse proxy for `*.hughboi.cc`) runs **only on dock-prod** — it fronts the
 > Athena-hosted services (Gitea, Semaphore) over the network. Athena itself does not run Traefik.
@@ -91,7 +91,7 @@ Athena runs first (BUILD Phase 6) because dock-prod depends on Athena's DNS and 
 
 **Docker and iptables:** Docker bypasses iptables by default. For host-level restrictions, use the `DOCKER-USER` chain. Never use `--network=host` unless it's the only option (Bind9 on Athena is the deliberate exception).
 
-**Storage backplane (VLAN 40):** dock-prod has a second NIC on VLAN 40 at `10.10.40.10` (no gateway, MTU 9000) for NFS to TrueNAS (`10.10.40.5`) over jumbo frames. Its mounts still use `10.10.10.5` today ([NFS-Client-Mounts](../4-storage/TrueNAS/NFS-Client-Mounts.md)); moving them to `10.10.40.5` is issue #5. NIC in [`dock-prod.tf`](../../terraform/proxmox/dock-prod.tf); setup in [Virtual Interfaces](../2-proxmox/pve/Virtual%20Interfaces.md). Intra-zone in the firewall — no new rule needed.
+**Storage backplane (VLAN 40):** dock-prod has a second NIC on VLAN 40 at `10.10.40.10` (no gateway, MTU 9000) for NFS to TrueNAS (`10.10.40.5`) over jumbo frames. Its mounts still use `10.10.10.5` today ([NFS-Client-Mounts](../4-storage/TrueNAS/NFS-Client-Mounts.md)); moving them to `10.10.40.5` is issue #5. NIC in [`opentofu/vms/imported.tf`](../../opentofu/vms/imported.tf) (on VLAN 10 in Proxmox today, not 40: see [TrueNAS](../4-storage/TrueNAS/README.md)); setup in [Virtual Interfaces](../2-proxmox/pve/Virtual%20Interfaces.md). Intra-zone in the firewall — no new rule needed.
 
 **NFS mounts before compose up:** Tube Archivist and Restic require their TrueNAS NFS mounts to exist before `docker compose up`. If the mount is missing, the container starts with an empty directory and data loss follows silently. Always verify: `mount | grep nfs`
 
@@ -193,7 +193,7 @@ retirement (manual changes = drift, Roadmap 1.7).
 
 ## Athena — Management Stack
 
-Athena runs **Bind9, Gitea, and Semaphore** (no Traefik — that's on dock-prod), plus its monitoring agents (`apps/docker/alloy-athena`: Alloy ships the container logs to Loki on dock-prod, cAdvisor exports container metrics). Start in order:
+Athena runs **Bind9, Gitea, and Semaphore** (no Traefik — that's on dock-prod), plus its monitoring agents (`apps/docker/alloy-athena`: Alloy ships the container logs to Loki on the monitor VM, cAdvisor exports container metrics). Start in order:
 
 ```sh
 # 1. DNS — everything resolves through this
@@ -206,7 +206,7 @@ cd apps/docker/gitea && docker compose up -d
 cd apps/docker/semaphore && docker compose up -d
 # Set up in Semaphore UI: SSH key, Gitea repo, inventory path
 
-# 4. Logs and container metrics to dock-prod (needs Loki there; start it once dock-prod is up)
+# 4. Logs to Loki on the monitor VM (start it once the monitor VM is up)
 cd apps/docker/alloy-athena && docker compose up -d
 ```
 
@@ -217,13 +217,17 @@ A plain `docker compose up -d` only works for a service without secrets. A servi
 ## dock-prod — Production Services
 
 Bind9 (DNS, on Athena) must be up first. Traefik comes up first here, since everything
-user-facing is fronted by it.
+user-facing is fronted by it. Then the monitoring agents: their stack creates the `metrics`
+network that AdGuard, UniFi and Jellyfin join.
 
 ```sh
 # 1. Reverse proxy + TLS. The Cloudflare token is in git, encrypted (cf_api_token.txt.sops):
 #    Semaphore's sops-deploy (service=traefik, Limit dock-prod) decrypts it on Athena and puts
 #    cf_api_token.txt next to the compose file before starting Traefik
 cd apps/docker/traefik && docker compose up -d
+
+# 1b. Monitoring agents: logs and container metrics to the monitor VM; creates the metrics network
+cd apps/docker/alloy-dock-prod && docker compose up -d
 
 # 2. DNS filtering (LAN ad-block for WiFi/guest)
 cd apps/docker/adguard && docker compose up -d
@@ -233,9 +237,6 @@ cd apps/docker/ntfy && docker compose up -d
 
 # 4. Password manager
 cd apps/docker/vaultwarden && docker compose up -d
-
-# 5. Monitoring + the central Alertmanager (up before you need to debug anything)
-cd apps/docker/promgraftail && docker compose up -d
 
 # 6. Identity / SSO
 cd apps/docker/pocket-id && docker compose up -d
@@ -253,13 +254,27 @@ cd apps/docker/tube-archivist && docker compose up -d
 cd apps/docker/restic && docker compose up -d
 
 # 10. Everything else
-for svc in paperless-ngx romm mealie freshrss hoarder homepage \
+for svc in paperless-ngx mealie freshrss hoarder homepage \
            searxng home-assistant grimmory docs \
-           syncthing filebrowser-quantum glances portainer pinchflat \
+           glances portainer pinchflat \
            fasten-health ezbookkeeping unifi; do
   cd apps/docker/$svc && docker compose up -d && cd -
 done
 ```
+
+---
+
+## monitor — Central Monitoring
+
+The monitor VM (VM 112, `opentofu/vms`) runs one stack, [`apps/docker/monitoring`](../../apps/docker/monitoring/README.md): Prometheus, Alertmanager, Grafana, Loki, the blackbox uptime checks, the Proxmox exporter, and its own Alloy and cAdvisor. It moved off dock-prod on 2026-12-07 so that monitoring has its own memory and disk and doesn't go down with the host it watches.
+
+```sh
+# 1. The VM: base, data disk, repo checkout (from the Mac; see ansible/playbooks/ubuntu/setup-monitor)
+# 2. The stack, with its secrets: Semaphore sops-deploy, service=monitoring, Limit monitor
+cd apps/docker/monitoring && docker compose up -d
+```
+
+Its data (`/home/hughboi/data/{prometheus,alertmanager,grafana,loki}`) is on the VM's data disk, which PBS backs up with the VM (`daily-docker-hosts`). The other hosts reach it by address: the Alloys push to `10.10.10.12:3100` (Loki) and `10.10.10.12:9090` (Prometheus), and Traefik on dock-prod routes `grafana`, `alertmanager`, `loki` and `metrics.hughboi.cc` to it.
 
 ---
 
@@ -274,19 +289,20 @@ each with its reason): [`apps/docker/_sunset/`](../../apps/docker/_sunset/README
 | --- | --- | --- | --- |
 | Gitea | Athena | https://gitea.hughboi.cc | Self-hosted Git |
 | Gitea runner (`hermes`) | runner (VM 111) | — | Runs every CI job: checks, deploy-on-merge, scheduled jobs ([README](../../apps/docker/gitea-runner/README.md)) |
-| Semaphore | Athena | https://semaphore.hughboi.cc | Ansible Web UI (no schedules of its own: the timed jobs are started by `.gitea/workflows/scheduled.yaml`) |
+| Semaphore | Athena | https://semaphore.hughboi.cc | Ansible Web UI (no schedules of its own: the timed jobs are started by the scheduled-jobs timers on Athena, `ansible/semaphore/scheduled-jobs.tsv`) |
+| OpenTofu state (`tofu-state`) | Athena | — (loopback and the `tofu-state` Docker network only) | Postgres holding the state of the `opentofu/` folders, encrypted by OpenTofu ([README](../../apps/docker/tofu-state/README.md)) |
 | Bind9 (+ Unbound, exporter) | Athena | 10.10.10.8:53 | Authoritative LAN DNS |
-| Alloy + cAdvisor (`alloy-athena`) | Athena | — | Ships Athena's container logs to Loki and exports its container metrics to Prometheus, both on dock-prod |
+| Alloy + cAdvisor (`alloy-athena`) | Athena | — | Ships Athena's container logs to Loki and exports its container metrics to Prometheus, both on the monitor VM |
+| Monitoring (`monitoring`) | monitor (VM 112) | https://grafana.hughboi.cc, https://alertmanager.hughboi.cc, http://10.10.10.12:9090 | The central monitoring stack: Prometheus, the **central Alertmanager**, Grafana, Loki, blackbox uptime checks, the Proxmox exporter. Talos sends its alerts and metrics here ([README](../../apps/docker/monitoring/README.md)) |
 | Traefik | dock-prod | https://traefik.hughboi.cc | Reverse proxy + TLS for `*.hughboi.cc` (fronts all services, incl. Athena's and TrueNAS; the Proxmox hosts and PBS serve their own names and certificates: [Certificates](../5-security/Certificates.md)) |
 | AdGuard (+ Unbound) | dock-prod | https://adguard.hughboi.cc | DNS resolver + ad blocker. Per `network/unifi/dhcp.tsv` it is the second DNS server of the Talos and Tailscale networks today; IoT, Home and Guest ask Quad9 |
 | Vaultwarden | dock-prod | https://vaultwarden.hughboi.cc | Self-hosted Bitwarden |
 | Pocket ID | dock-prod | https://pocket.hughboi.cc | OIDC provider (SSO) |
 | ntfy | dock-prod | https://ntfy.hughboi.cc | Push notifications ([Notifications.md](../Notifications.md)) |
-| promgraftail | dock-prod | https://grafana.hughboi.cc, https://alertmanager.hughboi.cc | The central monitoring stack: Prometheus, the **central Alertmanager**, Grafana, Loki, Alloy, blackbox uptime checks, InfluxDB + Telegraf (slated for retirement, Roadmap 1.6). Talos sends its alerts and metrics here |
+| alloy-dock-prod | dock-prod | https://alloy.hughboi.cc | dock-prod's monitoring agents: Alloy (logs to Loki, and the exporters on dock-prod's Docker networks to Prometheus, by push), cAdvisor, the Intel GPU exporter. The central monitoring itself is on the monitor VM ([below](#monitor--central-monitoring)) |
 | Restic | dock-prod | — | Backups of dock-prod data to TrueNAS |
 | Portainer | dock-prod | https://portainer.hughboi.cc | Container management UI (slated for retirement, Roadmap 1.7) |
 | Glances | dock-prod | 10.10.10.10:61208 | Host metrics dashboard/API (slated for retirement, Roadmap 1.7) |
-| Homepage | dock-prod | https://home.hughboi.cc | Dashboard |
 | Docs | dock-prod | https://docs.hughboi.cc | This documentation site |
 | UniFi Controller (+ unpoller) | dock-prod | https://unifi.hughboi.cc | Network controller; unpoller exports UniFi metrics to Prometheus |
 | Jellyfin | dock-prod | https://jellyfin.hughboi.cc | Media server |
@@ -294,15 +310,12 @@ each with its reason): [`apps/docker/_sunset/`](../../apps/docker/_sunset/README
 | Immich (eros) | dock-prod | https://eros.hughboi.cc | Second Immich instance (GPU transcoding) |
 | Tube Archivist | dock-prod | https://yt.hughboi.cc | YouTube archiver |
 | Pinchflat | dock-prod | https://pinchflat.hughboi.cc | YouTube downloader (yt-dlp) that writes plain files; replaces Tube Archivist for most content |
-| RomM | dock-prod | https://romm.hughboi.cc | Retro gaming library |
 | Paperless-ngx | dock-prod | https://paperless.hughboi.cc | Document management |
 | Mealie | dock-prod | https://mealie.hughboi.cc | Recipe manager |
 | FreshRSS | dock-prod | https://freshrss.hughboi.cc | RSS reader |
 | Hoarder | dock-prod | https://hoarder.hughboi.cc | Bookmark manager |
 | Grimmory | dock-prod | https://grimmory.hughboi.cc | (see `apps/docker/grimmory/`) |
 | Home Assistant | dock-prod | https://home-assistant.hughboi.cc | Home automation |
-| Syncthing | dock-prod | https://syncthing.hughboi.cc | File sync |
-| File Quantum | dock-prod | https://files.hughboi.cc | Web file manager (FileBrowser Quantum; replaced File Browser 2026-11-24) |
 | Fasten Health | dock-prod | https://fastenhealth.hughboi.cc | Health records |
 | EzBookkeeping | dock-prod | https://bookkeeping.hughboi.cc | Finance tracker |
 | SearXNG | dock-prod | https://search.hughboi.cc | Private search engine |
@@ -321,20 +334,19 @@ Mailrise fed, change-detection.
 3. Add a line for it to `apps/docker/deploy-targets.txt` (host + `sops` or `plain`), then commit,
    push, merge: the merge deploys it ([Deploy on merge](Deploy-On-Merge.md)). By hand: the Semaphore
    `sops-deploy` template (`service=<name>`, Limit = its host)
-4. Add an uptime check for it: an entry in `apps/docker/promgraftail/prometheus/uptime-targets.yaml`
+4. Add an uptime check for it: an entry in `apps/docker/monitoring/prometheus/uptime-targets.yaml`
 
 ---
 
 ## Docker maintenance
 
-Semaphore has **no schedules** of its own. The scheduled ones below are started by `.gitea/workflows/scheduled.yaml` (Roadmap 1.2, done); the others run by hand. Everything on a timer is listed in [Schedules.md](../Schedules.md).
+Semaphore has **no schedules** of its own. The scheduled ones below are started by the scheduled-jobs timers on Athena (`ansible/semaphore/scheduled-jobs.tsv`; Roadmap 1.2, done); the others run by hand. Everything on a timer is listed in [Schedules.md](../Schedules.md).
 
 | Playbook | Schedule | Purpose |
 | --- | --- | --- |
 | `docker/image-prune` | Weekly (template `docker-image-prune`) | Remove unused images on dock-prod |
 | `docker/postgres-maintenance` | Monthly (template `postgres-maintenance`) | VACUUM ANALYZE on all Postgres instances |
 | `docker/compose-health` | By hand | Catch containers that crashed; the `ContainerRestarting` and `ContainerOutOfMemory` alerts cover it day to day |
-| `docker/volume-backup` | By hand | Named volume backup to TrueNAS |
 | `ubuntu/ssl-cert-expiry` | By hand | Certificate expiry report; Prometheus watches every HTTPS endpoint instead ([Certificates](../5-security/Certificates.md)) |
 
 Also automatic (systemd timers that playbooks install on the hosts, not Semaphore): the database dumps (`docker/db-dumps`, daily 23:30 on dock-prod), the Pocket ID snapshots (`docker/pocket-id-backup`, every 15 minutes), the Vaultwarden backup (`vaultwarden/backup.yaml`, daily 08:00) and `docker/repo-sync`, which keeps each host's checkout at `main`. `docker/log-cleanup` was retired with the Loki plugin (2026-11-27).

@@ -12,7 +12,7 @@
 #
 # Tokens are named pve-YYYYMMDDHHMM (UTC, when made). A new one is made only where it is needed:
 # the storage is missing, logs in as someone else, or is not active; or on request
-# (-e rotate=true; quarterly from .gitea/workflows/scheduled.yaml, docs/5-security/rotation.tsv).
+# (-e rotate=true; quarterly from ansible/semaphore/scheduled-jobs.tsv, docs/5-security/rotation.tsv).
 #
 # Make before break, so a failure at any step leaves the working login in place:
 #   1. PBS: a new token next to the old one, with the same permission.
@@ -30,7 +30,6 @@
 # The secret goes from PBS to Proxmox through Ansible's memory and stdin, never logged, not in git;
 # it then lives only in /etc/pve/priv/storage/pbs.pw. Commands that handle it hide their output,
 # and a separate step shows the error text if one fails (the error never contains the secret).
-# The storage "synology-pbs" on pve-srv-1 is not touched.
 #
 #   cd ansible
 #   ansible-playbook playbooks/proxmox/pbs-storage/main.yaml --check

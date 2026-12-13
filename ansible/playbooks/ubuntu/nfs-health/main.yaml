@@ -4,8 +4,9 @@
 #   1. Actually mounted (not just in fstab)
 #   2. Responsive (read test, not a stale handle)
 #   3. Writable (write test, if not mounted :ro)
-# Attempts to re-mount stale or missing mounts.
-# Sends ntfy alert if any mount fails to recover.
+# By default it only reports (and sends ntfy when a mount fails its test). With -e remount=true it
+# also lazily unmounts and re-mounts the failed ones: containers using that mount keep the old,
+# dead handle until they are restarted, so do that knowingly.
 
 - name: NFS mount health check
   hosts: all
@@ -15,6 +16,7 @@
   vars:
     results_dir: "/tmp/nfs-health"
     read_test_timeout: 10    # seconds before considering a read stale
+    remount: false           # -e remount=true: also try to re-mount what failed
 
   tasks:
     - name: NFS health check
@@ -72,7 +74,9 @@
               umount -l "$mp" 2>/dev/null || true
               mount "$mp" 2>&1 && echo "Re-mounted $mp OK" || echo "Re-mount FAILED: $mp"
           loop: "{{ mount_tests.results }}"
-          when: item.rc != 0
+          loop_control:
+            label: "{{ item.item }}"   # the mount, not the whole result (the log was unreadable)
+          when: (remount | bool) and item.rc != 0
           register: remount_results
           changed_when: true
 
@@ -88,6 +92,8 @@
                 echo "RECOVERED: $mp"
               fi
           loop: "{{ remount_results.results | default([]) }}"
+          loop_control:
+            label: "{{ item.item.item | default('-') }}"
           when: item.changed | default(false)
           register: retest_results
           changed_when: false
@@ -140,7 +146,7 @@
             dest: "/tmp/nfs-health/{{ inventory_hostname }}.txt"
             flat: true
 
-        - name: Alert if mounts are unrecoverable
+        - name: Alert if a mount failed its test
           ansible.builtin.uri:
             url: "{{ ntfy_url }}"
             method: POST
@@ -151,7 +157,7 @@
             body: |
               NFS mount issues on {{ inventory_hostname }}:
               {{ failed_mounts | join('\n') }}
-              Manual intervention required.
+              {{ 'A re-mount was tried.' if (remount | bool) else 'Nothing was changed. Re-mount with: nfs-health, remount=true' }}
               Time: {{ ansible_facts.date_time.iso8601 }}
             body_format: raw
             status_code: 200

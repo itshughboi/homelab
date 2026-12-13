@@ -1,0 +1,150 @@
+---
+# Is the private GitHub copy of this repo current, and still private? A check on Athena every six
+# hours, reported like a backup (backup-report repo-mirror): BackupFailed, BackupStale and
+# BackupNeverReported cover it, critical, repeated every 6 h. Script: files/repo-mirror-check.
+#
+# The copy is github.com/itshughboi/homelab-mirror, pushed by Gitea's own push mirror. It is the
+# only full copy of the repo (history, encrypted secrets, firewall and Tailscale files) outside the
+# house, and the one a rebuild after losing pve-srv-1 starts from (docs/BUILD.md).
+#
+# Reading a private repo needs a login. This uses a deploy key made on Athena (the private half
+# never leaves it), which you add once to the GitHub repo as READ-ONLY. No token, nothing to expire.
+#
+#   (cd ansible && ansible-playbook playbooks/backup/repo-mirror-check/main.yaml)
+#   Semaphore: template repo-mirror-check
+#
+# First run: it makes the key, shows the public half and stops. Add it in GitHub (the repo, Settings,
+# Deploy keys, Add deploy key, "Allow write access" NOT ticked), then run it again: it installs the
+# timer and does one check.
+- name: Repo mirror check on Athena
+  hosts: mgmt
+  gather_facts: false
+  become: true
+  vars:
+    check_user: hughboi
+    key_path: /home/hughboi/.ssh/github-mirror-check
+    github_repo: itshughboi/homelab-mirror
+  tasks:
+    - name: The key that reads the GitHub copy (made here, once)
+      ansible.builtin.command:
+        cmd: runuser -u {{ check_user }} -- ssh-keygen -q -t ed25519 -N "" -C "repo-mirror-check@{{ inventory_hostname }}" -f {{ key_path }}
+        creates: "{{ key_path }}"
+
+    - name: SSH entry for GitHub (this key only)
+      ansible.builtin.blockinfile:
+        path: /home/{{ check_user }}/.ssh/config
+        create: true
+        owner: "{{ check_user }}"
+        group: "{{ check_user }}"
+        mode: "0600"
+        marker: "# {mark} managed by ansible/playbooks/backup/repo-mirror-check"
+        block: |
+          Host github-mirror
+            HostName github.com
+            User git
+            IdentityFile {{ key_path }}
+            IdentitiesOnly yes
+            StrictHostKeyChecking accept-new
+
+    - name: Can Athena read the GitHub copy?
+      ansible.builtin.command:
+        cmd: runuser -u {{ check_user }} -- git ls-remote github-mirror:{{ github_repo }}.git refs/heads/main
+      register: can_read
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: The public half of the key
+      ansible.builtin.slurp:
+        src: "{{ key_path }}.pub"
+      register: pub
+      when: can_read.rc != 0
+
+    - name: Not yet - add the key to GitHub, then run this again
+      ansible.builtin.fail:
+        msg:
+          - "GitHub does not know this key yet. Add it as a READ-ONLY deploy key:"
+          - "https://github.com/{{ github_repo }}/settings/keys/new   (title: repo-mirror-check athena; leave 'Allow write access' unticked)"
+          - "{{ pub.content | b64decode | trim }}"
+          - "Then run this playbook again. Nothing was installed."
+      when: can_read.rc != 0
+
+    - name: The script
+      ansible.builtin.copy:
+        src: files/repo-mirror-check
+        dest: /usr/local/sbin/repo-mirror-check
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: The metrics file, owned by the user the check runs as
+      ansible.builtin.copy:
+        content: ""
+        dest: /var/lib/prometheus/node-exporter/backup_repo-mirror.prom
+        owner: "{{ check_user }}"
+        group: "{{ check_user }}"
+        mode: "0644"
+        force: false
+
+    - name: Service and timer
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        owner: root
+        group: root
+        mode: "0644"
+        content: "{{ item.content }}"
+      loop:
+        - name: repo-mirror-check.service
+          content: |
+            # Managed by ansible/playbooks/backup/repo-mirror-check
+            [Unit]
+            Description=Is the private GitHub copy of the homelab repo current and private?
+            Wants=network-online.target
+            After=network-online.target
+            [Service]
+            Type=oneshot
+            User={{ check_user }}
+            ExecStart=/usr/local/sbin/repo-mirror-check
+        - name: repo-mirror-check.timer
+          content: |
+            # Managed by ansible/playbooks/backup/repo-mirror-check
+            [Unit]
+            Description=Check the GitHub copy of the homelab repo every six hours
+            [Timer]
+            OnBootSec=15min
+            OnUnitActiveSec=6h
+            RandomizedDelaySec=10min
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: "{{ item.name }}"
+      register: units
+
+    - name: The timer runs
+      ansible.builtin.systemd_service:
+        name: repo-mirror-check.timer
+        enabled: true
+        state: started
+        daemon_reload: "{{ units is changed }}"
+      when: not ansible_check_mode
+
+    - name: One check now
+      ansible.builtin.command: systemctl start repo-mirror-check.service
+      register: first
+      changed_when: false
+      failed_when: false
+      when: not ansible_check_mode
+
+    - name: What it said
+      # the script's own lines (ok: ... / FAIL: ...), not systemd's "Finished ..."
+      ansible.builtin.shell: journalctl -u repo-mirror-check.service -n 12 --no-pager -o cat | grep -E '^(ok|FAIL):' | tail -1
+      register: said
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Result
+      ansible.builtin.assert:
+        that: first.rc == 0
+        fail_msg: "{{ said.stdout | default('the check failed; on Athena: journalctl -u repo-mirror-check -n 20', true) }}"
+        success_msg: "{{ said.stdout | default('the check passed', true) }}"
+      when: not ansible_check_mode

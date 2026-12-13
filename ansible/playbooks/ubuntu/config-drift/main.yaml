@@ -2,7 +2,7 @@
 # Config drift check on Athena: every hour, compare the live UniFi firewall, the Tailscale policy
 # and the Tailscale device tags with what git says (scripts/config-drift.sh, read-only) and write
 # the result as Prometheus metrics. The central Prometheus alerts when live and git disagree
-# (apps/docker/promgraftail/prometheus/rules/drift.yaml).
+# (apps/docker/monitoring/prometheus/rules/drift.yaml).
 #
 # Why Athena: the check decrypts two read-only logins with the homelab age key, which lives here
 # (~/.config/sops/age/keys.txt), and Athena is outside both dock-prod and the cluster.

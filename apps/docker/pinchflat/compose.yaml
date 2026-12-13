@@ -20,7 +20,14 @@ services:
     volumes:
       # SQLite database: keep on local disk, not on the NFS share
       - /home/hughboi/data/pinchflat/config:/config
-      - /mnt/truenas/yt-archive/pinchflat:/downloads
+      # On TrueNAS (the yt-archive NFS mount). create_host_path: false = when the share is not
+      # mounted Pinchflat does not start, instead of Docker creating the folder on local disk and
+      # Pinchflat filling dock-prod's root disk.
+      - type: bind
+        source: /mnt/truenas/yt-archive/pinchflat
+        target: /downloads
+        bind:
+          create_host_path: false
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.pinchflat.entrypoints=http"

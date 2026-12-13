@@ -21,4 +21,4 @@ Edit `expected_ports` in vars to match your environment before running against a
 
 ## Schedule
 
-Monthly, on the 1st (`.gitea/workflows/scheduled.yaml` starts the Semaphore template `audit-listening-ports`), or by hand after any infrastructure change that could expose new services.
+Monthly, on the 1st (the scheduled-jobs timers on Athena start the Semaphore template `audit-listening-ports`), or by hand after any infrastructure change that could expose new services.

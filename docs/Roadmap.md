@@ -26,7 +26,7 @@ issue instead of being repeated. Owner tasks are in #157.
 
 ## Phase 1: make it run itself (now, on the current lab)
 
-1. **Renovate** (images, Helm charts, Talos/k8s versions, Terraform providers, Actions).
+1. **Renovate** (images, Helm charts, Talos/k8s versions, OpenTofu providers, Actions).
    - *Why:* every version is pinned (good), so nothing updates unless someone bumps it.
    - *What:* a scheduled Gitea Actions workflow runs Renovate against this repo. Policy: patch and
      digest updates **auto-merge** once CI is green (Gitea "merge when checks succeed"); minor
@@ -40,14 +40,14 @@ issue instead of being repeated. Owner tasks are in #157.
    - *What:* Semaphore templates + schedules created from a file in the repo (Semaphore API), e.g.
      weekly: image prune, disk/SMART report, cert expiry; monthly: OS patching (below), Lynis scan,
      restore drill; daily: backup verification. Results to ntfy `/homelab`.
-   - *State (2026-11-30):* **done, built differently.** The templates are a file in git (`ansible/semaphore/templates.json`, applied with `scripts/semaphore-templates.sh`). Semaphore itself still has no schedules: `.gitea/workflows/scheduled.yaml` decides when and starts the templates (weekly: image prune, disk health, SSH baseline, snapshot prune; monthly: SSH, user and port audits, host and VM inventory, Lynis, Postgres maintenance), and a failed job pings ntfy `/ci`. Certificate expiry is watched by Prometheus instead, and PBS verifies backups daily by itself. Not scheduled yet: OS updates (item 3), the Vaultwarden database vacuum and a restore drill. Everything on a timer: [Schedules.md](Schedules.md).
+   - *State (2026-11-30):* **done, built differently.** The templates are a file in git (`ansible/semaphore/templates.json`, applied with `scripts/semaphore-templates.sh`). Semaphore itself still has no schedules: `ansible/semaphore/scheduled-jobs.tsv` (timers on Athena since 2026-12-12) decides when and starts the templates (weekly: image prune, disk health, SSH baseline, snapshot prune; monthly: SSH, user and port audits, host and VM inventory, Lynis, Postgres maintenance), and a failed job pings ntfy `/ci`. Certificate expiry is watched by Prometheus instead, and PBS verifies backups daily by itself. Not scheduled yet: OS updates (item 3), the Vaultwarden database vacuum and a restore drill. Everything on a timer: [Schedules.md](Schedules.md).
 3. **OS patching that doesn't need you.**
    - Docker VMs: unattended-upgrades for **all** updates (not only security), automatic reboot in a
      window when required, ntfy on reboot. Ansible-managed.
    - Proxmox: monthly `cluster-update` playbook (exists) from Semaphore: apt dist-upgrade, reboot
      only if the kernel changed, with all VMs shut down/started cleanly (guest agents). Today it's
      one host, so that's a short outage per month; with the cluster it becomes a rolling update.
-   - *State (2026-11-30):* open. The playbooks exist (`ansible/playbooks/ubuntu/update`, `ansible/playbooks/proxmox/cluster-update`) but neither is a Semaphore template or in `.gitea/workflows/scheduled.yaml`, whose header lists OS updates as still to come.
+   - *State (2026-11-30):* open. The playbooks exist (`ansible/playbooks/ubuntu/update`, `ansible/playbooks/proxmox/cluster-update`) but neither is a Semaphore template or in `ansible/semaphore/scheduled-jobs.tsv`.
 4. **Ansible overhaul** (requested): one inventory, shared variables (ntfy URL, hosts) in
    `group_vars`, dead playbooks to `_sunset/`, every playbook syntax-checked in CI and dry-run
    (`--check`) where safe, new maintenance playbooks. A tidy `ansible/` you can learn in one look.
@@ -58,11 +58,11 @@ issue instead of being repeated. Owner tasks are in #157.
    - PBS: verify jobs + prune/GC schedules on the datastore, and alert on failed tasks (exporter
      already deployed; blocked only by the unmounted Synology datastore).
    - Off-site: when the extra storage arrives (#6).
-   - *State (2026-11-30):* restic and PBS **done**, off-site open. restic and every other backup job report through `backup-report`, and Prometheus alerts when one fails, goes stale or stops reporting (`apps/docker/promgraftail/prometheus/rules/backups.yaml`). PBS's verify, prune and garbage-collection jobs are in git (`proxmox/pbs-jobs.json`), `pbs-freshness` alerts when a VM's newest backup is too old, and PBS sends its own task results to ntfy `/pbs`. The Synology datastore is still untouched and there is no second copy ([Backup-Recovery.md](Backup-Recovery.md)).
+   - *State (2026-11-30):* restic and PBS **done**, off-site open. restic and every other backup job report through `backup-report`, and Prometheus alerts when one fails, goes stale or stops reporting (`apps/docker/monitoring/prometheus/rules/backups.yaml`). PBS's verify, prune and garbage-collection jobs are in git (`proxmox/pbs-jobs.json`), `pbs-freshness` alerts when a VM's newest backup is too old, and PBS sends its own task results to ntfy `/pbs`. The Synology datastore is still untouched and there is no second copy ([Backup-Recovery.md](Backup-Recovery.md)).
 6. **Trim the Docker monitoring stack.** Keep exporters on the Docker hosts; one Grafana / Loki /
    Prometheus (the cluster's) for everything. Retire InfluxDB + Telegraf (container metrics via
    cAdvisor or Alloy instead). The Docker Alertmanager is already gone (#158).
-   - *State (2026-11-30):* **decided the other way.** The one central stack is the Docker one (`apps/docker/promgraftail` on dock-prod: Prometheus, Alertmanager, Grafana, Loki), because alerting must not depend on the cluster it watches; the cluster's Prometheus sends its metrics and alerts there and runs a second Alertmanager as an HA pair ([Notifications.md](Notifications.md)). cAdvisor and Alloy are in. Still open: InfluxDB and Telegraf are still in the compose file.
+   - *State (2026-11-30):* **decided the other way.** The one central stack is the Docker one (`apps/docker/monitoring`: Prometheus, Alertmanager, Grafana, Loki; on dock-prod until 2026-12-07, now on its own VM, `monitor`), because alerting must not depend on the cluster it watches; the cluster's Prometheus sends its metrics and alerts there and runs a second Alertmanager as an HA pair ([Notifications.md](Notifications.md)). cAdvisor and Alloy are in. *2026-12-07:* InfluxDB and Telegraf **retired** (`apps/docker/_sunset/telegraf-influxdb`), and the stack moved to the monitor VM; dock-prod only runs the agents (`apps/docker/alloy-dock-prod`), which push.
 7. **Retire tools GitOps made redundant:** Portainer (manual changes = drift), Glances (Grafana's
    node dashboards cover it). Prune the 121 images on dock-prod (64 containers).
    - *State (2026-11-30):* image pruning **done** (weekly `docker-image-prune`). Portainer and Glances are still deployed (`apps/docker/portainer`, `apps/docker/glances`).
@@ -72,10 +72,10 @@ issue instead of being repeated. Owner tasks are in #157.
 Decisions so far: next-build notes (Longhorn on the 500 GB SATA disks, AMD iGPU, Pocket ID OIDC on
 the API server, Arc A380 out of dock-prod).
 
-- **Everything from git, including the cluster itself:** Proxmox VMs by Terraform (+ cloud-init),
+- **Everything from git, including the cluster itself:** Proxmox VMs by OpenTofu (+ cloud-init),
   Talos machine configs from the repo (talhelper or plain patches), then Argo CD takes over. A
-  rebuild is `terraform apply` + `bootstrap.sh` + wait.
-  - *State (2026-11-30):* **done** with OpenTofu in `terraform/talos` (six VMs, one control plane and one worker per mini PC, machine configs from `talos/lab/` as plain patches, no talhelper), then `talos/lab/scripts/bootstrap.sh` and `apps/kubernetes/talos/deploy.sh`. A rebuild with new VM IDs (351-353, 361-363) is planned for December 2026.
+  rebuild is `tofu apply` + `bootstrap.sh` + wait.
+  - *State (2026-11-30):* **done** with OpenTofu in `opentofu/talos` (six VMs, one control plane and one worker per mini PC, machine configs from `talos/lab/` as plain patches, no talhelper), then `talos/lab/scripts/bootstrap.sh` and `apps/kubernetes/talos/deploy.sh`. A rebuild with new VM IDs (351-353, 361-363) is planned for December 2026.
 - **Talos and Kubernetes upgrades on autopilot:** an upgrade controller (e.g. *tuppr* or
   system-upgrade-controller with `talosctl`), driven by version bumps that Renovate opens.
   - *State (2026-11-30):* half done. Renovate opens the Talos and Cilium PRs, but there is no upgrade controller in the cluster: the upgrade itself is still run by hand (`talos/lab/scripts/upgrade.sh`, [9-talos 12.4](9-talos/12-Operations.md#124-upgrade-talos)).
@@ -84,7 +84,7 @@ the API server, Arc A380 out of dock-prod).
 - **Platform completeness:** egress NetworkPolicies, securityContext everywhere, Trivy Operator,
   Kyverno (or Pod Security admission) policies, Velero or Longhorn backups to TrueNAS + off-site,
   Reloader (pods restart when their secret changes), descheduler.
-  - *State (2026-11-30):* descheduler is deployed. Trivy Operator, Kyverno, Velero and Reloader are not in `apps/kubernetes/talos/`. Longhorn backups to TrueNAS exist but are paused since 2026-11-30 until the 40 TB pool is in; the daily PBS backup of the Talos VMs stands in.
+  - *State (2026-11-30):* descheduler is deployed. Trivy Operator, Kyverno, Velero and Reloader are not in `apps/kubernetes/talos/`. Longhorn and etcd backups to TrueNAS run nightly again since 2026-12-08 (over a VLAN 40 card); the daily PBS backup of the Talos VMs is a second copy.
 - **One monitoring stack** on the cluster, scraping the Docker hosts, Proxmox, PBS, the NAS units
   and UniFi.
   - *State (2026-11-30):* decided the other way, see Phase 1 item 6: the central stack is on dock-prod and the cluster sends to it.
@@ -99,7 +99,7 @@ What should stay on Docker even with a cluster (it must work when the cluster do
 Vaultwarden, ntfy, AdGuard**, and anything needing the Arc GPU until it's gone. Everything else
 moves. Then:
 
-- **dock-prod as cattle:** rebuild it from the cloud-init VM template with Terraform + an Ansible
+- **dock-prod as cattle:** rebuild it from the cloud-init VM template with OpenTofu + an Ansible
   bootstrap instead of converting the hand-installed VM in place. With `ssh_deletekeys: false` and a
   fixed instance-id, cloud-init stops being a surprise (the Athena host-key change on 2026-10-22).
   Data comes back from restic/PBS; compose comes from git.

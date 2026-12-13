@@ -1,7 +1,7 @@
 ---
 # Install backup-report (ansible/files/backup-report) on the Docker hosts: the one helper every
 # backup job calls with its result. It writes node_exporter textfile metrics (alerts in
-# apps/docker/promgraftail/prometheus/rules/backups.yaml) and sends an urgent ntfy on failure.
+# apps/docker/monitoring/prometheus/rules/backups.yaml) and sends an urgent ntfy on failure.
 # The backup playbooks run this too, so it's only needed on its own for a new host.
 #
 #   ansible-playbook playbooks/ubuntu/backup-report/main.yaml

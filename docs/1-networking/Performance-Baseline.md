@@ -125,7 +125,7 @@ curl -A Mozilla/5.0 -o /dev/null -w '%{speed_download}\n' 'https://speed.cloudfl
 
 ## Mini-PC Talos cluster (2026-10-25)
 
-Measured with `talos/lab/scripts/net-audit.sh` on the Terraform-built cluster (6 VMs on
+Measured with `talos/lab/scripts/net-audit.sh` on the OpenTofu-built cluster (6 VMs on
 pve-srv-2/3, VLAN 30), right after the move from pve-srv-1. Re-run it after any network change.
 
 | Path | Result | vs the pve-srv-1 lab (one host) |

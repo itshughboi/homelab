@@ -5,11 +5,11 @@
 #   scripts/config-drift.sh                    print the result of every check
 #   scripts/config-drift.sh --metrics FILE     also write Prometheus metrics to FILE (node
 #                                              exporter's textfile collector), for the alerts
-#                                              in apps/docker/promgraftail/prometheus/rules/drift.yaml
+#                                              in apps/docker/monitoring/prometheus/rules/drift.yaml
 #
 # Checks, and the read-only login each one uses (no person, no prompt):
-#   unifi-firewall     scripts/unifi-firewall.sh diff      the read-only UniFi account in
-#                                                          apps/docker/unifi/.env.sops
+#   unifi-firewall     scripts/unifi-firewall.sh diff      the view-only UniFi account in
+#                                                          network/unifi/poller-secrets.sops.yaml
 #   tailscale-policy   scripts/tailscale-policy.sh         the read-only Tailscale OAuth client in
 #   tailscale-devices  scripts/tailscale-devices.sh        network/tailscale/secrets.sops.yaml
 #   tailscale-dns      scripts/tailscale-dns.sh            the same client (needs DNS: Read); skipped
@@ -30,6 +30,14 @@
 #                                                          (ansible/playbooks/ubuntu/config-drift)
 #   root-tfa           scripts/root-tfa.sh                 the same key: root@pam still has a second
 #                                                          factor and recovery keys on Proxmox and PBS
+#   opentofu-bootstrap scripts/tofu.sh <folder> drift      the read-only Proxmox token
+#   opentofu-vms                                           (opentofu/vms/proxmox-plan.sops.yaml) and the
+#   opentofu-talos                                         state on this host: the VMs on pve-srv-1 still
+#                                                          match opentofu/bootstrap and opentofu/vms,
+#                                                          the Talos VMs and node configs opentofu/talos
+#                                                          (its own token until it gets a read-only one).
+#                                                          Not pbs (a test VM that is built and thrown
+#                                                          away)
 # Not checked: scripts/unifi-ports.sh (a one-off change, not a file) and unifi-speedtest.sh.
 # Also written, not a drift check: days left until each secret in docs/5-security/rotation.tsv is
 # due to be replaced (scripts/secret-rotation.sh prom), for the alert SecretRotationDue.
@@ -53,6 +61,8 @@ record() { # name state detail
 }
 
 # stdin from /dev/null everywhere: a script that would ask for a password fails instead of waiting.
+# One UniFi login for all the checks below (UniFi OS refuses logins that come too fast): scripts/unifi-login.sh.
+UNIFI_SESSION_DIR=$(mktemp -d); export UNIFI_SESSION_DIR
 out=$(scripts/unifi-firewall.sh diff 2>&1 </dev/null); rc=$?
 case $rc in 0) record unifi-firewall 0 "";; 1) record unifi-firewall 1 "$out";; *) record unifi-firewall 2 "$out";; esac
 
@@ -71,6 +81,7 @@ else record unifi-clients 0 ""; fi
 # Port forwards: none should exist (network/unifi/port-forwards.tsv), and UPnP must stay off.
 out=$(scripts/unifi-portforwards.sh 2>&1 </dev/null); rc=$?
 case $rc in 0) record unifi-port-forwards 0 "";; 1) record unifi-port-forwards 1 "$out";; *) record unifi-port-forwards 2 "$out";; esac
+( JAR=; . scripts/unifi-login.sh; unifi_session_end ) >/dev/null 2>&1; rm -rf "$UNIFI_SESSION_DIR"; unset UNIFI_SESSION_DIR
 
 CID=""; CS=""
 if [[ -r $SECRETS ]]; then
@@ -118,6 +129,16 @@ done
 # it must have one). Same key, same exit codes.
 out=$(SSH_KEY=$DRIFT_KEY scripts/root-tfa.sh 2>&1 </dev/null); rc=$?
 case $rc in 0) record root-tfa 0 "";; 1) record root-tfa 1 "$(grep MISSING <<<"$out")";; *) record root-tfa 2 "$out";; esac
+
+# OpenTofu: a plan per folder (tofu.sh drift: 0 in sync, 1 a change planned, 2 failed). A new Ubuntu
+# release of the template's cloud image shows here too: a change waiting to be applied.
+for f in bootstrap vms talos; do
+  out=$(scripts/tofu.sh "$f" drift 2>&1 </dev/null); rc=$?
+  if (( rc == 0 )); then record "opentofu-$f" 0 ""
+  elif (( rc == 1 )) && grep -qE '^(Plan:|.*Plan: )' <<<"$out"; then
+    record "opentofu-$f" 1 "$(grep -E '^  [-+~!] ' <<<"$out")"
+  else record "opentofu-$f" 2 "$(tail -15 <<<"$out")"; fi
+done
 
 # Secret rotation: not drift, but read from git on the same hourly run.
 rotation=$(scripts/secret-rotation.sh prom 2>/dev/null) || rotation=""

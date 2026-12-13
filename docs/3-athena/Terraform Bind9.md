@@ -1,6 +1,6 @@
 # Terraform + Bind9 DNS Integration
 
-> [!NOTE] Retired 2026-11-30. DNS records are now a file, `network/dns/hughboi.cc.tsv`, applied as signed updates by `scripts/dns-records.sh` (on merge, through Semaphore). The Terraform workspace moved to `terraform/_sunset/bind9`. The section on hand-editing a dynamic zone below is still how BIND behaves.
+> [!NOTE] Retired 2026-11-30. DNS records are now a file, `network/dns/hughboi.cc.tsv`, applied as signed updates by `scripts/dns-records.sh` (on merge, through Semaphore). The Terraform workspace moved to `opentofu/_sunset/bind9`. The section on hand-editing a dynamic zone below is still how BIND behaves.
 
 Reference: https://registry.terraform.io/providers/hashicorp/dns/latest/docs
 
@@ -59,7 +59,7 @@ Restart the container to apply.
 
 ```sh
 # from a clone of the repo (gitea.hughboi.cc/hughboi/homelab, mirrored to GitHub)
-cd terraform/_sunset/bind9   # retired workspace, kept as a record
+cd opentofu/_sunset/bind9   # retired workspace, kept as a record
 
 terraform init
 terraform plan

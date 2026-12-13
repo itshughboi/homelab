@@ -1,0 +1,6 @@
+.terraform/
+tfplan
+tfplan.txt
+terraform.tfstate.backup
+# The state is committed here on purpose (state.tf): OpenTofu encrypts it before writing it.
+!terraform.tfstate

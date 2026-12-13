@@ -14,6 +14,7 @@ resources:
   - monitoring/alertmanager-peer.yaml
   - longhorn/recurring-jobs.yaml
   - etcd-backup/etcd-backup.yaml
+  - network/storage-vlan-egress.yaml
 generators:
   - ksops.yaml
 configMapGenerator:
@@ -27,7 +28,7 @@ configMapGenerator:
   # The grafana_folder annotation puts each one in the same Grafana folder as on dock-prod (the
   # folder it sits in under grafana/dashboards/), so a dashboard is in the same place in both.
   # ONE copy of every dashboard (2026-11-07): the central Grafana's files on dock-prod
-  # (apps/docker/promgraftail/grafana/dashboards/). This fallback Grafana loads the ones it has data
+  # (apps/docker/monitoring/grafana/dashboards/). This fallback Grafana loads the ones it has data
   # for straight from there; they pick their datasource through ${DS_PROM}/${DS_LOKI} variables, so
   # the same JSON works in both. Reading files outside this folder needs kustomize's
   # --load-restrictor LoadRestrictionsNone (Argo CD kustomize.buildOptions, CI, apps.sh, deploy.sh).
@@ -37,7 +38,7 @@ configMapGenerator:
   - name: grafana-dashboard-longhorn
     namespace: monitoring
     files:
-      - longhorn.json=../../../docker/promgraftail/grafana/dashboards/Storage/longhorn.json
+      - longhorn.json=../../../docker/monitoring/grafana/dashboards/Storage/longhorn.json
     options:
       disableNameSuffixHash: true
       labels:
@@ -47,7 +48,7 @@ configMapGenerator:
   - name: grafana-dashboard-pbs
     namespace: monitoring
     files:
-      - pbs.json=../../../docker/promgraftail/grafana/dashboards/Storage/pbs.json
+      - pbs.json=../../../docker/monitoring/grafana/dashboards/Storage/pbs.json
     options:
       disableNameSuffixHash: true
       labels:
@@ -57,7 +58,7 @@ configMapGenerator:
   - name: grafana-dashboard-synology
     namespace: monitoring
     files:
-      - synology.json=../../../docker/promgraftail/grafana/dashboards/Storage/synology.json
+      - synology.json=../../../docker/monitoring/grafana/dashboards/Storage/synology.json
     options:
       disableNameSuffixHash: true
       labels:
@@ -67,7 +68,7 @@ configMapGenerator:
   - name: grafana-dashboard-truenas
     namespace: monitoring
     files:
-      - truenas.json=../../../docker/promgraftail/grafana/dashboards/Storage/truenas.json
+      - truenas.json=../../../docker/monitoring/grafana/dashboards/Storage/truenas.json
     options:
       disableNameSuffixHash: true
       labels:
@@ -77,7 +78,7 @@ configMapGenerator:
   - name: grafana-dashboard-truenas-disks
     namespace: monitoring
     files:
-      - truenas-disks.json=../../../docker/promgraftail/grafana/dashboards/Storage/truenas-disks.json
+      - truenas-disks.json=../../../docker/monitoring/grafana/dashboards/Storage/truenas-disks.json
     options:
       disableNameSuffixHash: true
       labels:
@@ -87,7 +88,7 @@ configMapGenerator:
   - name: grafana-dashboard-truenas-temps
     namespace: monitoring
     files:
-      - truenas-temps.json=../../../docker/promgraftail/grafana/dashboards/Storage/truenas-temps.json
+      - truenas-temps.json=../../../docker/monitoring/grafana/dashboards/Storage/truenas-temps.json
     options:
       disableNameSuffixHash: true
       labels:
@@ -97,7 +98,7 @@ configMapGenerator:
   - name: grafana-dashboard-dns
     namespace: monitoring
     files:
-      - dns.json=../../../docker/promgraftail/grafana/dashboards/DNS/dns-overview.json
+      - dns.json=../../../docker/monitoring/grafana/dashboards/DNS/dns-overview.json
     options:
       disableNameSuffixHash: true
       labels:
@@ -108,7 +109,7 @@ configMapGenerator:
   - name: grafana-dashboard-host-temperatures
     namespace: monitoring
     files:
-      - host-temperatures.json=../../../docker/promgraftail/grafana/dashboards/Infrastructure/host-temperatures.json
+      - host-temperatures.json=../../../docker/monitoring/grafana/dashboards/Infrastructure/host-temperatures.json
     options:
       disableNameSuffixHash: true
       labels:
@@ -119,7 +120,7 @@ configMapGenerator:
   - name: grafana-dashboard-proxmox-hosts-overview
     namespace: monitoring
     files:
-      - proxmox-hosts-overview.json=../../../docker/promgraftail/grafana/dashboards/Proxmox/proxmox-hosts-overview.json
+      - proxmox-hosts-overview.json=../../../docker/monitoring/grafana/dashboards/Proxmox/proxmox-hosts-overview.json
     options:
       disableNameSuffixHash: true
       labels:
@@ -132,6 +133,6 @@ secretGenerator:
   - name: alertmanager-config
     namespace: monitoring
     files:
-      - alertmanager.yaml=../../../docker/promgraftail/alertmanager/alertmanager.yaml
+      - alertmanager.yaml=../../../docker/monitoring/alertmanager/alertmanager.yaml
     options:
       disableNameSuffixHash: true

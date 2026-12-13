@@ -10,16 +10,16 @@ a service takes, and points at that route's guide.
 | | **Docker** (Compose) | **Talos** |
 |---|---|---|
 | What it is | Containers on one VM, managed with Docker Compose | Kubernetes on Talos Linux: an immutable OS managed only through an API (no SSH) |
-| Where | `dock-prod` (production services), Athena (management: DNS, Git, Semaphore) | 6 VMs on the mini PCs pve-srv-2/3/4 (3 control planes, 3 workers, VMs 901-906, VLAN 30), one control plane + one worker per mini PC, built with OpenTofu (`terraform/talos`) |
+| Where | `dock-prod` (production services), Athena (management: DNS, Git, Semaphore) | 6 VMs on the mini PCs pve-srv-2/3/4 (3 control planes, 3 workers, VMs 901-906, VLAN 30), one control plane + one worker per mini PC, built with OpenTofu (`opentofu/talos`) |
 | Survives a host or VM going down | No (single VM; containers restart) | Yes, a VM or one mini PC (3 control planes on 3 hosts, Talos VIP, Cilium L2) |
 | Ingress | Traefik on dock-prod, `10.10.10.10` | Traefik on Cilium `10.10.30.71` (lab copies on `*.talos.hughboi.cc`) |
-| Storage | Docker volumes and bind mounts on dock-prod, NFS from TrueNAS | Longhorn on worker data disks. Its nightly backups to TrueNAS are paused since 2026-11-30 until the new pool is in; a daily PBS backup of the whole VMs stands in ([Backup-Recovery](Backup-Recovery.md)) |
+| Storage | Docker volumes and bind mounts on dock-prod, NFS from TrueNAS | Longhorn on worker data disks. Nightly backups to TrueNAS over VLAN 40, plus a daily PBS backup of the whole VMs ([Backup-Recovery](Backup-Recovery.md)) |
 | Secrets | SOPS + age `.env.sops`, decrypted at deploy time | SOPS + age in git, decrypted in-cluster by Argo CD (KSOPS) |
 | How changes are deployed | Merge to main → Gitea workflow → Semaphore → Ansible `sops-deploy`, per changed service ([Deploy on merge](6-docker/Deploy-On-Merge.md)) | Merge to main → Argo CD syncs (GitOps) |
 | Version updates | Renovate PRs; patch/digest merge themselves after green CI ([Renovate](Renovate.md)) | Same |
 | OS underneath | Ubuntu (SSH, apt, unattended security updates) | Talos: no shell, upgraded as a whole image (by hand today) |
 | Pod networking | Docker bridges | Cilium (eBPF, native routing), Hubble |
-| Monitoring and alerts | Central stack on dock-prod (`promgraftail`: Prometheus, Alertmanager, Grafana, Loki, blackbox uptime checks) | The cluster's Prometheus evaluates its own rules and sends alerts and metrics to the central stack; the cluster's Alertmanager runs the same config as the central one, as an HA pair ([Notifications](Notifications.md)) |
+| Monitoring and alerts | Central stack on the monitor VM (`apps/docker/monitoring`: Prometheus, Alertmanager, Grafana, Loki, blackbox uptime checks) | The cluster's Prometheus evaluates its own rules and sends alerts and metrics to the central stack; the cluster's Alertmanager runs the same config as the central one, as an HA pair ([Notifications](Notifications.md)) |
 | State (2026-11) | **Production**: every live service runs here | **Lab**: apps run as fresh, empty instances; data stays on Docker until an app is migrated |
 | Guide | [6 · Docker](6-docker/index.md) | [9 · Talos](9-talos/index.md) |
 

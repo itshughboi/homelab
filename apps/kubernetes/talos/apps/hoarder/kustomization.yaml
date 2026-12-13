@@ -53,3 +53,4 @@ generators:
 # Default-deny ingress + the allows every app needs (traefik, monitoring, homepage, own namespace)
 components:
   - ../../components/default-deny-ingress
+  - ../../components/keep-volumes   # volume claims are never pruned (R-22)

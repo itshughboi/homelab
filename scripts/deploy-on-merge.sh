@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # deploy-on-merge.sh <before-sha> <after-sha> [--plan]
 #
-# Run by the deploy-docker job of .gitea/workflows/ci.yaml (after ci-ok) on every push to main that
-# touches apps/docker/ or docs/; .gitea/workflows/deploy-docker.yaml re-runs it by hand.
+# Run by merge-watch on Athena (scripts/merge-watch.sh) once ci-ok is green for a merge to main that
+# touches apps/docker/ or docs/. Re-run a range: ansible/playbooks/ubuntu/merge-watch/README.md.
 # Works out which services changed between the two commits, looks each one up in
 # apps/docker/deploy-targets.txt, and starts the matching Semaphore task (sops-deploy with the
 # right Limit, or bind9-deploy). One service at a time; waits for each task and stops at the first
-# failure, so the CI job goes red and nothing after it is deployed.
+# failure, so the CI job goes red and nothing after it is deployed. Each sops-deploy task gets the
+# commit CI tested (deploy_sha) and skips a service whose files main has changed again since: the
+# newer commit's own deploy, after its CI, handles it.
 #
 # --plan prints what it would do and calls nothing (run it locally to check a range of commits;
 # needs bash 4+, e.g. Homebrew's, and MAP_FROM=HEAD for commits from before the map existed):
@@ -121,7 +123,8 @@ for svc in "${todo[@]}"; do
   echo "== $svc ($mode on $host)"
   case $mode in
     sops|plain)
-      env=$(jq -c -n --arg s "$svc" --arg p "$mode" '{service: $s} + (if $p == "plain" then {allow_no_secrets: "true"} else {} end)')
+      # deploy_sha: the commit CI tested; sops-deploy refuses to ship newer files for the service.
+      env=$(jq -c -n --arg s "$svc" --arg p "$mode" --arg sha "$AFTER" '{service: $s, deploy_sha: $sha} + (if $p == "plain" then {allow_no_secrets: "true"} else {} end)')
       body=$(jq -c -n --arg e "$env" --arg h "$host" '{environment: $e, params: {limit: [$h]}}')
       tmpl=sops-deploy ;;
     bind9)

@@ -1,6 +1,6 @@
 http:
-  # Per-backend TLS settings. unifi-selfsigned: the UniFi controller (8443) only has its own
-  # self-signed certificate; used via the label ...loadbalancer.serverstransport on the controller.
+  # Per-backend TLS settings. unifi-selfsigned: UniFi OS Server on the unifi VM (11443) only has its
+  # own self-signed certificate; used by the service "unifi" below.
   serversTransports:
     unifi-selfsigned:
       insecureSkipVerify: true
@@ -8,6 +8,9 @@ http:
     # real *.hughboi.cc certificate; the hop to the box stays on the LAN. (PBS left Traefik on
     # 2026-11-30: pbs.hughboi.cc points at PBS itself, which has its own certificate.)
     truenas-selfsigned:
+      insecureSkipVerify: true
+    # The Synology's DSM (HTTPS on 5001) has its own self-signed certificate as well.
+    synology-selfsigned:
       insecureSkipVerify: true
 
   middlewares:
@@ -17,8 +20,32 @@ http:
     semaphore-https-redirect:
       redirectscheme:
         scheme: https
+    # Allow lists for the monitoring routes below (they were Docker labels on the promgraftail stack
+    # until 2026-12-07). Traefik sees the client's real address: the ports are published, not NATed.
+    # lan-and-tailscale is also used by Docker labels (alloy-dock-prod): reference it as
+    # lan-and-tailscale@file there.
+    lan-and-tailscale:
+      ipAllowList:
+        sourceRange:
+          - 10.10.0.0/16
+          - 100.64.0.0/10
+    # The Talos nodes, the only ones that push metrics and read Loki through these names (the
+    # Docker hosts go to 10.10.10.12 directly).
+    talos-nodes-only:
+      ipAllowList:
+        sourceRange: &talos-nodes
+          - 10.10.30.51/32
+          - 10.10.30.52/32
+          - 10.10.30.53/32
+          - 10.10.30.61/32
+          - 10.10.30.62/32
+          - 10.10.30.63/32
+    loki-senders-only:
+      ipAllowList:
+        sourceRange: *talos-nodes
 
-  # Gitea and Semaphore run on Athena (10.10.10.8), not dock-prod — Traefik's Docker
+  # Gitea and Semaphore run on Athena (10.10.10.8), and the central monitoring on the monitor VM
+  # (10.10.10.12, apps/docker/monitoring), not dock-prod — Traefik's Docker
   # provider only discovers containers on this host, so both are routed here statically.
   # Same for TrueNAS below: a name with a valid certificate, while https://<ip> keeps working
   # directly. Its BIND record points at Traefik (10.10.10.10).
@@ -29,6 +56,57 @@ http:
       entryPoints:
         - https
       service: truenas
+      tls:
+        certResolver: cloudflare
+        domains:
+          - main: hughboi.cc
+            sans:
+              - "*.hughboi.cc"
+    # DSM on the Synology, instead of http://10.10.10.15:5000. The hop to the box is HTTPS (5001).
+    # When the Synology moves off-site, its address here becomes its Tailscale one.
+    # UniFi OS Server on the unifi VM (ansible/playbooks/ubuntu/setup-unifi). The web UI and the API
+    # the scripts/unifi-*.sh use. Devices do not come through here: they inform 10.10.10.13:8080.
+    unifi-secure:
+      rule: "Host(`unifi.hughboi.cc`)"
+      entryPoints:
+        - https
+      service: unifi
+      tls:
+        certResolver: cloudflare
+        domains:
+          - main: hughboi.cc
+            sans:
+              - "*.hughboi.cc"
+    # TrueNAS apps (storage/truenas/apps, moved from dock-prod 2026-12): plain HTTP to the box on
+    # the LAN, the real certificate here. The apps have their own logins (FileBrowser: Pocket ID;
+    # Syncthing: its GUI user).
+    files-secure:
+      rule: "Host(`files.hughboi.cc`)"
+      entryPoints:
+        - https
+      service: filebrowser-quantum
+      tls:
+        certResolver: cloudflare
+        domains:
+          - main: hughboi.cc
+            sans:
+              - "*.hughboi.cc"
+    syncthing-secure:
+      rule: "Host(`syncthing.hughboi.cc`)"
+      entryPoints:
+        - https
+      service: syncthing
+      tls:
+        certResolver: cloudflare
+        domains:
+          - main: hughboi.cc
+            sans:
+              - "*.hughboi.cc"
+    synology-secure:
+      rule: "Host(`synology.hughboi.cc`)"
+      entryPoints:
+        - https
+      service: synology
       tls:
         certResolver: cloudflare
         domains:
@@ -71,6 +149,73 @@ http:
       middlewares:
         - semaphore-https-redirect
       service: semaphore
+    grafana-secure:
+      rule: "Host(`grafana.hughboi.cc`)"
+      entryPoints:
+        - https
+      service: grafana
+      tls:
+        certResolver: cloudflare
+        domains:
+          - main: hughboi.cc
+            sans:
+              - "*.hughboi.cc"
+    alertmanager-secure:
+      rule: "Host(`alertmanager.hughboi.cc`)"
+      entryPoints:
+        - https
+      middlewares:
+        - lan-and-tailscale
+      service: alertmanager
+      tls:
+        certResolver: cloudflare
+        domains:
+          - main: hughboi.cc
+            sans:
+              - "*.hughboi.cc"
+    # The Talos Grafana reads "Loki (Docker hosts)" here. No password yet: that is part of #241.
+    loki-secure:
+      rule: "Host(`loki.hughboi.cc`)"
+      entryPoints:
+        - https
+      middlewares:
+        - loki-senders-only
+      service: loki
+      tls:
+        certResolver: cloudflare
+        domains:
+          - main: hughboi.cc
+            sans:
+              - "*.hughboi.cc"
+    # The Talos cluster's Prometheus remote-writes everything here (values.yaml, remoteWrite), and
+    # the Talos Homepage queries numbers that only exist here (UniFi WAN throughput). Only these
+    # three paths: no admin API, no federation, nothing else of Prometheus.
+    metrics-write:
+      rule: "Host(`metrics.hughboi.cc`) && Path(`/api/v1/write`)"
+      entryPoints:
+        - https
+      middlewares:
+        - talos-nodes-only
+      service: prometheus
+      tls:
+        certResolver: cloudflare
+        domains:
+          - main: hughboi.cc
+            sans:
+              - "*.hughboi.cc"
+    metrics-query:
+      rule: "Host(`metrics.hughboi.cc`) && (Path(`/api/v1/query`) || Path(`/api/v1/query_range`))"
+      entryPoints:
+        - https
+      middlewares:
+        - talos-nodes-only
+      service: prometheus
+      tls:
+        certResolver: cloudflare
+        domains:
+          - main: hughboi.cc
+            sans:
+              - "*.hughboi.cc"
 
   services:
     gitea:
@@ -81,8 +226,42 @@ http:
       loadBalancer:
         servers:
           - url: "http://10.10.10.8:3001"
+    grafana:
+      loadBalancer:
+        servers:
+          - url: "http://10.10.10.12:3000"
+    alertmanager:
+      loadBalancer:
+        servers:
+          - url: "http://10.10.10.12:9093"
+    loki:
+      loadBalancer:
+        servers:
+          - url: "http://10.10.10.12:3100"
+    prometheus:
+      loadBalancer:
+        servers:
+          - url: "http://10.10.10.12:9090"
     truenas:
       loadBalancer:
         serversTransport: truenas-selfsigned
         servers:
           - url: "https://10.10.10.5"
+    unifi:
+      loadBalancer:
+        serversTransport: unifi-selfsigned
+        servers:
+          - url: "https://10.10.10.13:11443"
+    filebrowser-quantum:
+      loadBalancer:
+        servers:
+          - url: "http://10.10.10.5:30080"
+    syncthing:
+      loadBalancer:
+        servers:
+          - url: "http://10.10.10.5:8384"
+    synology:
+      loadBalancer:
+        serversTransport: synology-selfsigned
+        servers:
+          - url: "https://10.10.10.15:5001"

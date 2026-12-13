@@ -1,21 +1,23 @@
-> **This is a public snapshot of my private homelab repository** (last taken 2026-12-04 from commit `dff7c4ac`). It holds what runs (Compose files, Kubernetes manifests, Ansible, OpenTofu, CI, scripts) and how it is built, with every secret, the security audits and the firewall layout left out. Some links point to files that stay private. It is published automatically by `scripts/public-export.sh`; nothing is changed here directly, and issues and pull requests are not watched.
+> **This is a public snapshot of my private homelab repository** (last taken 2026-12-13 from commit `d9bbc266`). It holds what runs (Compose files, Kubernetes manifests, Ansible, OpenTofu, CI, scripts) and how it is built, with every secret, the security audits and the firewall layout left out. Some links point to files that stay private. It is published automatically by `scripts/public-export.sh`; nothing is changed here directly, and issues and pull requests are not watched.
 
 # Homelab
 
 A self-hosted platform on Proxmox, run the way a small company would run its own: everything is defined in this repo, changes go through pull requests and CI, a merge to `main` is the deployment, and scheduled checks report when the live systems stop matching git. One person runs it, so the aim is that it rebuilds from code and tells me when something breaks.
 
-## What runs where (2026-11-30)
+## What runs where (2026-12-08)
 
 | Host / VM | Address | What it runs |
 |---|---|---|
 | **pve-srv-1** (Proxmox, standalone) | `10.10.10.1` | The VMs below |
-| ├ Athena (VM 108) | `10.10.10.8` | Docker, the management plane: **Gitea** (+ Actions runner), **Semaphore**, **BIND9** (internal DNS) |
-| ├ dock-prod (VM 110) | `10.10.10.10` | Docker: **Traefik**, **promgraftail** (central Prometheus, Alertmanager, Grafana, Loki, uptime checks), ntfy, Vaultwarden, Pocket ID, AdGuard, UniFi controller, and the apps with real data (Jellyfin, Immich, Paperless, Home Assistant, …) |
-| ├ TrueNAS (VM 105) | `10.10.10.5` / `10.10.40.5` | NFS: media, documents, restic. The pool is nearly full; a 40 TB pool is on its way |
+| ├ Athena (VM 108) | `10.10.10.8` | Docker, the management plane: **Gitea**, **Semaphore**, **BIND9** (internal DNS) |
+| ├ dock-prod (VM 110) | `10.10.10.10` | Docker: **Traefik**, ntfy, Vaultwarden, Pocket ID, AdGuard, UniFi controller, and the apps with real data (Jellyfin, Immich, Paperless, Home Assistant, …) |
+| ├ runner (VM 111) | `10.10.10.11` | Docker: the Gitea Actions runner `hermes` (every CI job) |
+| ├ monitor (VM 112) | `10.10.10.12` | Docker: the central monitoring (`apps/docker/monitoring`): **Prometheus**, **Alertmanager**, **Grafana**, **Loki**, uptime checks |
+| ├ TrueNAS (VM 105) | `10.10.10.5` / `10.10.40.5` | NFS: media, documents, restic, the Talos backups. The pool is at about 86% after the December clean-up; a 40 TB pool is on its way |
 | ├ PBS (VM 106) | `10.10.10.6` / `10.10.40.6` | Proxmox Backup Server: backups of every VM, on two 8 TB disks |
 | └ Tailscale gateway (VM 1000) | `10.10.80.10` | Subnet router: remote access to the management, Talos and server networks |
 | **pve-srv-2/3/4** (mini PCs) | `10.10.10.2-4` | A separate Proxmox cluster of three ([bootstrap](bootstrap/README.md)) |
-| └ **Talos cluster** (VMs 901-906, VLAN 30) | `10.10.30.51-53` control planes, `.61-63` workers, API VIP `.50`, LoadBalancer pool `.70-79` | Kubernetes, built with OpenTofu ([terraform/talos](terraform/talos/README.md)), one control plane and one worker per mini PC: Argo CD, Cilium, Longhorn, cert-manager, ExternalDNS, Traefik on `10.10.30.71` (`*.talos.hughboi.cc`), kube-prometheus-stack, and about 15 apps. A rebuild is planned for December 2026 (VM IDs become 351-363) |
+| └ **Talos cluster** (VMs 901-906, VLAN 30) | `10.10.30.51-53` control planes, `.61-63` workers, API VIP `.50`, LoadBalancer pool `.70-79`; a second card per node on the Storage VLAN 40 (`10.10.40.51-63`, Longhorn's backups only) | Kubernetes, built with OpenTofu ([opentofu/talos](opentofu/talos/README.md)), one control plane and one worker per mini PC: Argo CD, Cilium, Longhorn, cert-manager, ExternalDNS, Traefik on `10.10.30.71` (`*.talos.hughboi.cc`), kube-prometheus-stack, and about 15 apps. A rebuild is planned for December 2026 (VM IDs become 351-363) |
 
 - **Rebuild everything:** [docs/BUILD.md](docs/BUILD.md) (one-screen version: [docs/QUICKSTART.md](docs/QUICKSTART.md)).
 - **Where this is going:** [docs/Roadmap.md](docs/Roadmap.md).
@@ -30,7 +32,7 @@ A self-hosted platform on Proxmox, run the way a small company would run its own
 
 **Everything is code.** VM provisioning, Talos machine configs, Kubernetes manifests, Docker services, DNS records, firewall rules, the Tailscale policy, backup jobs and retention: all in git. A setting that only exists in a web UI is a bug to fix.
 
-**Git is the truth, and it is checked.** A merge to `main` deploys. An hourly drift check compares the live UniFi and Tailscale settings and the DNS records with git and alerts when they differ.
+**Git is the truth, and it is checked.** A merge to `main` deploys. An hourly drift check compares the live UniFi and Tailscale settings, the DNS records, the Proxmox and PBS jobs and the OpenTofu plans (bootstrap, vms, talos) with git and alerts when they differ.
 
 **Separation of planes.** VLANs keep management, storage and workload traffic apart. A compromised container can't reach management or storage.
 
@@ -58,19 +60,19 @@ Mac (write, review)  →  pull request  →  CI on Gitea Actions (checks, and a 
 | Talos cluster apps and platform | `apps/kubernetes/talos/` | Kustomize build + kubeconform | Argo CD |
 | DNS records of `hughboi.cc` | `network/dns/` | - | Apply on merge through Semaphore (signed updates to BIND) |
 | Tailscale policy, devices, DNS | `network/tailscale/` | Tailscale validates the policy; the log shows what a merge would change | Policy and DNS: apply on merge through Semaphore. Device tags: `scripts/tailscale-devices.sh --apply` from the Mac |
-| UniFi networks, firewall, DHCP, Wi-Fi, fixed IPs | `network/unifi/` | - | `scripts/unifi-*.sh --apply` from the Mac (apply on merge is next) |
-| Proxmox backup jobs, PBS retention, verify and garbage collection | `proxmox/` | JSON is valid | `scripts/pve-backup-jobs.sh` and `scripts/pbs-jobs.sh --apply` from the Mac |
+| UniFi networks, firewall, DHCP, Wi-Fi, fixed IPs | `network/unifi/` | - | Firewall: apply on merge through Semaphore. The rest: `scripts/unifi-*.sh --apply` from the Mac |
+| Proxmox backup jobs, PBS retention, verify and garbage collection | `proxmox/` | JSON is valid | Backup jobs: apply on merge through Semaphore. PBS jobs: `scripts/pbs-jobs.sh --apply` from the Mac |
 | Host configuration | `ansible/playbooks/` | ansible-lint and syntax | Semaphore templates (in git: `ansible/semaphore/templates.json`), by hand or on a schedule |
-| VMs | `terraform/talos`, `terraform/pbs` (OpenTofu; the folder keeps its old name) | fmt + validate | `tofu apply` from the Mac |
-| Alert rules, dashboards | `apps/docker/promgraftail/`, `apps/kubernetes/talos/platform/monitoring/` | promtool | With their service |
+| VMs | `opentofu/bootstrap` (Athena), `opentofu/vms` (pve-srv-1), `opentofu/talos`, `opentofu/pbs` | fmt + validate | `scripts/tofu.sh <folder> apply` from the Mac (`talos` from Athena: the workers' Talos API accepts only Management); an hourly drift plan; state in Postgres on Athena, encrypted ([opentofu/README.md](opentofu/README.md#state)) |
+| Alert rules, dashboards | `apps/docker/monitoring/`, `apps/kubernetes/talos/platform/monitoring/` | promtool | With their service |
 
-Routine jobs run from `.gitea/workflows/scheduled.yaml` (weekly: image prune, disk health, SSH baseline, snapshot prune; monthly: audits, inventories, Lynis, Postgres maintenance) or from systemd timers that playbooks install on the hosts (backups, dumps, the drift check). Nothing runs from plain cron. [docs/Schedules.md](docs/Schedules.md) lists every one of them, generated by `scripts/schedules.sh`.
+Routine jobs run from the scheduled-jobs timers on Athena (`ansible/semaphore/scheduled-jobs.tsv`) (weekly: image prune, disk health, SSH baseline, snapshot prune; monthly: audits, inventories, Lynis, Postgres maintenance) or from systemd timers that playbooks install on the hosts (backups, dumps, the drift check). Nothing runs from plain cron. [docs/Schedules.md](docs/Schedules.md) lists every one of them, generated by `scripts/schedules.sh`.
 
-**CI** (`.gitea/workflows/ci.yaml`, on the runner `hermes`, its own VM since 2026-12-03: [apps/docker/gitea-runner](apps/docker/gitea-runner/README.md)) only runs the jobs whose files changed: YAML lint, kubeconform, OpenTofu/Terraform format and validate, Ansible lint, ShellCheck (and that every script is in the index), Compose config, gitleaks, Trivy, SOPS coverage, the docs build, Prometheus rules and JSON files, and the Tailscale plan. One required status, `All checks passed`; a failed run pings ntfy `/ci`.
+**CI** (`.gitea/workflows/ci.yaml`, on the runner `hermes`, its own VM since 2026-12-03: [apps/docker/gitea-runner](apps/docker/gitea-runner/README.md)) only runs the jobs whose files changed: YAML lint, kubeconform, OpenTofu format and validate, Ansible lint, ShellCheck (and that every script is in the index), Compose config, gitleaks, Trivy, SOPS coverage, the docs build, Prometheus rules and JSON files, and the Tailscale plan. One required status, `All checks passed`; a failed run pings ntfy `/ci`.
 
 **Renovate** (`renovate.json`) opens update PRs weekly for container images, Helm charts, Talos, Cilium, OpenTofu providers, Ansible collections and CI actions. Patch and digest updates merge and deploy themselves after green CI; core infrastructure, databases and majors wait for me ([docs/Renovate.md](docs/Renovate.md)).
 
-**GitHub** is a push mirror of Gitea only.
+**GitHub** holds two copies, neither of which takes changes. `itshughboi/homelab-mirror` is private and complete (history and encrypted secrets): Gitea pushes to it, a check on Athena alerts when it falls behind or turns public (`ansible/playbooks/backup/repo-mirror-check`), and it is what a rebuild starts from. `itshughboi/homelab` is the public showcase: a weekly filtered snapshot without secrets, network policy or audits (`public/`).
 
 ---
 
@@ -87,9 +89,9 @@ A service runs on **Docker** (dock-prod or Athena) or on **Talos** (the cluster 
 | Restic | Backs up dock-prod's own filesystem, so it has to run on that host. |
 | UniFi | Core network management: not the place to pilot migrations. |
 | Vaultwarden | The real vault, used by every client; passwords stay on the proven tier. |
-| Traefik, BIND9, Gitea, Semaphore, Pocket ID, ntfy, AdGuard, promgraftail | Foundations: reverse proxy, DNS, git, deploys, SSO, notifications, alerting. They must work when the cluster doesn't ([Roadmap Phase 3](docs/Roadmap.md#phase-3-docker-down-to-its-essentials)). |
+| Traefik, BIND9, Gitea, Semaphore, Pocket ID, ntfy, AdGuard, monitoring | Foundations: reverse proxy, DNS, git, deploys, SSO, notifications, alerting. They must work when the cluster doesn't ([Roadmap Phase 3](docs/Roadmap.md#phase-3-docker-down-to-its-essentials)). |
 
-**On Talos:** adguard, ezbookkeeping, fasten-health, freshrss, hoarder, homepage, mealie, paperless-ngx, romm, searxng, syncthing, tube-archivist (ntfy, pocket-id and home-assistant retired from the cluster 2026-12-02). Most are fresh instances that prove the app runs there; production data stays on Docker until an app is deliberately migrated. Status per app: [apps/kubernetes/talos/README.md](apps/kubernetes/talos/README.md) and [docs/9-talos/11-Apps.md](docs/9-talos/11-Apps.md).
+**On Talos:** adguard, ezbookkeeping, fasten-health, freshrss, hoarder, homepage, mealie, paperless-ngx, romm, searxng, syncthing, tube-archivist (ntfy, pocket-id and home-assistant retired from the cluster 2026-12-02). Most are fresh instances that prove the app runs there; production data stays on Docker until an app is deliberately migrated (RomM was, on 2026-12-09). Status per app: [apps/kubernetes/talos/README.md](apps/kubernetes/talos/README.md) and [docs/9-talos/11-Apps.md](docs/9-talos/11-Apps.md).
 
 ---
 
@@ -106,7 +108,7 @@ homelab/
 │   └── dns/                 # the static records of hughboi.cc as a file
 ├── proxmox/                 # backup jobs (Proxmox) and retention, verify, garbage collection (PBS)
 ├── ansible/                 # one inventory, playbooks/ (index in its README), semaphore/ (the task templates)
-├── terraform/               # OpenTofu: talos/ (the cluster's VMs), pbs/ (PBS from code, first slice), proxmox/
+├── opentofu/                # OpenTofu: bootstrap/ (Athena), vms/ (pve-srv-1), talos/ (the cluster's VMs), pbs/ (PBS from code)
 ├── talos/                   # Talos machine configs and lab scripts
 ├── bootstrap/               # Proxmox install: USB stick + answer server
 ├── scripts/                 # every script, with an index in its README that CI enforces
@@ -130,7 +132,7 @@ homelab/
 | Automation logins | One per job, least privilege: read-only clients for CI and the drift check, write clients only in SOPS on Athena |
 | Backups | The Proxmox hosts can write to PBS but not delete; PBS decides what is kept |
 | Audits | Monthly: users, listening ports, SSH config, Lynis |
-| Detection | None in the cluster yet (Wazuh retired); candidates: Tetragon or Falco, Trivy Operator ([Audit](docs/Audit-2026-11.md)) |
+| Detection | None in the cluster yet (Wazuh retired); candidates: Tetragon or Falco, Trivy Operator ([Audit](docs/audits/Audit-2026-12.md)) |
 
 ---
 
@@ -156,8 +158,9 @@ BIND9 on Athena is authoritative for `hughboi.cc`; its static records are `netwo
 | The six Talos nodes (whole VMs, Longhorn disks included) | PBS, daily 05:30, own namespace | 7 daily, 4 weekly |
 | dock-prod's data, database dumps, Vaultwarden, Pocket ID | restic and per-app jobs on systemd timers, several with a test restore every run | see [Backup-Recovery](docs/Backup-Recovery.md) |
 | Proxmox host configuration | nightly, encrypted | see there |
+| Talos app volumes and etcd | Longhorn backups and age-encrypted etcd snapshots to TrueNAS, nightly, over each node's VLAN 40 card | Longhorn 7 daily, etcd 14 days |
 
-Every backup reports a success timestamp; Prometheus alerts when one fails, goes stale or stops reporting. Waiting for the 40 TB pool: the cluster's own Longhorn and etcd backups to TrueNAS (paused 2026-11-30), a second copy of PBS on TrueNAS, and encrypted PBS backups.
+Every backup reports a success timestamp; Prometheus alerts when one fails, goes stale or stops reporting. Waiting for the 40 TB pool: a second copy of PBS on TrueNAS, and encrypted PBS backups. Not off-site yet ([#496](https://gitea.hughboi.cc/hughboi/homelab/issues/496)).
 
 ---
 
@@ -169,12 +172,12 @@ A full rebuild from bare metal, in short ([docs/BUILD.md](docs/BUILD.md) has the
  1. Network       → VLANs, firewall, DHCP, Wi-Fi from network/unifi/ (scripts/unifi-*.sh)
  2. pve-srv-1     → Proxmox from its own ISO; repos, network bridges by hand, ssh-baseline, GPU passthrough
  3. Mini PCs      → Proxmox via USB stick + answer server (bootstrap/README.md); pvecm cluster
- 4. VM template   → template 9999 via the vm-template-refresh playbook; API tokens
+ 4. VM template   → OpenTofu tokens; opentofu/vms builds template 9026 (and the VMs)
  5. Storage       → TrueNAS + PBS; PBS logins, backup jobs and retention from proxmox/
  6. Athena        → restore from PBS, or build + setup-athena; age key; Gitea; Semaphore (templates from git)
  7. dock-prod     → restore from PBS; services in order via sops-deploy; alerting
  8. Tailscale     → the gateway playbook; policy, devices and DNS from network/tailscale/
- 9. Talos         → terraform/talos (VMs + Talos) → bootstrap.sh (Cilium) → Longhorn → Argo CD (docs/9-talos)
+ 9. Talos         → opentofu/talos (VMs + Talos) → bootstrap.sh (Cilium) → Longhorn → Argo CD (docs/9-talos)
 10. Backups       → prove a restore works (docs/Backup-Recovery.md)
 ```
 
@@ -190,7 +193,9 @@ A full rebuild from bare metal, in short ([docs/BUILD.md](docs/BUILD.md) has the
 | `docs/Backup-Recovery.md` | What is backed up, where, and how to restore |
 | `docs/9-talos/` | Talos runbook: build, operations, disaster recovery, troubleshooting |
 | `docs/Deployment-Routes.md` | Docker or Talos: which route for which service |
-| `docs/Audit-2026-11.md` | Latest full audit: findings, status, next steps |
+| `docs/Writing-Docs.md` | What goes in a README, a `MANUAL.md` and `docs/history/`, and the CI checks that keep them current |
+| `docs/history/` | Why things changed: overhauls, incidents, migrations ([index](docs/history/README.md)) |
+| `docs/audits/` | Every audit, newest first ([index](docs/audits/README.md)): findings, status, next steps |
 | `docs/1-networking/Network-Map.md` | The network from the internet to a pod, with measurements |
 | `scripts/README.md` | Index of every script and what it changes |
 | `ansible/README.md`, `ansible/semaphore/README.md` | Inventory, playbooks, and how they are run and scheduled |

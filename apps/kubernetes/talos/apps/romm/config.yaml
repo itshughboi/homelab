@@ -1,0 +1,9 @@
+# RomM's config.yml (mounted read-only at /romm/config/config.yml), so the library layout is code.
+# Changes made in the web UI (Library Management) can't be saved: change this file instead.
+filesystem:
+  # Structure A, the ES-DE layout: roms/<system>/<game> and bios/<system>, the same folders
+  # Bazzite/ES-DE read. ES-DE's folder names (n3ds, nds, gb, gbc, gba, n64, nes, switch) are known
+  # to RomM without a mapping (system.platforms). Since 5.3 RomM won't start without this block.
+  structure:
+    default: "roms/{platform}/{game}"
+    firmware: "bios/{platform}"

@@ -38,7 +38,7 @@ MAC_TO_NODE = {
     "1c:83:41:40:ff:0c": "pve-srv-3.toml",  # enp4s0, the trunk port
     "c8:ff:bf:03:f3:50": "pve-srv-4.toml",  # eno1
     "c8:ff:bf:03:f3:51": "pve-srv-4.toml",  # enp3s0, the trunk port
-    # Proxmox Backup Server VMs built by terraform/pbs (the MAC is set in its variables.tf).
+    # Proxmox Backup Server VMs built by opentofu/pbs (the MAC is set in its variables.tf).
     "bc:24:11:50:42:07": "pbs-test.toml",
 }
 

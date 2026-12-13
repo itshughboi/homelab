@@ -1,0 +1,138 @@
+# dock-prod's monitoring agents. The central monitoring (Prometheus, Alertmanager, Grafana, Loki)
+# runs on the monitor VM (apps/docker/monitoring); everything here only collects and pushes to it,
+# the same role alloy-athena has on Athena. Until 2026-12-07 these three were part of the
+# promgraftail stack.
+#   - alloy: logs -> Loki, and the metrics of the exporters on this host's Docker networks ->
+#     Prometheus (remote write). Config: config.alloy.
+#   - cadvisor: per-container numbers, scraped by alloy.
+#   - intel-gpu-exporter: Intel Arc A380 usage (built here), scraped by alloy.
+#
+# The `metrics` network: the stacks whose exporters Alloy scrapes join it as an external network
+# (adguard's unbound-exporter, jellyfin's jellyfin-exporter). It is created
+# here, so this stack comes up before them (it sorts first in deploy-targets.txt).
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "3"
+    tag: "{{.Name}}"
+    labels: "com.docker.compose.project,com.docker.compose.service"
+
+services:
+
+  # Ships dock-prod /var/log/*, every container's json-file log, the UniFi gateway's syslog
+  # (:1515, published as 1542) and the AdGuard query log (JSON); scrapes the exporters and pushes
+  # their metrics. See config.alloy.
+  alloy:
+    container_name: alloy
+    image: grafana/alloy:v1.18.1        # keep in step with alloy-athena and monitoring
+    restart: unless-stopped
+    logging: *logging
+    security_opt:
+      - no-new-privileges:true
+      - apparmor:unconfined
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./config.alloy:/etc/alloy/config.alloy:ro
+      # File positions and the WAL. Started as a copy of promgraftail's volume (README, "Moved from
+      # promgraftail"), so the move neither re-sent old log lines nor skipped new ones.
+      - alloy_data:/var/lib/alloy/data
+      - /var/log:/var/log:ro
+      # Read-only log files of json-file containers; the Docker socket is NOT mounted.
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /home/hughboi/data/adguard/work/data:/adguard-querylog:ro
+    ports:
+      - "127.0.0.1:12345:12345"   # Alloy UI (localhost only; alloy.hughboi.cc through Traefik)
+      - "1542:1515/udp"           # UniFi gateway syslog (config.alloy, "unifi")
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.alloy.entrypoints=http"
+      - "traefik.http.routers.alloy.rule=Host(`alloy.hughboi.cc`)"
+      - "traefik.http.middlewares.alloy-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.alloy.middlewares=alloy-https-redirect"
+      - "traefik.http.routers.alloy-secure.entrypoints=https"
+      - "traefik.http.routers.alloy-secure.rule=Host(`alloy.hughboi.cc`)"
+      - "traefik.http.routers.alloy-secure.tls=true"
+      # LAN + Tailscale only (audit S-03). Defined in Traefik's file config (traefik/data/config.yaml).
+      - "traefik.http.routers.alloy-secure.middlewares=lan-and-tailscale@file"
+      - "traefik.http.routers.alloy-secure.service=alloy"
+      - "traefik.http.services.alloy.loadbalancer.server.port=12345"
+      - "traefik.docker.network=proxy"
+    deploy:
+      resources:
+        limits:
+          memory: 1G   # logs plus the remote-write queue (cAdvisor alone is ~20k samples a scrape)
+    networks:
+      - metrics
+      - proxy          # Traefik's metrics entrypoint (traefik:8082) and the alloy.hughboi.cc route
+
+  # Per-container CPU, memory, network and disk for every container on dock-prod (job "cadvisor",
+  # dashboard "Docker containers", rules/containers.yaml). Reads the host read-only; privileged
+  # because cAdvisor needs it to read all cgroups and /dev/kmsg (out-of-memory kills). Not
+  # published: Alloy scrapes it over the metrics network.
+  cadvisor:
+    container_name: cadvisor
+    # Since v0.53.0 the images are on ghcr.io with a tag without the "v".
+    image: ghcr.io/google/cadvisor:0.56.2
+    restart: unless-stopped
+    logging: *logging
+    privileged: true
+    security_opt:
+      - no-new-privileges:true
+    devices:
+      - /dev/kmsg
+    # Kept cheap on purpose: it looks every 30 s (the default is every second), only at Docker
+    # containers, and the expensive metric groups are off.
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=30s
+      - --store_container_labels=false
+      - --whitelisted_container_labels=com.docker.compose.project,com.docker.compose.service
+      - --disable_metrics=percpu,sched,tcp,udp,advtcp,disk,hugetlb,referenced_memory,cpu_topology,resctrl,memory_numa,process,cpuset,perf_event
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    networks:
+      - metrics
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  # Intel Arc A380 GPU exporter, home-built (./intel-gpu-exporter). Here because no single app owns
+  # the GPU (Jellyfin and Immich ML share it). Reading the GPU's performance counters needs
+  # privileged + /dev/dri + the host's PID namespace.
+  intel-gpu-exporter:
+    container_name: intel-gpu-exporter
+    build:
+      context: ./intel-gpu-exporter
+      dockerfile: Dockerfile
+    image: homelab/intel-gpu-exporter:local
+    restart: unless-stopped
+    logging: *logging
+    security_opt:
+      - no-new-privileges:true
+    privileged: true
+    pid: host
+    devices:
+      - /dev/dri:/dev/dri
+    networks:
+      - metrics
+
+volumes:
+  alloy_data:
+    name: alloy-dock-prod_alloy_data   # explicit, so a project rename can't swap in an empty volume (#55)
+
+networks:
+  metrics:
+    name: metrics
+  proxy:
+    external: true

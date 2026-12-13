@@ -18,7 +18,7 @@
 #   ansible-playbook playbooks/backup/pbs-sso/main.yaml
 # A new secret is only made when the realm does not exist yet, or on request:  -e rotate=true
 # After a new secret, the last play writes the date on Athena (proxmox/tasks/record-rotation.yaml,
-# sso-pbs), so the quarterly rotation in .gitea/workflows/scheduled.yaml needs no commit.
+# sso-pbs), so the quarterly rotation (ansible/semaphore/scheduled-jobs.tsv) needs no commit.
 # Then: open https://pbs.hughboi.cc and log in with the passkey (realm Pocket is preselected).
 - name: Pocket ID login for PBS
   hosts: backup_servers

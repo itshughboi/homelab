@@ -152,7 +152,7 @@ helm install external-dns external-dns/external-dns -n external-dns --create-nam
 
 | Setting | Why |
 |---|---|
-| `provider: rfc2136`, `--rfc2136-host=10.10.10.8`, zone `hughboi.cc`, key `tsig-key` / `hmac-sha256` | BIND9 dynamic updates, the same mechanism `scripts/dns-records.sh` uses for the other records (`terraform/bind9` is retired: `terraform/_sunset/bind9`) |
+| `provider: rfc2136`, `--rfc2136-host=10.10.10.8`, zone `hughboi.cc`, key `tsig-key` / `hmac-sha256` | BIND9 dynamic updates, the same mechanism `scripts/dns-records.sh` uses for the other records (`opentofu/bind9` is retired: `opentofu/_sunset/bind9`) |
 | `domainFilters: [talos.hughboi.cc]` | Can't write outside the lab subdomain |
 | `policy: sync`, `registry: txt`, `txtOwnerId: talos-lab`, `txtPrefix: extdns-` | Deletes records it no longer needs, but **only** records it created (TXT ownership markers) |
 | `--rfc2136-axfr` | Reads the zone to see current records (BIND allows AXFR **only with the key**) |

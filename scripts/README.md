@@ -35,6 +35,7 @@ The third column says what a script can change. "with `--apply`" means: without 
 | `unifi-portforwards.sh` | Port forwards and UPnP on the gateway vs `network/unifi/port-forwards.tsv` (none): reads only, hourly in the drift check | nothing |
 | `unifi-ports.sh` | One-off: gateway ports 2 and 3 onto Management, mDNS off on OOB | UniFi, with `--apply` |
 | `unifi-speedtest.sh` | The schedule of the gateway's automatic speed test | UniFi (one setting) |
+| `ntfy-alert-url.py` | Print the percent-encoded ntfy URLs for Alertmanager from the readable title and text templates (`--decode URL` for the reverse) | nothing |
 | `unifi-audit.sh` | Read-only dump of the whole UniFi site for a review | nothing |
 
 ### Tailscale (files in `network/tailscale/`)
@@ -47,6 +48,7 @@ The third column says what a script can change. "with `--apply`" means: without 
 | `tailscale-devices.sh` | Device tags, key expiry and routes vs `devices.tsv` | the tailnet, with `--apply NAME` |
 | `tailscale-readonly-secret.sh` | Store the read-only client (drift check, CI) in SOPS | a file in git |
 | `tailscale-apply-secret.sh` | Store the write client the pipeline applies with in SOPS | a file in git |
+| `unifi-poller-secret.sh` | Store the view-only UniFi login unpoller uses in SOPS (`network/unifi/poller-secrets.sops.yaml`) | a file in git |
 | `unifi-apply-secret.sh` | Store the UniFi admin login the pipeline applies with in SOPS (`network/unifi/apply-secrets.sops.yaml`) | a file in git |
 | `proxmox-secrets.sh` | Store the Proxmox baseline secrets (Cloudflare token for the host certificates, Discord webhook, Pocket ID API key) in `ansible/playbooks/proxmox/baseline-secrets.sops.yaml`, read from pve-srv-1 and the keychain | a file in git |
 | `secret-rotation.sh` | Secret rotation schedule from `docs/5-security/rotation.tsv`: list what is due, mark one replaced (`done NAME`), metrics for the drift check (automatic ones take their date from Athena's `/var/lib/homelab/rotated.tsv`) | the file, with `done` |
@@ -58,8 +60,14 @@ The third column says what a script can change. "with `--apply`" means: without 
 | `pve-monitor-token.sh` | Read-only Proxmox tokens for the exporter on dock-prod, into SOPS | Proxmox and a file in git, with `--apply` |
 | `pve-backup-jobs.sh` | Proxmox backup jobs vs `proxmox/backup-jobs.json`: diff, apply, export. Applied on merge by `ansible/playbooks/proxmox/jobs-apply` (runs it on the host with `LOCAL=1`) | Proxmox, with `--apply` |
 | `pbs-jobs.sh` | PBS's own schedule (how long backups are kept, verify, garbage collection) vs `proxmox/pbs-jobs.json`: diff, apply, export. Applied on merge by `ansible/playbooks/proxmox/jobs-apply` | PBS, with `--apply` |
-| `pve-tofu-token.sh` | Proxmox token for OpenTofu on pve-srv-1, into SOPS | Proxmox and a file in git, with `--apply` |
+| `truenas-apps.sh` | TrueNAS custom apps vs `storage/truenas/apps/<app>/compose.yaml` (secrets filled from SOPS): diff, apply, and `copy-in` to move an app's data from another host into its dataset (over SSH, TrueNAS's own API) | TrueNAS, with `--apply` / `copy-in` |
+| `truenas-datasets.sh` | TrueNAS datasets vs `storage/truenas/datasets.tsv`: creates missing ones (encryption, owner of the top folder), never deletes; `keys` saves the dataset keys with SOPS (over SSH, TrueNAS's own API) | TrueNAS, with `--apply` |
+| `truenas-nfs.sh` | TrueNAS's NFS shares vs `storage/truenas/nfs-shares.tsv`: which hosts may mount each share and who its clients act as; diff, apply, export (over SSH, TrueNAS's own API) | TrueNAS, with `--apply` |
+| `pve-tofu-token.sh` | Proxmox tokens for OpenTofu on pve-srv-1 (`vms`, `pbs`, and the read-only `vms-plan`), into SOPS | Proxmox and a file in git, with `--apply` |
+| `tofu-state-secrets.sh` | The password of OpenTofu's state database and the state encryption key, made at random, into SOPS (once) | Two files in git |
+| `tofu.sh` | OpenTofu for `opentofu/bootstrap`, `vms`, `talos` or `pbs`: the state's secrets and the Proxmox token from SOPS (read-only for plans), an SSH tunnel to the state database on Athena, `tofu fmt`, a plan with a short summary of what changes, and the apply of that exact plan after a yes; `drift` for the hourly check; non-interactive apply for Semaphore | The VMs, with `apply` |
 | `pocket-id-client.sh` | Create or reuse a Pocket ID client for a Docker service, into its `.env.sops` | Pocket ID and a file in git |
+| `homepage-secret.sh` | Set one login value (API key, token) in the Talos Homepage's secret, from a hidden prompt or a pipe | a file in git |
 
 ### Pipeline and checks
 
@@ -67,12 +75,16 @@ The third column says what a script can change. "with `--apply`" means: without 
 |---|---|---|
 | `deploy-on-merge.sh` | Run by CI after a merge: deploy the changed Docker services through Semaphore | starts Semaphore tasks |
 | `apply-on-merge.sh` | Run by CI after a merge: apply a changed Tailscale policy or DNS file, or changed DNS records (`network/dns/hughboi.cc.tsv`), through Semaphore | starts Semaphore tasks |
+| `merge-watch.sh` | Every minute on Athena: when main moved and CI passed, run `deploy-on-merge.sh` and `apply-on-merge.sh` for the new commits (plan only until switched to live); replaces CI's deploy jobs so CI holds no Semaphore token | starts Semaphore tasks (live) |
+| `merge-watch-token.sh` | Store the Semaphore token `merge-watch.sh` uses in `ansible/semaphore/merge-watch.sops.yaml` (hidden prompt) | a file in git |
 | `config-drift.sh` | Hourly on Athena: does live configuration still match git | nothing |
 | `root-tfa.sh` | Does `root@pam` still have TOTP and recovery keys on Proxmox and PBS (read-only; part of the hourly drift check) | nothing |
 | `schedules.sh` | Everything that runs on a timer, in one table: Gitea workflows, systemd timers and cron on the hosts, Proxmox and PBS jobs, Kubernetes CronJobs | nothing (`--write` updates `docs/Schedules.md`) |
 | `ci/compose-check.sh` | Run by CI: `docker compose config` on every Docker service | nothing |
 | `ci/scripts-index.sh` | Run by CI: every script here is listed in this table | nothing |
-| `ci/notify-deploy.sh` | Run by CI after a deploy or config apply on main succeeded: ntfy topic `ci` says it is live (every deploy, whoever merged) | nothing |
+| `ci/notify-deploy.sh` | Run by merge-watch on Athena after a deploy or config apply on main succeeded: ntfy topic `ci` says it is live (every deploy, whoever merged) | nothing |
+| `ci/docs-check.sh` | Run by CI: links and repo paths in changed Markdown exist, no history sections in READMEs, no hard-wrapped paragraphs, no doc names a deleted path (`docs/Writing-Docs.md`); `--all` reports the whole repo | nothing |
+| `docs-staleness.sh` | READMEs whose folder changed since the README did, worst first (monthly to ntfy from `scheduled.yaml`) | nothing |
 | `ci/playbooks-index.sh` | Run by CI: every playbook under `ansible/playbooks/` has a row in its index (`ansible/playbooks/README.md`), and every row exists | nothing |
 | `public-export.sh` | Builds and checks the public copy of this repo (github.com/itshughboi/homelab) through `public/allowlist.txt`; refuses on secrets, key material or anything in `public/forbidden.txt`. Weekly by `.gitea/workflows/public-mirror.yaml`; by hand to see what would be public | nothing (writes a folder you name) |
 
@@ -82,7 +94,8 @@ The third column says what a script can change. "with `--apply`" means: without 
 |---|---|---|
 | `semaphore-export.sh` | Read-only look at Semaphore's templates, schedules, inventories and variable names (never values) | nothing |
 | `semaphore-templates.sh` | Semaphore's task templates vs `ansible/semaphore/templates.json`: compare, apply, export | Semaphore, with `--apply` |
-| `semaphore-run.sh` | Start one Semaphore template by name, wait, fail if it fails (used by the scheduled workflow) | whatever that template does |
+| `semaphore-run.sh` | Start one Semaphore template by name, wait, fail if it fails (used by `scheduled-jobs.sh`) | whatever that template does |
+| `scheduled-jobs.sh` | Start the templates of one cadence (weekly, monthly, quarterly) from `ansible/semaphore/scheduled-jobs.tsv`, or one by name; run by the timers on Athena (`ansible/playbooks/ubuntu/scheduled-jobs`), ntfy on a failure | whatever those templates do |
 
 ### Gitea
 
@@ -111,6 +124,7 @@ The third column says what a script can change. "with `--apply`" means: without 
 | `talos/lab/scripts/` | Building and checking the Talos cluster (bootstrap, verify, upgrades) |
 | `apps/kubernetes/talos/*.sh` | Cluster-side helpers: deploy Argo CD, tokens and secrets for apps on Talos (`deploy.sh`, `apps.sh`, `pbs-token.sh`, `pve-token.sh`, `secret.sh`, `sso-clients.sh`, `restore-drill.sh`) |
 | `bootstrap/` | Unattended Proxmox installs (answer server, root password hash) |
+| `apps/kubernetes/talos/apps/romm/import.py` | Add games and BIOS from a drive on the Mac to the RomM library on TrueNAS: only what it doesn't have yet, dry run first |
 | `ansible/playbooks/` | Everything that configures a host over SSH is a playbook, not a script: [ansible/playbooks/README.md](../ansible/playbooks/README.md) |
 
 Not in git on purpose: `talos/lab/rendered/` is a scratch folder for output and throwaway helpers.
@@ -360,7 +374,7 @@ See "Deploying from Semaphore" in [docs/8-gitops/sops-secrets.md](../docs/8-gito
 
 ### `pve-monitor-token.sh` — read-only Proxmox tokens for the exporter on dock-prod
 
-`scripts/pve-monitor-token.sh` shows whether the `prometheus@pve` user and its `dock-prod` token exist on pve-srv-1 and on the mini-PC cluster; `--apply` creates them and writes `apps/docker/promgraftail/pve-exporter/pve.yaml.sops`; `--rotate` replaces both tokens. Details: `apps/docker/promgraftail/pve-exporter/README.md`.
+`scripts/pve-monitor-token.sh` shows whether the `prometheus@pve` user and its `dock-prod` token exist on pve-srv-1 and on the mini-PC cluster; `--apply` creates them and writes `apps/docker/monitoring/pve-exporter/pve.yaml.sops`; `--rotate` replaces both tokens. Details: `apps/docker/monitoring/pve-exporter/README.md`.
 
 ### `tailscale-devices.sh` — the tags of the tailnet's devices as a file in git
 
@@ -370,13 +384,25 @@ See "Deploying from Semaphore" in [docs/8-gitops/sops-secrets.md](../docs/8-gito
 
 `scripts/tailscale-dns.sh` shows how `network/tailscale/dns.json` (global nameservers, MagicDNS, search domains, split DNS) differs from the live settings; `--apply` makes the file live; `export` overwrites the file from the live settings. Details: `network/tailscale/README.md`.
 
+### `tofu.sh` — OpenTofu without remembering the state steps
+
+`scripts/tofu.sh vms` plans `opentofu/vms` and prints one line per resource that changes (with the settings that change), the warnings and the `Plan:` line; the full plan is in `opentofu/vms/tfplan.txt`. `scripts/tofu.sh vms apply` does the same, asks, and applies exactly that plan. The state is in Postgres on Athena (`apps/docker/tofu-state`), encrypted by OpenTofu: the script reads the database password and the encryption key from `opentofu/backend.sops.yaml`, and from the Mac it opens an SSH tunnel to Athena for the run (on Athena it connects directly). `bootstrap` (Athena itself) keeps its encrypted state in git instead, and the script stages it after an apply. Extra arguments go to `tofu plan` (`-target=...`). Needs `tofu` 1.10 or newer, `sops` with the age key, `jq` and `ssh`. Design: `opentofu/README.md`, State.
+
+### `tofu-state-secrets.sh` — secrets of OpenTofu's state database
+
+`scripts/tofu-state-secrets.sh` makes the database password and the state encryption key at random and writes them straight into SOPS: the password into `apps/docker/tofu-state/.env.sops` (for the container) and both into `opentofu/backend.sops.yaml` (for whoever runs `tofu`). Nothing is printed. It refuses to overwrite either file, because a new encryption key would lock every state out. Run once, from the Mac, then commit. Rotating the password: `apps/docker/tofu-state/README.md`.
+
 ### `pve-tofu-token.sh` — Proxmox API token for OpenTofu on pve-srv-1
 
-`scripts/pve-tofu-token.sh` shows whether the role `Tofu`, the user `tofu@pve` and its token `pbs` exist on pve-srv-1; `--apply` creates them and writes `terraform/pbs/proxmox.sops.yaml`; `--rotate` replaces the token. Details: `terraform/pbs/README.md`.
+`scripts/pve-tofu-token.sh [vms|pbs|vms-plan]` shows whether the role `Tofu`, the user `tofu@pve` and the token exist on pve-srv-1; `--apply` creates them and writes `opentofu/<folder>/proxmox.sops.yaml`; `--rotate` replaces the token. `vms-plan` is the read-only token for plans and drift checks (`tofu@pve!plan`, its own role `TofuPlan` with privilege separation), written to `opentofu/vms/proxmox-plan.sops.yaml`. Details: `opentofu/README.md`, Running it.
 
 ### `apply-on-merge.sh` and `tailscale-apply-secret.sh` — the tailnet follows main
 
 `scripts/apply-on-merge.sh <before> <after>` is run by CI after a merge: it starts the Semaphore task that applies a changed Tailscale policy or DNS file (template `tailscale-apply`), a changed UniFi file in `network/unifi/` (template `unifi-apply`) or changed DNS records in `network/dns/hughboi.cc.tsv` (template `dns-records`); `--plan` only prints. `scripts/tailscale-apply-secret.sh` stores the write client for that in SOPS (hidden prompt). Details: `ansible/playbooks/ubuntu/tailscale-apply/README.md`.
+
+### `merge-watch.sh` — deploy on merge, pulled by Athena
+
+`scripts/merge-watch.sh` runs every minute on Athena (`ansible/playbooks/ubuntu/merge-watch`). When main has moved and CI's "All checks passed" is green for the new commit, it runs `deploy-on-merge.sh` and `apply-on-merge.sh` for the range since the last commit it handled. `MERGE_WATCH_MODE=plan` (the default) only writes what it would do to `~/.local/state/merge-watch/plan.log`; `live` starts the Semaphore tasks with a token from `ansible/semaphore/merge-watch.sops.yaml` (`scripts/merge-watch-token.sh`). It replaces CI's deploy jobs, so CI no longer needs `SEMAPHORE_API_TOKEN` (Audit-2026-12 S-41). Details: `ansible/playbooks/ubuntu/merge-watch/README.md`.
 
 ### `config-drift.sh` — does the live configuration still match git?
 

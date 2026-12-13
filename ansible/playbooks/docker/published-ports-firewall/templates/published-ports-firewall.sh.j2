@@ -1,0 +1,22 @@
+#!/bin/sh
+# Managed by ansible/playbooks/docker/published-ports-firewall (rules: host_vars/{{ inventory_hostname }}.yaml).
+# Rebuilds the DOCKER-USER chain from scratch every run, so it is always exactly this list.
+set -eu
+HOST={{ ansible_host }}
+iptables -N DOCKER-USER 2>/dev/null || true
+iptables -F DOCKER-USER
+# Replies, and anything that isn't a new connection to this host's address (container outbound,
+# container to container) are not this chain's business.
+iptables -A DOCKER-USER -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+# This host's own containers reaching a published port on the host's address.
+iptables -A DOCKER-USER -s 172.16.0.0/12 -j RETURN
+{% for rule in published_ports_allow %}
+# {{ rule.what }}
+{% for src in rule.from %}
+iptables -A DOCKER-USER -p {{ rule.proto | default('tcp') }} -s {{ src }} -m conntrack --ctorigdst "$HOST" --ctorigdstport {{ rule.port }} -j RETURN
+{% endfor %}
+{% endfor %}
+# Everything else that is new and aimed at a published port here: logged (rate-limited), dropped.
+iptables -A DOCKER-USER -m conntrack --ctstate NEW --ctorigdst "$HOST" -m limit --limit 6/min -j LOG --log-prefix "published-ports-drop: "
+iptables -A DOCKER-USER -m conntrack --ctstate NEW --ctorigdst "$HOST" -j DROP
+iptables -A DOCKER-USER -j RETURN

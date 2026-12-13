@@ -1,0 +1,59 @@
+# Talos lab dashboard settings. The look (background, node tiles, hover bubbles, one dot per card)
+# is in custom.css; this file holds Homepage's own options and the group layout.
+title: Homelab
+
+# No background image: a full-screen 4K photo plus a blur filter was the slowest thing on the page
+# to paint. custom.css draws a gradient instead.
+theme: dark
+color: slate
+headerStyle: clean
+hideVersion: true
+useEqualHeights: true
+statusStyle: "dot"
+# true = render every card's CPU/memory; custom.css hides them and shows them as a hover bubble
+showStats: true
+hideErrors: true
+# Opening a service replaces nothing: new tab
+target: _blank
+
+# Type anywhere on the page to search services (names and descriptions); Enter on no match
+# searches SearXNG
+quicklaunch:
+  searchDescriptions: true
+  provider: custom
+  url: https://search.talos.hughboi.cc/search?q=
+  target: _blank
+
+# The Longhorn info widget (widgets.yaml) reads its URL from here, not from the widget itself
+providers:
+  longhorn:
+    url: http://longhorn-frontend.longhorn-system.svc.cluster.local
+
+# Layout: "THE MIX" in custom.css (end of file) places every group in one grid:
+#   wide screen:  rail (Status, Storage) on the left | the rack on the right: Proxmox hosts, then
+#                 dock-prod | Athena · monitor · unifi, then Talos · platform | Talos · apps
+#   narrower:     the same groups, full or half width, rail first.
+# The group names must match services.yaml. style/columns only matter if that CSS is removed.
+layout:
+  Status:
+    style: column
+    icon: mdi-pulse
+  Storage:
+    style: column
+    icon: mdi-database-outline
+  Proxmox:
+    style: row
+    columns: 4
+    icon: mdi-server
+  dock-prod:
+    style: column
+    icon: mdi-docker
+  Athena · monitor · unifi:
+    style: column
+    icon: mdi-lan
+  Talos · platform:
+    style: column
+    icon: mdi-kubernetes
+  Talos · apps:
+    style: column
+    icon: mdi-apps

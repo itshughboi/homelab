@@ -1,0 +1,51 @@
+---
+# OpenTofu's state for the opentofu/ folders (all but opentofu/bootstrap, which keeps Athena's own
+# state in git): one Postgres database, one schema per folder, the lock built in. The state is
+# encrypted by OpenTofu before it gets here; this database only ever sees ciphertext.
+#
+# No LAN port: Postgres listens on Athena's loopback (for tofu on Athena itself and for the SSH
+# tunnel scripts/tofu.sh opens from the Mac) and on the tofu-state Docker network (for Semaphore).
+# Backed up nightly by athena-dumps (ansible/playbooks/backup/host-backups). README: next to this file.
+services:
+  postgres:
+    container_name: tofu-state
+    image: docker.io/library/postgres:18-alpine
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 200
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        tag: "{{.Name}}"
+        labels: "com.docker.compose.project,com.docker.compose.service"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "tofu", "-d", "tofu_state"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    environment:
+      - POSTGRES_DB=tofu_state
+      - POSTGRES_USER=tofu
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+    ports:
+      - "127.0.0.1:5432:5432"   # loopback only: Athena itself and SSH tunnels to it
+    volumes:
+      # Postgres 18 images keep their data in a versioned folder under /var/lib/postgresql
+      # (18/docker), so a later major upgrade can sit next to it: mount the parent.
+      - db:/var/lib/postgresql
+    networks:
+      - tofu-state
+
+volumes:
+  db:
+    name: tofu_state_db
+
+networks:
+  # Semaphore joins this network (by name) to reach the database as tofu-state:5432.
+  tofu-state:
+    name: tofu-state

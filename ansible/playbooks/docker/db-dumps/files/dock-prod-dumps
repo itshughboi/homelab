@@ -91,11 +91,8 @@ run immich-home    "postgres dump"     pg immich_postgres "$out/immich-home.pgdu
 run immich-eros    "postgres dump"     pg immich_postgres-eros "$out/immich-eros.pgdump"
 run paperless      "document export"   paperless_export "$out/paperless-export.tar.gz"
 run paperless      "volumes"           voltar "$out/paperless-volumes.tar.gz" paperless-ngx_data paperless-ngx_media
-run romm           "mariadb dump"      mariadb romm-db mariadb-dump "$out/romm.sql.gz"
-run romm           "volumes"           voltar "$out/romm-volumes.tar.gz" romm_resources
 run grimmory       "mariadb dump"      mariadb grimmory-db mariadb-dump "$out/grimmory.sql.gz"
 run ezbookkeeping  "mysql dump"        mariadb ezbookkeeping-mysql mysqldump "$out/ezbookkeeping.sql.gz"
-run unifi          "mongo dump"        mongo unifi_mongo "$out/unifi.mongo.gz"
 run mealie         "volume"            voltar "$out/mealie.tar.gz" mealie_data
 run hoarder        "volume"            voltar "$out/hoarder.tar.gz" hoarder_data
 run sqlite-dock-prod "sqlite copies"   sqlite_all

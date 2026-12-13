@@ -12,7 +12,6 @@
 # gitea     Postgres 16   backups/athena/<stamp>-gitea.pgdump.age (age-encrypted)     15434
 # paperless Postgres 15   backups/dumps/<stamp>/paperless.pgdump                      15432
 # immich    Postgres 14   backups/dumps/<stamp>/immich-home.pgdump (Immich's image)   15433
-# romm      MariaDB 11.8  backups/dumps/<stamp>/romm.sql.gz                           13306
 # semaphore MySQL 8.4     backups/athena/<stamp>-semaphore.sql.gz.age                 13307
 #
 # Left out on purpose: Vaultwarden and Pocket ID (secrets), UniFi (MongoDB, not SQL).
@@ -34,12 +33,11 @@ spec() {
     gitea)     echo "pg postgres:16-alpine 15434 athena:*-gitea.pgdump.age" ;;
     paperless) echo "pg postgres:15 15432 dumps:paperless.pgdump" ;;
     immich)    echo "pg ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvector0.8.0-pgvectors0.3.0 15433 dumps:immich-home.pgdump" ;;
-    romm)      echo "my mariadb:11.8 13306 dumps:romm.sql.gz" ;;
     semaphore) echo "my mysql:8.4 13307 athena:*-semaphore.sql.gz.age" ;;
     *) return 1 ;;
   esac
 }
-NAMES="gitea paperless immich romm semaphore"
+NAMES="gitea paperless immich semaphore"
 
 case ${1:-} in
   ""|-h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;

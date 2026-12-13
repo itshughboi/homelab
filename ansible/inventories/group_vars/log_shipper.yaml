@@ -1,0 +1,4 @@
+---
+# The VMs that ship their journal with a native Alloy (playbooks/ubuntu/log-shipper).
+# Keep in step with the grafana/alloy images in apps/docker (alloy-athena, alloy-dock-prod, monitoring).
+alloy_version: "1.18.1"

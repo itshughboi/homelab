@@ -17,7 +17,7 @@ spec:
     spec:
       containers:
         - name: mariadb
-          image: mariadb:11.4
+          image: mariadb:11.8.6   # the tag is in kustomization.yaml (images:)
           ports:
             - containerPort: 3306
           env:

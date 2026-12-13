@@ -125,6 +125,6 @@ TrueNAS and PBS are on both Management and Storage, but both networks share pve-
 
 ## Hosts and VMs
 
-The host and VM list with addresses and roles is in [MAC Reservations.md](../Assignments/MAC%20Reservations.md). VM sizes are in the Terraform spec: [provisioning/README.md](../../../2-proxmox/provisioning/README.md#vm-spec-table).
+The host and VM list with addresses and roles is in [MAC Reservations.md](../Assignments/MAC%20Reservations.md). VM sizes are in the OpenTofu spec: [provisioning/README.md](../../../2-proxmox/provisioning/README.md#vm-spec-table).
 
 Athena holds Gitea and Semaphore instead of dock-prod because Traefik (on dock-prod) cannot start before Semaphore deploys it. Athena is reachable by IP during a rebuild. Gitea mirrors every push to GitHub as an offsite copy.

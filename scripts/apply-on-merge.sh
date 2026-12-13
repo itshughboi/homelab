@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # apply-on-merge.sh <before-sha> <after-sha> [--plan]
 #
-# Run by the apply-tailscale job ("Apply config files") of .gitea/workflows/ci.yaml (after ci-ok) on a push to main.
+# Run by merge-watch on Athena (scripts/merge-watch.sh) once CI's ci-ok is green for a merge to main.
 # Works out which "config as a file" changed between the two commits and starts the Semaphore
 # task that applies it, one at a time, waiting for each; the first failure stops the run and
-# turns the CI job red. The runner never holds a credential that can change anything: Semaphore
+# merge-watch reports it to ntfy. Nothing here holds a credential that can change anything: Semaphore
 # runs the playbook on Athena, and Athena decrypts the write secret.
 #
 #   file                              Semaphore template   variables

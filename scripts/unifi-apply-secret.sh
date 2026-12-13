@@ -11,9 +11,12 @@ U=${UNIFI_USER:-homelab-api}
 command -v sops >/dev/null || { echo "sops not found"; exit 1; }
 printf 'Password of the UniFi account %s: ' "$U" >&2; read -rs P; echo >&2
 [[ -n $P ]] || { echo "empty password. Nothing was written."; exit 1; }
-code=$(curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
-  -d "$(jq -n --arg u "$U" --arg p "$P" '{username:$u, password:$p}')" https://unifi.hughboi.cc/api/login || true)
-[[ $code == 200 ]] || { unset P; echo "UniFi refused that login (HTTP $code). Nothing was written."; exit 1; }
+# Try the login before storing it (either kind of controller: scripts/unifi-login.sh).
+BASE=${UNIFI_URL:-https://unifi.hughboi.cc}; JAR=$(mktemp); trap 'rm -f "$JAR"' EXIT
+# shellcheck source=scripts/unifi-login.sh
+. scripts/unifi-login.sh
+unifi_session "$U" "$P" || { unset P; echo "UniFi refused that login. Nothing was written."; exit 1; }
+unifi_logout
 jq -n --arg u "$U" --arg p "$P" '{unifi_apply_user: $u, unifi_apply_password: $p}' \
   | sops --encrypt --input-type json --output-type yaml --filename-override "$REL" /dev/stdin > "$REL.new"
 unset P

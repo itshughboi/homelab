@@ -14,7 +14,7 @@ Searches `/home/hughboi/code` for `compose.yaml` files, inspects every container
 
 ## Schedule
 
-Not scheduled: there is no Semaphore template for it and it is not in `.gitea/workflows/scheduled.yaml`; run it by hand. Continuous "is everything up" checks are the job of the central Prometheus and Alertmanager on dock-prod (`apps/docker/promgraftail`); this is a manual complement.
+Not scheduled: there is no Semaphore template for it and it is not in `ansible/semaphore/scheduled-jobs.tsv`; run it by hand. Continuous "is everything up" checks are the job of the central Prometheus and Alertmanager on dock-prod (`apps/docker/monitoring`); this is a manual complement.
 
 ## Target
 

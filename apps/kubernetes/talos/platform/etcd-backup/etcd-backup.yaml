@@ -1,4 +1,8 @@
-# Nightly etcd snapshot to TrueNAS (NFS), 14 days kept - off the cluster, readable from anywhere.
+# Nightly etcd snapshot to TrueNAS (NFS), 14 days kept, encrypted with age before it leaves the pod.
+# Encrypted to the homelab key (private half on Athena) and the Mac's key: the public halves are in
+# this file; the private ones are never in the cluster, so neither the cluster nor the NAS can read a
+# snapshot, and it stays readable when the cluster is gone. Decrypt (Athena or the Mac):
+#   sops decrypt --input-type binary --output-type binary etcd-<date>.db.sops > etcd-<date>.db
 # Talos API access from a pod: a talos.dev ServiceAccount whose only role is os:etcd:backup (allowed
 # by KubeTalosAPIAccessConfig in talos/lab/patches/controlplane.yaml). Talos turns it into a Secret
 # with a talosconfig; talosctl finds it at /var/run/secrets/talos.dev/config.
@@ -18,7 +22,6 @@ metadata:
   name: etcd-backup
   namespace: kube-system
 spec:
-  suspend: true                     # PAUSED 2026-11-30: failing since 2026-11-28, probably because the TrueNAS pool it writes to is nearly full. Back on when the 40 TB pool is in (remove this line)
   schedule: "30 8 * * *"            # 08:30 UTC, before the Longhorn backups at 09:00
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
@@ -46,18 +49,26 @@ spec:
                 - {name: talos-secrets, mountPath: /var/run/secrets/talos.dev}
                 - {name: work, mountPath: /work}
           containers:
+            # sops (with its own age implementation) encrypts the snapshot as one binary blob.
             - name: store
-              image: busybox:1.37.0
+              image: ghcr.io/getsops/sops:v3.13.0-alpine
+              env:
+                - name: AGE_RECIPIENTS        # public keys only: homelab, Mac (.sops.yaml)
+                  value: "age1e77n2z4af6f3q9cq7n0855xuqwnzst0aezras5e5nypzgys2jglsv5h2lm,age1zafqjaffl4h5ed5g3zkta68fng6uxd6uvh8ve6ra5tyftms3u4gsjk7sj3"
+                - {name: HOME, value: /work}
               command:
                 - sh
                 - -c
                 - |
                   set -e
                   mkdir -p /backup/etcd
-                  f=/backup/etcd/etcd-$(date -u +%Y%m%d-%H%M).db
-                  cp /work/etcd.db "$f"
+                  f=/backup/etcd/etcd-$(date -u +%Y%m%d-%H%M).db.sops
+                  sops encrypt --age "$AGE_RECIPIENTS" --input-type binary --output-type binary /work/etcd.db > "$f.part"
+                  mv "$f.part" "$f"
                   ls -l "$f"
-                  find /backup/etcd -name 'etcd-*.db' -mtime +14 -print -delete
+                  # unencrypted snapshots from before 2026-12-09 go as soon as an encrypted one exists
+                  find /backup/etcd -name 'etcd-*.db' -print -delete
+                  find /backup/etcd -name 'etcd-*.db.sops' -mtime +14 -print -delete
               securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
               volumeMounts:
                 - {name: work, mountPath: /work}
@@ -69,5 +80,5 @@ spec:
               emptyDir: {}
             - name: backup
               nfs:                              # same TrueNAS share as the Longhorn backups
-                server: 10.10.40.5   # TrueNAS on the storage VLAN: needs the nodes' VLAN 40 NIC (issue #176)
+                server: 10.10.40.5   # TrueNAS on the storage VLAN, through the nodes' net1 (talos/lab/nodes)
                 path: /mnt/The Archive/talos

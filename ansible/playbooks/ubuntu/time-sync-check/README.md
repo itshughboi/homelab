@@ -20,7 +20,7 @@ Checks that chrony or systemd-timesyncd is active and synchronized, then measure
 
 ## Schedule
 
-Not scheduled: there is no Semaphore template for it and it is not in `.gitea/workflows/scheduled.yaml`; run it by hand. It checks the hosts in the Ansible inventory only (the Talos nodes are not in it; k3s is retired). Why time matters:
+Not scheduled: there is no Semaphore template for it and it is not in `ansible/semaphore/scheduled-jobs.tsv`; run it by hand. It checks the hosts in the Ansible inventory only (the Talos nodes are not in it; k3s is retired). Why time matters:
 - TLS certificate validation fails with large drift
 - Prometheus metric timestamps become unreliable
 

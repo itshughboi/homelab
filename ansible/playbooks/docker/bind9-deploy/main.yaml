@@ -18,7 +18,7 @@
 #    updates work, unsigned updates refused, exporter up. Any failure in 4-5 restores the previous
 #    files and image, checks that they serve again, and fails the run.
 #
-# Zone files are NOT deployed. The zones are dynamic (Terraform and ExternalDNS update them): the
+# Zone files are NOT deployed. The zones are dynamic (scripts/dns-records.sh and ExternalDNS update them): the
 # live data is the zone file + journal on the host; config/zones/ in the repo is only the seed.
 
 - name: Deploy BIND9 with a sandbox test and automatic rollback
@@ -341,7 +341,7 @@
             zone_after.rc != 0 or zone_after.stdout_lines | length == 0 or
             zone_before.stdout_lines | difference(zone_after.stdout_lines) | length > 2
 
-        - name: TSIG dynamic updates work (Terraform, ExternalDNS)
+        - name: TSIG dynamic updates work (scripts/dns-records.sh, ExternalDNS)
           ansible.builtin.shell: |
             set -euo pipefail
             nsu() { printf 'server {{ dns_ip }}\nzone {{ zone }}\nupdate %s\nsend\n' "$1" | nsupdate -k {{ cfg_dir }}/named.conf.key; }

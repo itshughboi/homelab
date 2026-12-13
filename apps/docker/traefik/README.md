@@ -36,7 +36,7 @@ tls:
 |---|---|
 | `80` | HTTP — all traffic redirected to HTTPS |
 | `443` | HTTPS |
-| `8082` | Prometheus metrics (entrypoint `metrics`). **Not published**: only reachable on the Docker `proxy` network, where the promgraftail Prometheus scrapes it |
+| `8082` | Prometheus metrics (entrypoint `metrics`). **Not published**: only reachable on the Docker `proxy` network, where dock-prod's Alloy scrapes it and pushes it to the central Prometheus (`apps/docker/alloy-dock-prod`) |
 
 ## Dashboard Access
 
@@ -65,22 +65,7 @@ labels:
 ```
 Also join the `proxy` network in the service's networks section.
 
-## CrowdSec Integration (retired 2026-10-21)
-
-> Kept for reference; the middleware is no longer attached. Why and how to restore it:
-> `apps/docker/_sunset/crowdsec/README.md`.
-
-CrowdSec reads Traefik access logs from `/home/hughboi/data/traefik/logs/`. The bouncer adds a `crowdsec-bouncer` middleware. See [../crowdsec/README.md](../_sunset/crowdsec/README.md) for setup.
-
-To apply CrowdSec to all routes, add the middleware to each router or set it globally in `config.yaml`:
-```yaml
-http:
-  middlewares:
-    crowdsec-bouncer:
-      forwardAuth:
-        address: http://bouncer-traefik:8080/api/v1/forwardAuth
-        trustForwardHeader: true
-```
+CrowdSec was retired on 2026-10-21; its setup and how to bring it back: [`apps/docker/_sunset/crowdsec/README.md`](../_sunset/crowdsec/README.md).
 
 ## Upgrade Notes
 

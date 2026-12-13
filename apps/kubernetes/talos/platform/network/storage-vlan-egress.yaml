@@ -1,0 +1,22 @@
+# Only Longhorn may reach the Storage VLAN (Audit-2026-12 S-04, R-06).
+# The nodes have a NIC on VLAN 40 (net1, talos/lab/nodes/<name>.yaml) so the Longhorn backups can
+# reach TrueNAS's NFS share (10.10.40.5). Pod traffic to it leaves masqueraded as the node's address,
+# which is what TrueNAS allows, so without this policy any pod could mount the share that holds the
+# cluster's backups. This denies 10.10.40.0/24 to every pod outside longhorn-system and changes
+# nothing else (no default deny: enableDefaultDeny is off both ways).
+# The etcd snapshot needs no exception: its NFS volume is mounted by the kubelet on the node, not
+# from the pod's network.
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: storage-vlan-only-longhorn
+spec:
+  description: "Pods outside longhorn-system may not reach the Storage VLAN (TrueNAS NFS)"
+  endpointSelector:
+    matchExpressions:
+      - {key: k8s:io.kubernetes.pod.namespace, operator: NotIn, values: [longhorn-system]}
+  enableDefaultDeny:
+    egress: false
+    ingress: false
+  egressDeny:
+    - toCIDR: [10.10.40.0/24]

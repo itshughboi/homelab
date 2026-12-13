@@ -67,28 +67,6 @@ The `restic` container runs `forget` after each backup; `restic-prune` then free
 | `RESTIC_PASSWORD` | Encryption password for the repository — **never lose this** |
 | `TZ` | Timezone for cron scheduling (`America/Denver`) |
 
-## Incident History
-
-2026-07-17: the repository at `/mnt/truenas/restic` was found completely empty despite container
-logs showing a successful 96GiB backup as recently as two days prior — no ZFS snapshots existed
-to recover the lost history from. Real source data (`/home/hughboi`) was independently verified
-intact throughout; only the backup archive itself was lost. A fresh full backup was taken and
-confirmed successful.
-
-**Root cause (identified 2026-08-12):** the fstab entry for this mount used bare `defaults`
-(no `_netdev` / `nofail`) — unlike the immich mounts which correctly had `_netdev`. When the NFS
-share was not mounted at container start (boot race before networking, or a transient NFS drop),
-`/mnt/truenas/restic` was just an **empty local directory** on dock-prod's root filesystem, so
-restic saw an empty repo (and left a local `tmp-for-restore/`). The real repo on TrueNAS was
-never deleted — there was nothing to recover with a ZFS snapshot because nothing was deleted; the
-old history was only lost once the empty local path got re-initialized as a new repo on redeploy.
-This also explains the `exit 128` and the `RestartCount: 0` (restart loop hit the same broken
-state). **Fix:** the fstab entry now uses `defaults,_netdev,nofail,hard` (see below) and was
-remounted. Verified 2026-08-12: 21 healthy snapshots, `restic-check` passing daily,
-`restic-prune` running daily.
-
-See [Gitea issue #44](https://gitea.hughboi.cc/hughboi/homelab/issues/44) for the full writeup.
-
 ## Checking Backup Status
 
 ```sh
@@ -119,6 +97,18 @@ docker exec -it restic restic restore latest --target /tmp-for-restore
 
 The `/tmp-for-restore` path inside the container maps to `/mnt/truenas/restic/tmp-for-restore` on the host (from the backup container's volume mount).
 
+## A new repository
+
+The containers never create a repository themselves (`SKIP_INIT=true`). When the share is not mounted, `/mnt/truenas/restic` is an empty folder on dock-prod's own disk; without the setting the image would start a new repository there and report success, which is how the history was lost on 2026-07-17 ([history](../../../docs/history/2026-07-17-restic-repo-lost.md)). Now a missing repository is a failed run and an alert, and the `restic` container does not start at all while the share is unmounted (its `tmp-for-restore` folder only exists on the share).
+
+To really start a new, empty repository (a new share, a rebuild with no old repository to keep), first check the share is mounted, then run it once by hand:
+
+```sh
+mountpoint /mnt/truenas/restic
+docker compose run --rm -e SKIP_INIT=false backup snapshots   # the image creates the repository, then lists its (zero) snapshots
+mkdir /mnt/truenas/restic/tmp-for-restore
+```
+
 ## Compression
 
 `RESTIC_COMPRESSION=auto` — Restic auto-selects the best compression level. This was added in Restic 0.14+.
@@ -145,7 +135,7 @@ sudo mount "truenas:/mnt/The Archive/Restic" /mnt/truenas/restic
 ```sh
 # Use _netdev,nofail,hard — NOT bare `defaults`. Bare defaults caused the 2026-07-17
 # data-loss incident: on a boot race / NFS drop the share silently stayed unmounted and
-# restic backed up into (and re-init'd) an empty local dir. See Incident History above.
+# restic backed up into (and re-init'd) an empty local dir. See docs/history/2026-07-17-restic-repo-lost.md.
 #   _netdev : wait for the network before mounting (and unmount before network down)
 #   nofail  : don't hang boot if TrueNAS is unreachable
 #   hard    : block (rather than error out) on an NFS timeout, so restic never sees a

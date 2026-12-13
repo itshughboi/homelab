@@ -37,7 +37,7 @@ docker exec bind9-unbound unbound-control list_forwards
 ### Query log
 
 `querylog yes`: every query (client, name, type) goes to stderr → Loki (kept **7 days**, the
-`retention_stream` in `promgraftail/loki/config.yaml`) → Grafana **DNS** dashboard. Pause it with
+`retention_stream` in `monitoring/loki/config.yaml`) → Grafana **DNS** dashboard. Pause it with
 `docker exec bind9 rndc querylog off` (`on` to resume); it's back on at the next restart. named
 reads `querylog` only at startup: a config-only deploy (`rndc reconfig`) doesn't change it, so
 `bind9-deploy` applies the configured state with `rndc querylog on|off` after a reconfig.

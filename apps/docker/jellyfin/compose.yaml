@@ -32,10 +32,32 @@ services:
       - /home/hughboi/data/jellyfin/config:/config
       - /home/hughboi/data/jellyfin/cache:/cache
       # Media libraries from TrueNAS (read-only).
-      - /mnt/truenas/jellyfin/Films:/Films:ro
-      - /mnt/truenas/jellyfin/TVShows:/TVShows:ro
-      - /mnt/truenas/jellyfin/Music:/Music:ro
-      - /mnt/truenas/jellyfin/Concerts:/Concerts:ro
+      # create_host_path: false = when the share is not mounted Jellyfin does not start, instead of
+      # Docker creating empty folders on local disk and Jellyfin scanning them (and dropping the library).
+      - type: bind
+        source: /mnt/truenas/jellyfin/Films
+        target: /Films
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /mnt/truenas/jellyfin/TVShows
+        target: /TVShows
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /mnt/truenas/jellyfin/Music
+        target: /Music
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /mnt/truenas/jellyfin/Concerts
+        target: /Concerts
+        read_only: true
+        bind:
+          create_host_path: false
       # The Synology collection (5.8 TB of concerts, issue #138), read-only. create_host_path: false =
       # if the share isn't mounted, /mnt/jellyfin/Concerts doesn't exist and the container won't start,
       # instead of Jellyfin scanning an empty folder (mount: ansible/playbooks/docker/synology-mount).
@@ -62,8 +84,9 @@ services:
 
   # Home-built Jellyfin Prometheus exporter, co-located with the app it monitors.
   # Polls Jellyfin's API (playback/transcode/library) and exposes :8080 for the
-  # `jellyfin` Prometheus job. Reaches jellyfin over `proxy`; scraped over
-  # `promgraftail`. Needs JELLYFIN_API_KEY from .env.sops — deploy this stack with
+  # `jellyfin` Prometheus job. Reaches jellyfin over `proxy`; scraped by dock-prod's
+  # Alloy over `metrics` (apps/docker/alloy-dock-prod). Needs JELLYFIN_API_KEY from
+  # .env.sops — deploy this stack with
   # ./scripts/sops-run.sh jellyfin up -d --build (not plain docker compose).
   jellyfin-exporter:
     container_name: jellyfin-exporter
@@ -90,10 +113,10 @@ services:
       - jellyfin
     networks:
       - proxy
-      - promgraftail
+      - metrics
 
 networks:
   proxy:
     external: true
-  promgraftail:
+  metrics:
     external: true

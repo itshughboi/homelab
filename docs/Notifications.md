@@ -13,10 +13,10 @@ off the network or when ntfy/dock-prod is down. Mailrise (email → push) is ret
 email any more.
 
 ```
-Central Prometheus (dock-prod) ─ rules ─┐
+Central Prometheus (monitor) ── rules ──┐
 Talos Prometheus ── its alerts ──────────┤
                                          ▼
-               Central Alertmanager (dock-prod) ─┬── everything ─────────────▶ ntfy (topics below)
+               Central Alertmanager (monitor)  ──┬── everything ─────────────▶ ntfy (topics below)
                                                  ├── warning / critical ─────▶ Discord
                                                  └── Watchdog every 50 s ────▶ healthchecks.io ── silence ─▶ you
 
@@ -36,10 +36,7 @@ Backups (backup-report) ── failure, instantly ──────────
 
 ## Topics to subscribe to
 
-**ci, homelab, homelab-provisioning, pbs, proxmox, talos-alerts, backups** and one per backed-up
-app: **vaultwarden, pocket-id, restic, home-assistant, paperless, romm, grimmory, ezbookkeeping,
-unifi, mealie, hoarder, gitea, semaphore, bind9**. Nothing sends to alertmanager, apprise,
-change-detection, diun, mailrise, test, uptime-kuma or watchtower any more.
+**ci, homelab, homelab-provisioning, pbs, proxmox, talos-alerts, backups** and one per backed-up app: **vaultwarden, pocket-id, restic, home-assistant, paperless, grimmory, ezbookkeeping, mealie, hoarder, gitea, semaphore, bind9**. Nothing sends to alertmanager, apprise, change-detection, diun, mailrise, test, uptime-kuma or watchtower any more.
 
 **Every device at once:** sign in to the ntfy web app (`https://ntfy.hughboi.cc`, Account) and
 your subscriptions are stored on the server and follow you to any browser. One-time setup:
@@ -54,7 +51,7 @@ Every backup job calls `backup-report <name> ok|fail <max_age_seconds>`
 1. writes `homelab_backup_*{backup="<name>"}` metrics for node_exporter's textfile collector, and
 2. on failure, sends an urgent ntfy to the app's topic straight away.
 
-The central Prometheus (`apps/docker/promgraftail/prometheus/rules/backups.yaml`) turns those into
+The central Prometheus (`apps/docker/monitoring/prometheus/rules/backups.yaml`) turns those into
 `BackupFailed`, `BackupStale` (no success within max_age) and `BackupNeverReported` (metrics
 gone). All are critical and go to the app's ntfy topic (urgent) and Discord, **repeating every
 6 hours until resolved**. Adding a backup: call backup-report, add a route in `alertmanager.yaml`
@@ -62,27 +59,27 @@ if it needs its own topic, and add its name to `BackupNeverReported`.
 
 ## Senders
 
-### Central Alertmanager (all metric alerts), on dock-prod
-Since 2026-10-22 the alerting brain sits **outside the cluster** (`apps/docker/promgraftail`):
+### Central Alertmanager (all metric alerts), on the monitor VM
+Since 2026-10-22 the alerting brain sits **outside the cluster** (`apps/docker/monitoring`, on the monitor VM 10.10.10.12 since 2026-12-07; on dock-prod before):
 `alertmanager/alertmanager.yaml`, rules in `prometheus/rules/` (heartbeat, hosts incl. the Talos nodes, uptime checks and certificate expiry, "cluster stopped sending metrics", backups, containers, Proxmox, log shipping, config drift). The Talos cluster's Prometheus still evaluates its
 own Kubernetes rules but sends the alerts here, and pushes all its metrics here (remote write).
 
 **HA pair since 2026-11-07:** the cluster runs a second Alertmanager again, with the **same**
 `alertmanager.yaml` (Secret `alertmanager-config`, built from that file). Both Prometheuses send to
-both Alertmanagers (dock-prod's `alertmanager:9093` + the cluster's `10.10.30.74:9093`), and the two
+both Alertmanagers (the central `alertmanager:9093` + the cluster's `10.10.30.74:9093`), and the two
 gossip on port 9094 (silences, notification log): one notification while both are up, still one
 when either is down. With dock-prod down, ntfy (it runs there) is unreachable, so Discord and
 healthchecks.io are what reach you. Check the pair: Alertmanager UI → *Status* → *Cluster* shows 2
 peers, or `curl -s https://alertmanager.hughboi.cc/api/v2/status | jq .cluster`.
-Gotchas from setting it up: Talos -> dock-prod needs 9094 **TCP and UDP** in UniFi (a timeout on
+Gotchas from setting it up: Talos -> the central Alertmanager (10.10.10.12) needs 9094 **TCP and UDP** in UniFi (a timeout on
 join = firewall); and both sides need the same `--cluster.label` (the Prometheus Operator sets
-`monitoring/kube-prometheus-stack-alertmanager` on the Talos side; without it on dock-prod, each
+`monitoring/kube-prometheus-stack-alertmanager` on the Talos side; without it on the central one, each
 side drops the other: `EOF` / `connection reset by peer` on join). Receivers:
 
 | Receiver | Gets | Goes to |
 |---|---|---|
-| `ntfy` | info and anything unmatched | ntfy `talos-alerts`, title `[firing] AlertName`, one line per alert, tag ⚠️ |
-| `ntfy-and-discord` | `severity` warning or critical | ntfy `talos-alerts` (priority high, 🚨) **and** Discord |
+| `ntfy` | info and anything unmatched | ntfy `talos-alerts`, title `⚠️ AlertName` while firing and `✅ resolved: AlertName` once it clears, one line per alert (cluster alerts end with their namespace and pod) |
+| `ntfy-and-discord` | `severity` warning or critical | ntfy `talos-alerts` (priority high, title `🚨 AlertName`, `✅ resolved: AlertName` once it clears) **and** Discord |
 | `deadmanswitch` | the always-firing `Watchdog` | healthchecks.io ping (URL in the SOPS secret `alertmanager-receivers`) |
 | `null` | `InfoInhibitor` | nowhere (it only mutes info alerts) |
 
@@ -131,8 +128,7 @@ mail relay: their reports sat in postfix's queue and were **never delivered**.
 ### Everything else
 - **Ansible playbooks** (run by Semaphore): `curl` to `ntfy.hughboi.cc/homelab` (`ntfy_url` var);
   playbooks on the Proxmox hosts use `/homelab-provisioning` (`group_vars/proxmox.yaml`).
-- **CI:** the *Notify on Failure* job posts to `/ci` with a *Click* link to the run
-  (`https://gitea.hughboi.cc/...`; it used to be `http://gitea:3000`, which only the runner can open). A failed deploy, a failed apply of the Tailscale or DNS files and a failed scheduled job (`.gitea/workflows/scheduled.yaml`) post to `/ci` the same way.
+- **CI:** the *Notify on Failure* job posts to `/ci` with a *Click* link to the run (`https://gitea.hughboi.cc/...`; it used to be `http://gitea:3000`, which only the runner can open). A failed deploy, a failed apply of the Tailscale or DNS files and a failed scheduled job (`ansible/semaphore/scheduled-jobs.tsv`, from Athena) post to `/ci` the same way.
 - **Deploys:** every merge that deploys something (Docker services, the docs site, or the Tailscale, DNS, UniFi and Proxmox job files) ends with a notice on `/ci` naming the PR and who merged it, Renovate's automerges included (`scripts/ci/notify-deploy.sh`). Successes come at normal priority, failures at high, so one topic holds everything CI does. Merges that deploy nothing send nothing: playbooks are run by hand from Semaphore, never on merge.
 - **Backups:** `backup-report` posts failures to the app's own topic (see "Backups: one standard").
 - **healthchecks.io:** the Watchdog ping and the Pocket ID snapshot ping. Its own notification

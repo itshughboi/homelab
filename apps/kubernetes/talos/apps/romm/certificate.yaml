@@ -1,0 +1,11 @@
+# Let's Encrypt certificate for the production name. Traefik's default certificate only covers
+# *.talos.hughboi.cc (platform/traefik/wildcard-cert.yaml); romm.talos.hughboi.cc still gets that one.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: romm-hughboi
+  namespace: romm
+spec:
+  secretName: romm-hughboi-tls
+  dnsNames: [romm.hughboi.cc]
+  issuerRef: {name: letsencrypt-production, kind: ClusterIssuer}

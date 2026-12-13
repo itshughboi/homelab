@@ -1,41 +1,18 @@
-### Running Playbook
+# ubuntu/update
 
-1. From the Mac, in the repo. There is no Semaphore template for this playbook and it is not scheduled yet (see the note at the top of `.gitea/workflows/scheduled.yaml`). It targets `all` hosts and reboots a host when the update needs it, so limit it:
-```
-(cd ansible && ansible-playbook playbooks/ubuntu/update/update.yaml -l dock-prod)
-```
-The inventory, the key and the shared variables come from `ansible/ansible.cfg` and `ansible/inventories/`; the per-playbook `inventory.ini` is retired (`ansible/playbooks/_sunset/old-inventories`).
+apt dist-upgrade on the Ubuntu VMs, one host at a time, with a reboot when the upgrade asks for one.
 
-***
-
-
-### Manual Commands to update to newest Ubuntu Server LTS
-1. Backup data
-2. Update current version
-```
-sudo apt update
-sudo apt upgrade
-sudo apt dist-upgrade
+```sh
+(cd ansible && ansible-playbook playbooks/ubuntu/update/update.yaml -l runner)
 ```
 
-3. Install update manager
-```
-sudo apt install update-manager-core
-```
+In Semaphore: template `ubuntu-update`, with the hosts in the run's limit field.
 
-4. Check curent distribution
-```
-lsb_release -a
-```
+Keep in mind:
 
-5. Upgrade:
-```
-sudo do-release-upgrade -d
-```
+- It fails without a limit (`-l`). Several hosts are fine (`-l runner,monitor`); they are done one after the other, and a failure stops the rest.
+- The Proxmox hosts and PBS are never touched, whatever the limit says. They are patched by `ansible/playbooks/proxmox/repos/main.yaml`.
+- Athena is upgraded but not rebooted, because Semaphore, Gitea and DNS run on it. When it needs a reboot the run says so; do it from the Mac with `-e allow_athena_reboot=true`.
+- It is not scheduled.
 
-7. Follow on-screen instructions
-8. Cleanup
-```
-sudo apt autoremove
-sudo apt clean
-```
+A release upgrade (to the next LTS) is by hand: [MANUAL.md](MANUAL.md).

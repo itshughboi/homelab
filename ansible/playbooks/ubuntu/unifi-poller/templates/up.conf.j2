@@ -1,0 +1,32 @@
+# unpoller on the unifi VM (ansible/playbooks/ubuntu/unifi-poller). Managed by Ansible.
+[poller]
+  debug = false
+  quiet = false
+
+[prometheus]
+  disable = false
+  # Scraped by Prometheus on the monitor VM (apps/docker/monitoring/prometheus/prometheus.yaml).
+  http_listen = "0.0.0.0:9130"
+  namespace = "unpoller"
+  # The controller is asked every 15 s, whatever the scrape rate: the Homepage tiles show live WAN
+  # throughput. (Below 15 s unpoller warns.)
+  interval = "15s"
+
+[influxdb]
+  disable = true
+
+[unifi]
+  dynamic = false
+
+[unifi.defaults]
+  # UniFi OS Server on this VM. Its certificate is its own self-signed one, and this is localhost.
+  url = "https://127.0.0.1:11443"
+  verify_ssl = false
+  user = "{{ unpoller_user }}"
+  pass = "file:///etc/unpoller/unifi-pass"
+  sites = ["all"]
+  save_sites = true
+  save_dpi = true
+  # On UniFi OS every device-tags request leaves a stream open inside the controller, which slowly
+  # eats its memory (unpoller issue 1119). No tags are used here.
+  skip_device_tags = true

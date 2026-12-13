@@ -40,5 +40,5 @@ defaultBackupStore:
   # TrueNAS NFS share (dataset "The Archive/talos"); the space in the path is fine. A second target
   # (S3 on TrueNAS) can be added as its own BackupTarget - each volume backs up to the target named
   # in its backupTargetName (StorageClass parameter), "default" otherwise.
-  backupTarget: nfs://10.10.40.5:/mnt/The Archive/talos   # storage VLAN: needs the VLAN 40 NIC (issue #176)
+  backupTarget: nfs://10.10.40.5:/mnt/The Archive/talos   # storage VLAN: the nodes' net1 (talos/lab/nodes); only longhorn-system may reach it (platform/network)
   pollInterval: 300

@@ -1,0 +1,288 @@
+# The central monitoring stack, on the monitor VM (10.10.10.12, opentofu/vms). Moved here from
+# dock-prod's promgraftail stack on 2026-12-07 so that monitoring no longer shares a host, memory
+# and disk with the services it watches, and so that it can grow on its own disk.
+#
+# Prometheus, Alertmanager, Grafana and Loki are reached by address, not through Docker networks:
+#   - dock-prod's Alloy (apps/docker/alloy-dock-prod) pushes dock-prod's logs to Loki and the
+#     metrics of dock-prod's containers to Prometheus (remote write), so nothing on dock-prod has
+#     to publish a port for them.
+#   - Athena's Alloy pushes its logs to Loki at 10.10.10.12:3100.
+#   - Traefik on dock-prod routes grafana / alertmanager / loki / metrics.hughboi.cc here
+#     (apps/docker/traefik/data/config.yaml), with the same allow lists as before.
+# Data: /home/hughboi/data/<component> on the VM's data disk (ansible/inventories/host_vars/monitor.yaml).
+# Published ports are on 10.10.10.12 only; the VM has one NIC, on the Management VLAN. Who may reach
+# each one is a firewall on the VM (ansible/inventories/host_vars/monitor.yaml, published_ports_allow;
+# playbooks/docker/published-ports-firewall): Traefik, the two Alloys, the Talos nodes for gossip,
+# and you over Tailscale. Nothing else on the LAN gets through.
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "3"
+    tag: "{{.Name}}"
+    labels: "com.docker.compose.project,com.docker.compose.service"
+
+services:
+
+  grafana:
+    container_name: grafana
+    image: grafana/grafana:13.1.3
+    restart: unless-stopped
+    # The image's own user (grafana, uid 472, group 0), not root (#50). The data dir must be owned
+    # by it: sudo chown -R 472:0 /home/hughboi/data/grafana
+    user: "472:0"
+    security_opt:
+      - no-new-privileges:true
+    logging: *logging
+    environment:
+      - GF_ANALYTICS_REPORTING_ENABLED=false
+      - GF_ANALYTICS_CHECK_FOR_UPDATES=false
+      - GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES=false
+      - GF_NEWS_NEWS_FEED_ENABLED=false
+      # "Sign in with Pocket ID", same as the Talos Grafana. Pocket ID group "admin" -> GrafanaAdmin,
+      # anyone else who gets through -> Viewer (the Pocket ID client only lets "admin" in today). The
+      # local admin login stays as break-glass. Client ID/secret: grafana/oidc.env (env_file below).
+      - GF_SERVER_ROOT_URL=https://grafana.hughboi.cc
+      - GF_AUTH_GENERIC_OAUTH_ENABLED=true
+      - GF_AUTH_GENERIC_OAUTH_NAME=Pocket ID
+      - GF_AUTH_GENERIC_OAUTH_ICON=signin
+      - GF_AUTH_GENERIC_OAUTH_SCOPES=openid profile email groups
+      - GF_AUTH_GENERIC_OAUTH_AUTH_URL=https://pocket.hughboi.cc/authorize
+      - GF_AUTH_GENERIC_OAUTH_TOKEN_URL=https://pocket.hughboi.cc/api/oidc/token
+      - GF_AUTH_GENERIC_OAUTH_API_URL=https://pocket.hughboi.cc/api/oidc/userinfo
+      - GF_AUTH_GENERIC_OAUTH_USE_PKCE=true
+      - GF_AUTH_GENERIC_OAUTH_ALLOW_SIGN_UP=true
+      - GF_AUTH_GENERIC_OAUTH_LOGIN_ATTRIBUTE_PATH=preferred_username
+      - GF_AUTH_GENERIC_OAUTH_NAME_ATTRIBUTE_PATH=name
+      - GF_AUTH_GENERIC_OAUTH_EMAIL_ATTRIBUTE_PATH=email
+      - GF_AUTH_GENERIC_OAUTH_GROUPS_ATTRIBUTE_PATH=groups
+      - GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH=contains(groups[*], 'admin') && 'GrafanaAdmin' || 'Viewer'
+      - GF_AUTH_GENERIC_OAUTH_ALLOW_ASSIGN_GRAFANA_ADMIN=true
+      - GF_AUTH_GENERIC_OAUTH_SIGNOUT_REDIRECT_URL=https://pocket.hughboi.cc/api/oidc/end-session
+    # GF_AUTH_GENERIC_OAUTH_CLIENT_ID / _CLIENT_SECRET, decrypted from grafana/oidc.env.sops by
+    # sops-deploy (made with scripts/pocket-id-client.sh, OUT=grafana/oidc.env.sops). Not required,
+    # so `docker compose config` in CI works without it; without it the Pocket ID button just fails.
+    env_file:
+      - path: ./grafana/oidc.env
+        required: false
+    volumes:
+      - /home/hughboi/data/grafana:/var/lib/grafana
+      # Dashboards and data sources are provisioned from the repo, read-only: change the JSON in
+      # the repo, not in the UI (README, "Dashboards").
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards-provisioned:ro
+    ports:
+      - "10.10.10.12:3000:3000"   # for Traefik on dock-prod (grafana.hughboi.cc)
+    deploy:
+      resources:
+        limits:
+          # 512m until 2026-12-12: Grafana 13 with the provisioned dashboards idles at 470-490 MB, so
+          # it sat at 91-95% of the limit and ContainerMemoryNearLimit fired and cleared all day.
+          memory: 768m
+        reservations:
+          memory: 128m
+
+  loki:
+    container_name: loki
+    image: grafana/loki:3.7.6
+    restart: unless-stopped
+    logging: *logging
+    command: "-config.file=/etc/loki/config.yaml"
+    security_opt:
+      - no-new-privileges:true
+    user: "1000:1000"
+    volumes:
+      - ./loki/config.yaml:/etc/loki/config.yaml:ro
+      - /home/hughboi/data/loki:/loki:rw
+    ports:
+      # Pushes from the Alloys on dock-prod and Athena, the Vaultwarden vacuum playbook's queries,
+      # and Traefik (loki.hughboi.cc, for the Talos nodes). No login yet (#241).
+      - "10.10.10.12:3100:3100"
+    deploy:
+      resources:
+        limits:
+          # Loki 3.7 with the whole lab's container logs restart-looped at 512m.
+          memory: 1500m
+        reservations:
+          memory: 128m
+
+  prometheus:
+    container_name: prometheus
+    image: prom/prometheus:v3.13.2
+    restart: unless-stopped
+    logging: *logging
+    security_opt:
+      - no-new-privileges:true
+    # The CENTRAL Prometheus (2026-10-22): scrapes the Docker hosts, Proxmox and the Talos nodes from
+    # outside the cluster, runs the uptime checks (blackbox), evaluates the alert rules in
+    # prometheus/rules/, and receives what is pushed to it by remote write: the Talos cluster's
+    # Prometheus (through https://metrics.hughboi.cc/api/v1/write, Talos nodes only) and dock-prod's
+    # Alloy (its containers' metrics, directly). 30 days kept, at most 40 GB.
+    command:
+      - --config.file=/etc/prometheus/prometheus.yaml
+      - --web.enable-remote-write-receiver
+      - --web.external-url=http://10.10.10.12:9090
+      - --storage.tsdb.retention.time=30d
+      - --storage.tsdb.retention.size=40GB
+    volumes:
+      - ./prometheus/prometheus.yaml:/etc/prometheus/prometheus.yaml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro
+      - ./prometheus/uptime-targets.yaml:/etc/prometheus/uptime-targets.yaml:ro
+      # Runs as nobody (65534): the data dir must be owned by it.
+      - /home/hughboi/data/prometheus:/prometheus
+    ports:
+      # The UI and API for the LAN, dock-prod's Alloy (remote write) and Traefik (the Talos routes).
+      # No login (README, "Reaching Prometheus").
+      - "10.10.10.12:9090:9090"
+    deploy:
+      resources:
+        limits:
+          memory: 4g     # ~250k series pushed by the Talos cluster + everything scraped here
+        reservations:
+          memory: 512m
+
+  # Central Alertmanager: every alert in the lab ends up here (this stack's rules and the Talos
+  # cluster's). Config: alertmanager/alertmanager.yaml; the Discord/healthchecks URLs are decrypted on
+  # deploy from alertmanager/*.sops. UI: https://alertmanager.hughboi.cc (LAN + Tailscale only).
+  alertmanager:
+    container_name: alertmanager
+    image: quay.io/prometheus/alertmanager:v0.34.1   # same version as the Talos one
+    restart: unless-stopped
+    logging: *logging
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yaml
+      - --storage.path=/alertmanager
+      - --web.external-url=https://alertmanager.hughboi.cc
+      # HA pair with the Talos cluster's Alertmanager (10.10.30.74, Service alertmanager-peer).
+      # The Talos side lists this address in additionalPeers (platform/monitoring/values.yaml).
+      - --cluster.listen-address=0.0.0.0:9094
+      - --cluster.advertise-address=10.10.10.12:9094
+      - --cluster.peer=10.10.30.74:9094
+      # Must match the label the Prometheus Operator gives the Talos side (namespace/name), or each
+      # Alertmanager drops the other's gossip (EOF / connection reset on join, 2026-11-07).
+      - --cluster.label=monitoring/kube-prometheus-stack-alertmanager
+    volumes:
+      - ./alertmanager/alertmanager.yaml:/etc/alertmanager/alertmanager.yaml:ro
+      # Same path as in the cluster (alertmanagerSpec.secrets), so both use one alertmanager.yaml.
+      - ./alertmanager/discord-webhook-url:/etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url:ro
+      - ./alertmanager/healthchecks-url:/etc/alertmanager/secrets/alertmanager-receivers/healthchecks-url:ro
+      # Silences + notification log. Runs as nobody (65534): the data dir must be owned by it.
+      - /home/hughboi/data/alertmanager:/alertmanager
+    ports:
+      - "10.10.10.12:9093:9093"       # for Traefik on dock-prod (alertmanager.hughboi.cc)
+      - "10.10.10.12:9094:9094/tcp"   # gossip with the Talos Alertmanager
+      - "10.10.10.12:9094:9094/udp"
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+
+  # Uptime checks from outside the cluster. Targets: prometheus/uptime-targets.yaml; how each check
+  # works: blackbox/blackbox.yaml.
+  blackbox:
+    container_name: blackbox
+    image: quay.io/prometheus/blackbox-exporter:v0.29.0
+    restart: unless-stopped
+    logging: *logging
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - --config.file=/etc/blackbox/blackbox.yaml
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"   # ping without NET_RAW (icmp module)
+    volumes:
+      - ./blackbox/blackbox.yaml:/etc/blackbox/blackbox.yaml:ro
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+
+  # Per-VM and per-host numbers from the Proxmox API (dashboard "Proxmox VMs"). One exporter for
+  # both Proxmox installations: Prometheus names the host and the module (which token to use) in
+  # each scrape. pve.yaml holds the two read-only tokens; it is decrypted on deploy from
+  # pve.yaml.sops, which scripts/pve-monitor-token.sh writes. Details: pve-exporter/README.md.
+  pve-exporter:
+    container_name: pve-exporter
+    image: prompve/prometheus-pve-exporter:3.5.3
+    restart: unless-stopped
+    logging: *logging
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    volumes:
+      # Inside the container it keeps the name the exporter looks for (/etc/prometheus/pve.yml).
+      - ./pve-exporter/pve.yaml:/etc/prometheus/pve.yml:ro
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+  # This VM's own agents, the same as on the Docker hosts: Alloy ships this host's /var/log and
+  # container logs to the Loki next to it; cAdvisor gives Prometheus the per-container numbers
+  # (job "cadvisor", host="monitor"). Keep image versions in step with alloy-dock-prod and
+  # alloy-athena.
+  alloy:
+    container_name: alloy
+    image: grafana/alloy:v1.18.1
+    restart: unless-stopped
+    logging: *logging
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - alloy_data:/var/lib/alloy/data
+      - /var/log:/var/log:ro
+      # Read-only log files of json-file containers; the Docker socket is NOT mounted.
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+    deploy:
+      resources:
+        limits:
+          # 256M until 2026-12-12, when it sat above 90 % of that for over an hour
+          # (ContainerMemoryNearLimit).
+          memory: 512M
+
+  cadvisor:
+    container_name: cadvisor
+    image: ghcr.io/google/cadvisor:0.56.2
+    restart: unless-stopped
+    logging: *logging
+    # Privileged and read-only on the host: it needs every cgroup and /dev/kmsg (OOM kills).
+    privileged: true
+    security_opt:
+      - no-new-privileges:true
+    devices:
+      - /dev/kmsg
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=30s
+      - --store_container_labels=false
+      - --whitelisted_container_labels=com.docker.compose.project,com.docker.compose.service
+      - --disable_metrics=percpu,sched,tcp,udp,advtcp,disk,hugetlb,referenced_memory,cpu_topology,resctrl,memory_numa,process,cpuset,perf_event
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+volumes:
+  alloy_data:
+    name: monitoring_alloy_data   # explicit, so a project rename can't swap in an empty volume (#55)
+
+networks:
+  default:
+    name: monitoring

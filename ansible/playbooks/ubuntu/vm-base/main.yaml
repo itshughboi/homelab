@@ -1,14 +1,16 @@
 ---
-# The base every VM built by terraform/vms gets (group tofu_vms: runner, monitor), in order. Each step
-# is the playbook every other host uses; this file puts them in order and adds what those hosts got
+# The base every VM built by opentofu/vms gets (group tofu_vms: runner, monitor, unifi), in order. Each step
+# is the playbook every other host uses; this file puts them in order, reboots a brand-new VM once
+# (see the play below dns-client), and adds what those hosts got
 # another way: Docker Engine from Docker's repository the Ubuntu 26.04 way (deb822; the old
 # playbooks/docker/install-docker.yaml uses apt-key, which 26.04 no longer has), the node exporter,
-# and the VM's data disk (host_vars data_disk, from terraform/vms data_disk).
+# and the VM's data disk (host_vars data_disk, from opentofu/vms data_disk). A VM with
+# vm_base_docker: false in its host_vars gets everything except Docker (unifi: it runs Podman).
 #
 # Run through the VM's own playbook (setup-runner, setup-monitor), which adds what only that VM needs.
 # On its own, for one VM:
 #   (cd ansible && ansible-playbook playbooks/ubuntu/vm-base/main.yaml -l monitor -e ansible_ssh_private_key_file=~/.ssh/homelab-mac_id_ed25519)
-- name: Only for one VM of terraform/vms
+- name: Only for one VM of opentofu/vms
   hosts: all
   gather_facts: false
   any_errors_fatal: true
@@ -27,6 +29,62 @@
 - name: DNS through BIND only
   ansible.builtin.import_playbook: ../dns-client/main.yaml
 
+# A new VM's first boot does not come up the way every later boot does. Ubuntu 26.04's initrd brings
+# the network card up as ens18 before cloud-init runs; Proxmox's cloud-init config names the card
+# eth0 by its MAC, and a card that is up cannot be renamed. So on first boot the static config never
+# applies (the VM runs on a DHCP lease: its reservation in network/unifi/clients.tsv has to exist
+# before the VM is built), systemd-networkd-wait-online times out after two minutes, and stays
+# "failed" until the next boot, which fires HostSystemdUnitFailed for as long as the VM stays up.
+# dns-client just above re-applied netplan, so the config is right from here on. One reboot, on a VM
+# that has never rebooted, clears the stale failure and proves the VM boots on its static config.
+# A VM that has rebooted before is never rebooted here.
+- name: First boot finished - one reboot for a VM that has never had one
+  hosts: tofu_vms
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Did the network wait fail on this boot
+      ansible.builtin.command: systemctl is-failed --quiet systemd-networkd-wait-online.service
+      register: wait_online
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: How many boots this VM has had
+      ansible.builtin.shell: set -o pipefail; journalctl --list-boots --quiet --no-pager | wc -l
+      args:
+        executable: /bin/bash
+      register: boots
+      changed_when: false
+      check_mode: false
+
+    - name: Reboot (first boot only)
+      ansible.builtin.reboot:
+        msg: "vm-base: first reboot of a new VM"
+        reboot_timeout: 600
+      when: wait_online.rc == 0 and (boots.stdout | int) == 1
+      register: first_reboot
+
+    - name: The network wait after the reboot
+      ansible.builtin.command: systemctl is-failed --quiet systemd-networkd-wait-online.service
+      register: wait_online_after
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: first_reboot is changed
+
+    - name: It passed on the second boot
+      ansible.builtin.assert:
+        that: wait_online_after.rc != 0
+        fail_msg: "the network wait failed again after a reboot, so this is not the first-boot rename problem. On the VM: journalctl -b -u systemd-networkd -u systemd-networkd-wait-online"
+        quiet: true
+      when: first_reboot is changed
+
+    - name: Failed on a later boot - not what this play fixes
+      ansible.builtin.debug:
+        msg: "systemd-networkd-wait-online is failed and the VM has booted {{ boots.stdout }} times: look at journalctl -b -u systemd-networkd -u systemd-networkd-wait-online"
+      when: wait_online.rc == 0 and (boots.stdout | int) > 1
+
 - name: No firmware update checks
   ansible.builtin.import_playbook: ../vm-fwupd-off/main.yaml
 
@@ -42,6 +100,7 @@
         owner: root
         group: root
         mode: "0644"
+      when: vm_base_docker | default(true) | bool
 
     - name: Docker's repository (deb822)
       ansible.builtin.copy:
@@ -57,6 +116,7 @@
           Components: stable
           Architectures: amd64
           Signed-By: /etc/apt/keyrings/docker.asc
+      when: vm_base_docker | default(true) | bool
 
     - name: Docker Engine and the Compose plugin
       ansible.builtin.apt:
@@ -67,21 +127,65 @@
           - docker-buildx-plugin
           - docker-compose-plugin
         update_cache: true
+      when: vm_base_docker | default(true) | bool
 
     # Not core-install: it also starts qemu-guest-agent, which fails without the agent device, and the
-    # agent is off for these VMs (terraform/vms). The NFS client isn't needed here.
+    # agent is off for these VMs (opentofu/vms). The NFS client isn't needed here.
+    # Without the add-on the package recommends (prometheus-node-exporter-collectors): its timers read
+    # IPMI, SMART and NVMe hardware, which a VM does not have, and it brings in ipmitool and
+    # openipmi, whose service fails at every boot on a VM (HostSystemdUnitFailed). The Proxmox hosts
+    # get their SMART metrics from their own playbook (proxmox/node-exporter).
     - name: Node exporter (host metrics for the central monitoring)
       ansible.builtin.apt:
         name: prometheus-node-exporter
+        install_recommends: false
+
+    - name: Not the hardware collectors (a VM has no IPMI, SMART or NVMe to read)
+      ansible.builtin.apt:
+        name:
+          - prometheus-node-exporter-collectors
+          - ipmitool
+          - openipmi
+        state: absent
+        purge: true
+
+    # The textfile folder belongs to the node exporter, and the lab's own checks write to it.
+    - name: The textfile folder is still there
+      ansible.builtin.file:
+        path: /var/lib/prometheus/node-exporter
+        state: directory
+
+    # A removed unit keeps its failed mark until it is cleared, and the alert reads that mark.
+    - name: Forget openipmi's failed start (its unit is gone)
+      ansible.builtin.command: systemctl reset-failed openipmi.service
+      changed_when: false
+      failed_when: false
+
+    - name: Nothing IPMI is left failed
+      ansible.builtin.shell: set -o pipefail; systemctl list-units --state=failed --no-legend --plain | grep -ci ipmi || true
+      args:
+        executable: /bin/bash
+      register: ipmi_failed
+      changed_when: false
+      failed_when: ipmi_failed.stdout | int > 0
 
     - name: Node exporter and Docker run at boot
       ansible.builtin.systemd:
         name: "{{ item }}"
         enabled: true
         state: started
-      loop:
-        - prometheus-node-exporter
-        - docker
+      loop: "{{ ['prometheus-node-exporter'] + (['docker'] if (vm_base_docker | default(true) | bool) else []) }}"
+
+    # Same as Athena (setup-athena) and dock-prod: the login user runs docker without sudo, which the
+    # Talos lab scripts and day-to-day checks expect. No more access than it already has: its sudo
+    # needs no password on these VMs (cloud-init's default for the opentofu/vms user). Takes effect
+    # at the next login.
+    - name: The login user is in the docker group
+      ansible.builtin.user:
+        name: "{{ ansible_user }}"
+        groups: docker
+        append: true
+      when: vm_base_docker | default(true) | bool
 
 - name: Docker daemon defaults
   ansible.builtin.import_playbook: ../../docker/daemon-config/main.yaml
@@ -95,7 +199,7 @@
       ansible.builtin.meta: end_host
       when: data_disk is not defined
 
-    - name: The disk is attached (terraform/vms data_disk)
+    - name: The disk is attached (opentofu/vms data_disk)
       ansible.builtin.stat:
         path: "{{ data_disk.device }}"
       register: data_dev
@@ -110,7 +214,7 @@
 
     # By label, so it doesn't depend on the device name. nofail: the VM still boots if the disk is
     # missing (the services that need it then fail loudly instead). Freed space goes back to the
-    # thin pool through Ubuntu's weekly fstrim.timer (the disk has discard on in terraform/vms).
+    # thin pool through Ubuntu's weekly fstrim.timer (the disk has discard on in opentofu/vms).
     - name: Mounted, and at every boot
       ansible.posix.mount:
         path: "{{ data_disk.mount }}"

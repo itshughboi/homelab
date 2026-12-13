@@ -1,6 +1,6 @@
 # gitea-runner: the Gitea Actions runner VM
 
-Runs every CI job for `hughboi/homelab`: the checks on each pull request, deploy-on-merge, the scheduled jobs. It lives on its own VM, `runner` (10.10.10.11, VM 111 on pve-srv-1, built by [`terraform/vms`](../../../terraform/vms/README.md)), so CI no longer shares Athena with Gitea, Semaphore and BIND. In Gitea it is called **hermes** (the name on the Runners page and in job logs); the VM, DNS name and inventory use its job, `runner`.
+Runs every CI job for `hughboi/homelab`: the checks on each pull request, deploy-on-merge, the scheduled jobs. It lives on its own VM, `runner` (10.10.10.11, VM 111 on pve-srv-1, built by [`opentofu/vms`](../../../opentofu/vms/README.md)), so CI no longer shares Athena with Gitea, Semaphore and BIND. In Gitea it is called **hermes** (the name on the Runners page and in job logs); the VM, DNS name and inventory use its job, `runner`.
 
 ## What is where
 
@@ -17,7 +17,7 @@ The runner is registered to this repo only (Repo → Settings → Actions → Ru
 
 ## Build or rebuild
 
-1. The VM: `terraform/vms` (`tofu apply`).
+1. The VM: `opentofu/vms` (`tofu apply`).
 2. Its base, from the Mac, in the repo root:
 
    ```sh

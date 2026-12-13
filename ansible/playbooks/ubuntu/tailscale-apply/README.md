@@ -5,11 +5,11 @@ A merge to main that changes `network/tailscale/policy.hujson` or `network/tails
 | Step | Where | What |
 |---|---|---|
 | Plan | CI job `tailscale`, on the pull request | Tailscale validates the policy; the log shows what the merge would change. Read-only client. |
-| Apply | CI job `apply-tailscale`, after the merge and only when every check passed | `scripts/apply-on-merge.sh` asks Semaphore to run this playbook with `what=policy` or `what=dns`, waits, and fails the pipeline if the apply fails (ntfy gets a ping). |
+| Apply | merge-watch on Athena, after the merge and only when every check passed | `scripts/apply-on-merge.sh` asks Semaphore to run this playbook with `what=policy` or `what=dns` and waits; a failed apply pings ntfy (topic `ci`). |
 | The work | Athena | Pull main, then `scripts/tailscale-<what>.sh --apply` with the write client from `network/tailscale/apply-secrets.sops.yaml`. |
 | Watch | Athena, hourly | The drift check compares live and git again. |
 
-Where the credentials are: CI holds only the read-only Tailscale client and the token that starts a Semaphore task. The client that can change the tailnet is in SOPS and only Athena can decrypt it.
+Where the credentials are: CI holds only the read-only Tailscale client; the token that starts the Semaphore task is in SOPS on Athena (merge-watch). The client that can change the tailnet is in SOPS and only Athena can decrypt it.
 
 ## Setup, once
 

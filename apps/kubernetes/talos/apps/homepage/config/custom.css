@@ -507,80 +507,89 @@ li.service[data-name="Unifi"] { grid-column: 1 / -1; }   /* Unifi: four stats ne
 }
 
 /* =====================================================================================
-   CLUSTER MATRIX (custom.js draws #hl-matrix above the top bar)
+   CLUSTER MATRIX (custom.js draws :is(#hl-matrix, #hl-hosts) above the top bar)
    Wide: nodes are columns, CPU / MEM / DISK are rows, the Longhorn pool sits on the right.
    Half window: the pool becomes a footer line, the number sits above its bar.
    Phone: the same cells flow the other way: one row per node, one column per metric.
-   The built-in kubernetes + longhorn tiles are hidden only once the matrix has drawn
-   (body.hlm-on), so a script failure leaves the old top bar in place.
+   #hl-hosts (the hosts outside the cluster, alerts on the right) sits above it, same styling.
+   The built-in kubernetes + longhorn tiles are hidden from the first paint, and custom.js draws
+   both panels at once with "…" in the cells, so the page never flashes the old top bar. If the
+   cluster numbers never arrive, custom.js sets body.hlm-fallback and the built-in tiles return.
    ===================================================================================== */
-body.hlm-on #information-widgets { display: none !important; }
-#hl-matrix {
+body:not(.hlm-fallback) #information-widgets { display: none !important; }
+body.hlm-fallback #hl-matrix { display: none; }
+:is(#hl-matrix, #hl-hosts) {
   display: flex; gap: 16px; align-items: stretch;
   margin: 1.25rem 2rem 0; padding: 12px 16px;
   background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 20px;
   color: rgb(226 232 240 / 0.9); font-size: 0.78rem;
 }
-#hl-matrix .hlm-grid {
+:is(#hl-matrix, #hl-hosts) .hlm-grid {
   flex: 1 1 0; min-width: 0; display: grid; align-items: center;
   grid-auto-flow: column; grid-template-rows: repeat(4, auto);
   grid-template-columns: 3.4rem; grid-auto-columns: minmax(0, 1fr);
   column-gap: 14px; row-gap: 8px;
 }
-#hl-matrix .hlm-label { font-size: 0.68rem; font-weight: 600; letter-spacing: 0.14em; color: var(--text-dim); }
-#hl-matrix .hlm-r-cluster { --a: var(--c-cluster); }
-#hl-matrix .hlm-r-cp { --a: var(--c-cp); }
-#hl-matrix .hlm-r-worker { --a: var(--c-worker); }
-#hl-matrix .hlm-r-docker { --a: #6fb7c4; }   /* hosts outside the cluster (dock-prod) */
-#hl-matrix .hlm-name {
+:is(#hl-matrix, #hl-hosts) .hlm-label { font-size: 0.68rem; font-weight: 600; letter-spacing: 0.14em; color: var(--text-dim); }
+:is(#hl-matrix, #hl-hosts) .hlm-r-cluster { --a: var(--c-cluster); }
+:is(#hl-matrix, #hl-hosts) .hlm-r-cp { --a: var(--c-cp); }
+:is(#hl-matrix, #hl-hosts) .hlm-r-worker { --a: var(--c-worker); }
+:is(#hl-matrix, #hl-hosts) .hlm-r-docker { --a: #6fb7c4; }   /* hosts outside the cluster: dock-prod */
+:is(#hl-matrix, #hl-hosts) .hlm-r-mgmt { --a: #a78bfa; }     /* Athena (same colours as home.hughboi.cc) */
+:is(#hl-matrix, #hl-hosts) .hlm-r-pve { --a: #d9a35f; }      /* Proxmox hosts */
+:is(#hl-matrix, #hl-hosts) .hlm-name {
   display: flex; align-items: center; gap: 7px; min-width: 0;
   font-size: 0.82rem; font-weight: 600; letter-spacing: 0.04em; color: var(--a); text-decoration: none;
 }
-#hl-matrix .hlm-name::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 99px; background: var(--a); }
-#hl-matrix .hlm-name:hover { text-decoration: underline; }
-#hl-matrix .hlm-name.hlm-down { color: #f87171; }
-#hl-matrix .hlm-name.hlm-down::before { background: #f87171; }
-#hl-matrix .hlm-cell { display: flex; align-items: center; gap: 8px; min-width: 0; }
-#hl-matrix .hlm-bar { flex: 1 1 0; height: 5px; border-radius: 99px; background: rgb(255 255 255 / 0.08); overflow: hidden; }
-#hl-matrix .hlm-bar > i { display: block; height: 100%; border-radius: 99px; background: var(--a); opacity: 0.75; }
-#hl-matrix .hlm-disk .hlm-bar > i { background: var(--c-disk); }
-#hl-matrix .hlm-hot .hlm-bar > i { background: #f87171; opacity: 0.9; }
-#hl-matrix .hlm-val { flex: none; width: 2.3rem; text-align: right; font-variant-numeric: tabular-nums; }
-#hl-matrix .hlm-none .hlm-val { width: auto; color: rgb(203 213 225 / 0.45); }
-#hl-matrix .hlm-pool {
+:is(#hl-matrix, #hl-hosts) .hlm-name::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 99px; background: var(--a); }
+:is(#hl-matrix, #hl-hosts) .hlm-name:hover { text-decoration: underline; }
+:is(#hl-matrix, #hl-hosts) .hlm-name.hlm-down { color: #f87171; }
+:is(#hl-matrix, #hl-hosts) .hlm-name.hlm-down::before { background: #f87171; }
+:is(#hl-matrix, #hl-hosts) .hlm-cell { display: flex; align-items: center; gap: 8px; min-width: 0; }
+:is(#hl-matrix, #hl-hosts) .hlm-bar { flex: 1 1 0; height: 5px; border-radius: 99px; background: rgb(255 255 255 / 0.08); overflow: hidden; }
+:is(#hl-matrix, #hl-hosts) .hlm-bar > i { display: block; height: 100%; border-radius: 99px; background: var(--a); opacity: 0.75; }
+:is(#hl-matrix, #hl-hosts) .hlm-disk .hlm-bar > i { background: var(--c-disk); }
+:is(#hl-matrix, #hl-hosts) .hlm-hot .hlm-bar > i { background: #f87171; opacity: 0.9; }
+:is(#hl-matrix, #hl-hosts) .hlm-val { flex: none; width: 2.3rem; text-align: right; font-variant-numeric: tabular-nums; }
+:is(#hl-matrix, #hl-hosts) .hlm-none .hlm-val { width: auto; color: rgb(203 213 225 / 0.45); }
+:is(#hl-matrix, #hl-hosts) .hlm-pool {
   flex: none; width: 13.5rem; display: flex; flex-direction: column; justify-content: center; gap: 2px;
   padding-left: 16px; border-left: 1px solid rgb(255 255 255 / 0.1); color: inherit; text-decoration: none;
 }
-#hl-matrix .hlm-pool-label { font-size: 0.68rem; font-weight: 600; letter-spacing: 0.14em; color: var(--c-disk); }
-#hl-matrix .hlm-pool-big { font-size: 1.25rem; font-weight: 500; line-height: 1.5rem; }
-#hl-matrix .hlm-pool-big small { font-size: 0.75rem; font-weight: 400; color: var(--text-dim); }
-#hl-matrix .hlm-pool-sub, #hl-matrix .hlm-clock { color: var(--text-dim); font-size: 0.74rem; }
-#hl-matrix .hlm-clock { margin-top: 4px; }
+:is(#hl-matrix, #hl-hosts) .hlm-pool-label { font-size: 0.68rem; font-weight: 600; letter-spacing: 0.14em; color: var(--c-disk); }
+:is(#hl-matrix, #hl-hosts) .hlm-pool-big { font-size: 1.25rem; font-weight: 500; line-height: 1.5rem; }
+:is(#hl-matrix, #hl-hosts) .hlm-pool-big small { font-size: 0.75rem; font-weight: 400; color: var(--text-dim); }
+:is(#hl-matrix, #hl-hosts) .hlm-pool-sub, :is(#hl-matrix, #hl-hosts) .hlm-clock { color: var(--text-dim); font-size: 0.74rem; }
+:is(#hl-matrix, #hl-hosts) .hlm-clock { margin-top: 4px; }
 
 @media (max-width: 1100px) {
-  #hl-matrix { flex-direction: column; gap: 10px; margin: 1rem 1rem 0; padding: 12px 14px; }
-  #hl-matrix .hlm-grid { column-gap: 10px; grid-template-columns: 2.6rem; }
-  #hl-matrix .hlm-cell { flex-direction: column-reverse; align-items: stretch; gap: 3px; }
-  #hl-matrix .hlm-bar { flex: none; }
-  #hl-matrix .hlm-val { width: auto; text-align: left; }
-  #hl-matrix .hlm-pool {
+  :is(#hl-matrix, #hl-hosts) { flex-direction: column; gap: 10px; margin: 1rem 1rem 0; padding: 12px 14px; }
+  :is(#hl-matrix, #hl-hosts) .hlm-grid { column-gap: 10px; grid-template-columns: 2.6rem; }
+  :is(#hl-matrix, #hl-hosts) .hlm-cell { flex-direction: column-reverse; align-items: stretch; gap: 3px; }
+  :is(#hl-matrix, #hl-hosts) .hlm-bar { flex: none; }
+  :is(#hl-matrix, #hl-hosts) .hlm-val { width: auto; text-align: left; }
+  :is(#hl-matrix, #hl-hosts) .hlm-pool {
     width: auto; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 4px 10px;
     padding: 9px 0 0; border-left: 0; border-top: 1px solid rgb(255 255 255 / 0.1);
   }
-  #hl-matrix .hlm-pool-big { font-size: 0.82rem; line-height: 1.2rem; }
-  #hl-matrix .hlm-clock { margin: 0 0 0 auto; }
+  :is(#hl-matrix, #hl-hosts) .hlm-pool-big { font-size: 0.82rem; line-height: 1.2rem; }
+  :is(#hl-matrix, #hl-hosts) .hlm-clock { margin: 0 0 0 auto; }
 }
 @media (max-width: 640px) {
-  #hl-matrix { margin: 0.75rem 0.75rem 0; border-radius: 16px; }
-  #hl-matrix .hlm-grid {
+  :is(#hl-matrix, #hl-hosts) { margin: 0.75rem 0.75rem 0; border-radius: 16px; }
+  :is(#hl-matrix, #hl-hosts) .hlm-grid {
     grid-auto-flow: row; grid-template-rows: none; grid-auto-columns: auto;
     grid-template-columns: 4.2rem repeat(3, minmax(0, 1fr)); column-gap: 12px; row-gap: 10px;
   }
-  #hl-matrix .hlm-cell { flex-direction: row; align-items: center; gap: 7px; }
-  #hl-matrix .hlm-bar { flex: 1 1 0; }
-  #hl-matrix .hlm-val { width: 2.2rem; text-align: right; }
-  #hl-matrix .hlm-clock { display: none; }
+  :is(#hl-matrix, #hl-hosts) .hlm-cell { flex-direction: row; align-items: center; gap: 7px; }
+  :is(#hl-matrix, #hl-hosts) .hlm-bar { flex: 1 1 0; }
+  :is(#hl-matrix, #hl-hosts) .hlm-val { width: 2.2rem; text-align: right; }
+  :is(#hl-matrix, #hl-hosts) .hlm-clock { display: none; }
 }
+/* Two panels stacked: a smaller gap between them; the host panel's side shows alerts, not storage. */
+#hl-hosts + #hl-matrix { margin-top: 0.75rem; }
+#hl-hosts .hlm-pool-label { color: #fb923c; }
+#hl-hosts .hlm-pool-big.hlm-ok { color: #34d399; }
 
 /* =====================================================================================
    TILE TEXT vs STATUS DOT / DOCKER BADGE (2026-11-14, written against the real markup)
@@ -613,3 +622,10 @@ li.service[data-name="Unifi"] .service-card { display: flex; flex-direction: col
 #layout-groups li.service[data-name="Unifi"] .service-block { margin: 0 !important; padding: 0.6rem 0.4rem !important; }
 #layout-groups li.service[data-name="Unifi"] .service-block > div:first-child { font-size: 1.35rem !important; line-height: 1.7rem; font-weight: 400 !important; }
 #layout-groups li.service[data-name="Unifi"] .service-block > div:last-child { font-size: 0.66rem !important; }
+
+/* TrueNAS tile: the pool rows (name, used / size, %) first, the stat blocks below them. Homepage's
+   TrueNAS widget draws its pools after its own blocks; flex order moves them up whether they sit
+   beside the blocks' container or inside it. Re-check when bumping the image (truenas widget). */
+#layout-groups li.service[data-name="TrueNAS"] .service-card { display: flex; flex-direction: column; }
+#layout-groups li.service[data-name="TrueNAS"] .service-card > .service-container { order: 2; }
+#layout-groups li.service[data-name="TrueNAS"] .service-container > :not(.service-block) { order: -1; flex-basis: 100%; }

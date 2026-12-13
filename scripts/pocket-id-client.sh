@@ -19,7 +19,7 @@
 # A service that already has one: OUT=<path inside the service dir> writes a separate file instead,
 # e.g. OUT=grafana/oidc.env.sops (sops-deploy decrypts it to grafana/oidc.env; the compose file
 # reads it with env_file).
-#   OUT=grafana/oidc.env.sops PKCE=true scripts/pocket-id-client.sh promgraftail "Grafana (dock-prod)" \
+#   OUT=grafana/oidc.env.sops PKCE=true scripts/pocket-id-client.sh monitoring "Grafana (dock-prod)" \
 #     https://grafana.hughboi.cc/login/generic_oauth GF_AUTH_GENERIC_OAUTH_CLIENT_ID GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET
 # Needs: a Pocket ID API key (Pocket ID -> Settings -> API Keys) in the macOS keychain (service
 # pocket-id-api) or POCKET_ID_API_KEY in the environment; sops. Then commit the .env.sops file.

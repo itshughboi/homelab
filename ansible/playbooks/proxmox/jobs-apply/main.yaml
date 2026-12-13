@@ -2,7 +2,7 @@
 # Applies a Proxmox jobs file from main: the backup jobs (proxmox/backup-jobs.json) or what PBS
 # does on its own schedule (proxmox/pbs-jobs.json: prune, verify, garbage collection). Run by
 # Semaphore (template "proxmox-jobs") when a merge to main changes one of those files
-# (.gitea/workflows/ci.yaml, job apply-tailscale, via scripts/apply-on-merge.sh). By hand:
+# (merge-watch on Athena, via scripts/apply-on-merge.sh). By hand:
 #
 #   cd ansible
 #   ansible-playbook playbooks/proxmox/jobs-apply/main.yaml -e what=backup-jobs

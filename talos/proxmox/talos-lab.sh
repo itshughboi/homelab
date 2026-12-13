@@ -2,7 +2,7 @@
 # talos-lab.sh - create THIS host's share of the 6-node mini-PC Talos cluster (VLAN 30).
 # Run on each mini PC (pve-srv-2 and pve-srv-3); each creates only the VMs whose host column is
 # its own management IP. Re-runnable. TEST build with the scripts (2026-10-25); to be rebuilt with
-# Terraform.
+# OpenTofu.
 #   for h in 10.10.10.2 10.10.10.3; do
 #     scp talos/proxmox/talos-lab.sh talos/proxmox/schematic.yaml root@$h:/root/
 #     ssh root@$h bash /root/talos-lab.sh

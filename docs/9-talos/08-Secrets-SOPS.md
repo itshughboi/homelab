@@ -103,7 +103,7 @@ Build locally (needs `ksops` on PATH and your age key):
 
 ```bash
 kustomize build --enable-alpha-plugins --enable-exec --load-restrictor LoadRestrictionsNone apps/kubernetes/talos/platform | grep -A3 'kind: Secret'
-# --load-restrictor: platform/ also reads the dashboards and Alertmanager config under apps/docker/promgraftail/
+# --load-restrictor: platform/ also reads the dashboards and Alertmanager config under apps/docker/monitoring/
 ```
 
 Commit the `.sops.yaml` file and the `ksops.yaml` change. Argo CD's repo-server has `ksops` and the

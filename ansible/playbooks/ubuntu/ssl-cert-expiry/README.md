@@ -23,7 +23,7 @@ All `*.hughboi.cc` services — defined in the `endpoints` var in the playbook. 
 
 ## Schedule
 
-Not scheduled: there is no Semaphore template for it and it is not in `.gitea/workflows/scheduled.yaml`; run it by hand. The certificates renew by themselves (Traefik on dock-prod, cert-manager in the cluster) — this catches a renewal failure before users see browser certificate warnings. The `endpoints` list in the playbook still names retired services (`gatus`, `portainer`, `wazuh`); those probes fail until the list is cleaned up.
+Not scheduled: there is no Semaphore template for it and it is not in `ansible/semaphore/scheduled-jobs.tsv`; run it by hand. The certificates renew by themselves (Traefik on dock-prod, cert-manager in the cluster) — this catches a renewal failure before users see browser certificate warnings. The `endpoints` list in the playbook still names retired services (`gatus`, `portainer`, `wazuh`); those probes fail until the list is cleaned up.
 
 ## Notes
 

@@ -13,19 +13,14 @@ nfs_mounts:
     - {name: restic, share: Restic, opts: "defaults,_netdev,nofail,hard", used_by: [restic]}
     - {name: jellyfin, share: Jellyfin, opts: "defaults,vers=3,_netdev,nofail,hard", used_by: [jellyfin]}
     - {name: yt-audios, share: YT-Audios, opts: "defaults,_netdev,nofail,hard", used_by: [tube-archivist]}
-    - {name: romm, share: Gaming/Romm, opts: "defaults,_netdev,nofail,hard", used_by: [romm]}
-    - {name: homelab, share: Homelab, opts: "ro,vers=4.2,_netdev,nofail", used_by: [filebrowser-quantum]}
-    - {name: isos, share: ISOs, opts: "ro,vers=4.2,_netdev,nofail", used_by: [filebrowser-quantum]}
+    - {name: yt-archive, share: YT-Archive, opts: "defaults,_netdev,nofail,hard", used_by: [pinchflat]}
   athena: []
 
 # Folders under /mnt/truenas that are deliberately NOT mounts (plain folders on the host's own disk).
 # The check reports any other folder there that is not a mount, because a container writing to it
 # fills the root disk while looking like it writes to the NAS.
 nfs_local_ok:
-  dock-prod:
-    # TODO: Pinchflat's downloads are on dock-prod's own disk for now (trying it out). When the pool
-    # and datasets are redone: create the share, add a mount entry above, move the files, remove this.
-    - /mnt/truenas/yt-archive
+  dock-prod: []   # Pinchflat's yt-archive was one until 2026-12-12; it is a mount now
   athena: []
 
 # Network mounts owned by something else (not reported as "unmanaged").

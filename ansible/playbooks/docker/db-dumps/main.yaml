@@ -3,10 +3,9 @@
 # Script: files/dock-prod-dumps. Output: /home/hughboi/backups/dumps/<date>/ (7 days kept).
 #
 #   Postgres  paperless, immich (home and eros)   pg_dump -Fc, then pg_restore --list
-#   MariaDB   romm, grimmory; MySQL ezbookkeeping  --single-transaction dump, "Dump completed"
-#   Mongo     unifi                               mongodump --archive --gzip
+#   MariaDB   grimmory; MySQL ezbookkeeping  --single-transaction dump, "Dump completed"
 #   Paperless document_exporter (version-independent export of every document + metadata)
-#   Volumes   paperless data/media, romm resources, mealie, hoarder (named volumes
+#   Volumes   paperless data/media, mealie, hoarder (named volumes
 #             live in /var/lib/docker/volumes, outside restic's /home/hughboi)
 #   SQLite    every SQLite db under /home/hughboi/data (online backup + quick_check), except
 #             Vaultwarden and Pocket ID, which have their own jobs

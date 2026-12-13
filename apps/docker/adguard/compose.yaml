@@ -91,7 +91,7 @@ services:
   # Prometheus exporter for unbound stats (cache hit ratio, QPS, latency, etc.).
   # Talks to unbound over the unix control socket at var/unbound.ctl (shared via
   # the same /home/hughboi/data/adguard/unbound/var bind mount). Scraped by
-  # Prometheus in the promgraftail stack (job: unbound).
+  # dock-prod's Alloy (apps/docker/alloy-dock-prod, job: unbound) over the metrics network.
   unbound-exporter:
     container_name: unbound-exporter
     image: sapcc/unbound_exporter:20250827111359
@@ -115,7 +115,7 @@ services:
       - /home/hughboi/data/adguard/unbound/var:/unbound-ctl:ro
     networks:
       - unbound
-      - promgraftail
+      - metrics
 
 
 networks:
@@ -126,7 +126,7 @@ networks:
         - subnet: 192.168.100.0/27
   proxy:
     external: true
-  # Shared with the promgraftail stack so Prometheus can scrape the exporter
-  # container-to-container (no host port needed).
-  promgraftail:
+  # Created by alloy-dock-prod, so its Alloy can scrape the exporter container-to-container
+  # (no host port needed).
+  metrics:
     external: true

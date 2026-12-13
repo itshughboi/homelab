@@ -38,7 +38,6 @@ What the playbook writes from `mounts.yaml` today (the two read-only mounts for 
 10.10.10.5:/mnt/The\040Archive/Restic           /mnt/truenas/restic     nfs defaults,_netdev,nofail,hard 0 0
 10.10.10.5:/mnt/The\040Archive/Jellyfin         /mnt/truenas/jellyfin   nfs defaults,vers=3,_netdev,nofail,hard 0 0
 10.10.10.5:/mnt/The\040Archive/YT-Audios        /mnt/truenas/yt-audios  nfs defaults,_netdev,nofail,hard 0 0
-10.10.10.5:/mnt/The\040Archive/Gaming/Romm      /mnt/truenas/romm       nfs defaults,_netdev,nofail,hard 0 0
 10.10.10.5:/mnt/The\040Archive/Homelab          /mnt/truenas/homelab    nfs ro,vers=4.2,_netdev,nofail 0 0
 10.10.10.5:/mnt/The\040Archive/ISOs             /mnt/truenas/isos       nfs ro,vers=4.2,_netdev,nofail 0 0
 ```

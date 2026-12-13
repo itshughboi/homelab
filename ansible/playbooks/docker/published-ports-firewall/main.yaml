@@ -1,0 +1,71 @@
+---
+# Published-ports firewall: which source may reach which port a container publishes on a Docker
+# host. Docker's own NAT sends published ports past UFW and the INPUT chain, so the rules live in
+# the DOCKER-USER chain, which Docker leaves alone and evaluates before its own (Audit-2026-12 S-40).
+#
+# Default deny: a new connection to the host's address that Docker forwards to a container is
+# dropped unless published_ports_allow (host_vars) lists its port and source. Replies to the
+# containers' own outbound traffic, and traffic between this host's containers, are not touched.
+# Host services (SSH, node exporter) are not forwarded, so this doesn't affect them.
+#
+# A host is covered only when its host_vars define published_ports_allow; the others are skipped.
+#   (cd ansible && ansible-playbook playbooks/docker/published-ports-firewall/main.yaml -l monitor -e ansible_ssh_private_key_file=~/.ssh/homelab-mac_id_ed25519)
+#
+# The rules are a script (/usr/local/sbin/published-ports-firewall) run by a systemd unit before
+# docker.service, so they are in place before any container starts after a reboot. Drops are
+# logged (prefix "published-ports-drop: ", a few per minute) for spotting a legitimate client
+# that's missing. Undo at once, by hand: sudo iptables -F DOCKER-USER (back on with the unit).
+- name: Published-ports firewall (DOCKER-USER)
+  hosts: docker
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Only hosts that list their allowed sources
+      ansible.builtin.meta: end_host
+      when: published_ports_allow is not defined
+
+    - name: The rules
+      ansible.builtin.template:
+        src: published-ports-firewall.sh.j2
+        dest: /usr/local/sbin/published-ports-firewall
+        mode: "0755"
+      register: fw_script
+
+    - name: The unit (before docker.service, so a reboot never starts containers without it)
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/published-ports-firewall.service
+        mode: "0644"
+        content: |
+          # Managed by ansible/playbooks/docker/published-ports-firewall
+          [Unit]
+          Description=Published-ports firewall (DOCKER-USER chain)
+          Before=docker.service
+          Wants=network-pre.target
+          After=network-pre.target
+
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/usr/local/sbin/published-ports-firewall
+
+          [Install]
+          WantedBy=multi-user.target docker.service
+      register: fw_unit
+
+    - name: Enabled, and (re)applied now
+      ansible.builtin.systemd:
+        name: published-ports-firewall.service
+        enabled: true
+        state: restarted
+        daemon_reload: true
+      # In --check the unit file isn't written, so there is nothing to start yet.
+      when: (fw_script.changed or fw_unit.changed) and not ansible_check_mode
+
+    - name: The chain as it is now
+      ansible.builtin.command: iptables -S DOCKER-USER
+      register: fw_chain
+      changed_when: false
+
+    - name: Report
+      ansible.builtin.debug:
+        var: fw_chain.stdout_lines

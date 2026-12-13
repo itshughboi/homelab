@@ -1,0 +1,212 @@
+# my global config
+### GLOBAL PARAMETERS
+global:
+  scrape_interval: 60s
+  evaluation_interval: 60s
+  body_size_limit: 100MB
+  sample_limit: 2000
+  target_limit: 75
+  label_limit: 75
+  label_name_length_limit: 300
+  label_value_length_limit: 300
+
+
+### ALERTS: this is the central Prometheus (2026-10-22). Rules in rules/*.yaml, sent to the central
+### Alertmanager next to it, which routes everything (docs/Notifications.md).
+alerting:
+  alertmanagers:
+    # Both halves of the HA pair: Prometheus must send every alert to every Alertmanager (they
+    # deduplicate between themselves). 10.10.30.74 = the Talos one (Service alertmanager-peer).
+    - static_configs:
+        - targets: ['alertmanager:9093', '10.10.30.74:9093']
+rule_files:
+  - /etc/prometheus/rules/*.yaml
+
+
+### TARGETS TO SCRAPE
+scrape_configs:
+
+
+  # Immich "eros" instance — telemetry enabled (IMMICH_TELEMETRY_INCLUDE=all),
+  # API metrics on host :8091 -> container :8081. Immich emits >2000 series, so
+  # raise sample_limit above the global 2000 or the whole scrape is rejected
+  # ("sample limit exceeded" — the real reason this was previously "down", not
+  # unreachability).
+  - job_name: immich_api
+    scrape_interval: 30s
+    sample_limit: 15000
+    static_configs:
+      - targets: ['10.10.10.10:8091']
+        labels:
+          instance: eros
+
+
+  # Pushed, not scraped here: dock-prod's Alloy (apps/docker/alloy-dock-prod/config.alloy) scrapes
+  # the exporters on dock-prod's Docker networks and remote-writes them, under the same job names:
+  # traefik, unbound, intel_gpu, jellyfin, cadvisor{host="dock-prod"} and
+  # alloy{host="dock-prod"}. Change those jobs there.
+
+  # unpoller on the unifi VM (ansible/playbooks/ubuntu/unifi-poller): the UniFi controller's numbers.
+  # 15 s, and the poller asks the controller every 15 s too: the Homepage tiles show live WAN
+  # throughput. Same job name as when dock-prod's Alloy pushed it, so dashboards are unchanged.
+  # sample_limit: a scrape over the limit is thrown away whole (up == 0, nothing stored). unpoller 5.12
+  # serves about 2000 series here, 900 of them one line per firewall rule and zone pair, which
+  # nothing uses: the firewall is in git and checked hourly (scripts/unifi-firewall.sh). Those are
+  # dropped; the rest is about 1100 and grows by four per client seen (DPI). At 2000, carried over
+  # from the old poller, every scrape was rejected from the cutover on (2026-12-10 to 12-11).
+  - job_name: unifipoller
+    scrape_interval: 15s
+    sample_limit: 4000
+    static_configs:
+      - targets: ['10.10.10.13:9130']
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: unpoller_firewall_rule_(enabled|index)
+        action: drop
+
+  # Uptime checks from outside the cluster: every target in uptime-targets.yaml is probed by the
+  # blackbox exporter with the module in its "module" label. Re-read every 5 minutes.
+  - job_name: uptime
+    scrape_interval: 30s
+    scrape_timeout: 15s
+    metrics_path: /probe
+    file_sd_configs:
+      - files: [/etc/prometheus/uptime-targets.yaml]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [module]
+        target_label: __param_module
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115
+
+  # The Talos nodes' node exporters, scraped directly (not through the cluster), so "is the
+  # machine up / disk full" doesn't depend on the cluster working.
+  - job_name: talos-nodes
+    scrape_interval: 30s
+    sample_limit: 10000
+    static_configs:
+      # The mini-PC cluster on VLAN 30 (pve-srv-2/3), since 2026-10-25
+      - targets: ['10.10.30.51:9100']
+        labels: {instance: cp1}
+      - targets: ['10.10.30.52:9100']
+        labels: {instance: cp2}
+      - targets: ['10.10.30.53:9100']
+        labels: {instance: cp3}
+      - targets: ['10.10.30.61:9100']
+        labels: {instance: w1}
+      - targets: ['10.10.30.62:9100']
+        labels: {instance: w2}
+      - targets: ['10.10.30.63:9100']
+        labels: {instance: w3}
+
+  - job_name: alertmanager
+    static_configs:
+      - targets: ['alertmanager:9093']
+
+  # Prometheus itself. Its start time lets the "nothing arrived" alerts (rules/logs.yaml,
+  # rules/cluster.yaml) wait out the hole a restart leaves in recent history: after every redeploy
+  # of this stack, pushed series are missing for the minutes Prometheus spent starting up.
+  # Prometheus exports more series than the global sample_limit allows.
+  - job_name: prometheus
+    sample_limit: 5000
+    static_configs:
+      - targets: ['localhost:9090']
+
+  - job_name: blackbox
+    static_configs:
+      - targets: ['blackbox:9115']
+
+  # Host metrics from the prometheus-node-exporter systemd service on each host.
+  # node_exporter emits ~6000+ series, well over the global sample_limit: 2000,
+  # so raise it for this job only.
+  - job_name: node
+    scrape_interval: 30s
+    sample_limit: 10000
+    static_configs:
+      - targets: ['10.10.10.10:9100']
+        labels:
+          instance: dock-prod
+      - targets: ['10.10.10.8:9100']
+        labels:
+          instance: athena
+      # The CI runner VM (ansible/playbooks/ubuntu/setup-runner).
+      - targets: ['10.10.10.11:9100']
+        labels:
+          instance: runner
+      # This VM (ansible/playbooks/ubuntu/vm-base).
+      - targets: ['10.10.10.12:9100']
+        labels:
+          instance: monitor
+      # The UniFi controller VM (ansible/playbooks/ubuntu/setup-unifi).
+      - targets: ['10.10.10.13:9100']
+        labels:
+          instance: unifi
+      # Proxmox hosts (ansible/playbooks/proxmox/node-exporter).
+      - targets: ['10.10.10.1:9100']
+        labels:
+          instance: pve-srv-1
+      - targets: ['10.10.10.2:9100']
+        labels:
+          instance: pve-srv-2
+      - targets: ['10.10.10.3:9100']
+        labels:
+          instance: pve-srv-3
+      - targets: ['10.10.10.4:9100']
+        labels:
+          instance: pve-srv-4
+
+  # Loki's own internal metrics (ingestion rate, chunks, etc.) — used by the
+  # LokiHighIngestionRate alert. Loki emits ~3000 series, over the global cap.
+  - job_name: loki
+    scrape_interval: 30s
+    sample_limit: 10000
+    static_configs:
+      - targets: ['loki:3100']
+
+  # Per-container CPU, memory, network and disk (dashboard "Docker containers"): this VM's cAdvisor
+  # (in this stack) and Athena's (apps/docker/alloy-athena, published on 10.10.10.8 for this).
+  # dock-prod's arrives by remote write from its Alloy, with host="dock-prod".
+  # About 66 containers x a few dozen metrics is well over the global sample_limit of 2000:
+  # without its own limit the whole scrape is rejected and the target shows as down.
+  - job_name: cadvisor
+    scrape_interval: 30s
+    sample_limit: 20000
+    static_configs:
+      - targets: ['cadvisor:8080']
+        labels: {host: monitor}
+      - targets: ['10.10.10.8:18080']
+        labels: {host: athena}
+
+  # The log shippers. Their own metrics say whether logs are delivered or dropped
+  # (rules/logs.yaml). This VM's Alloy is in this stack; Athena's publishes its port on 10.10.10.8
+  # for this; dock-prod's pushes its own (host="dock-prod").
+  - job_name: alloy
+    scrape_interval: 30s
+    static_configs:
+      - targets: ['alloy:12345']
+        labels: {host: monitor}
+      - targets: ['10.10.10.8:12345']
+        labels: {host: athena}
+
+  # Proxmox VMs, hosts and storage through pve-exporter (dashboard "Proxmox VMs"). The exporter
+  # asks the Proxmox API on each scrape: __param_module picks the token in pve.yaml, the target is
+  # the host to ask. One member answers for its whole cluster. instance is set by hand so it stays
+  # the same if the address changes (pve-srv-1 keeps the name it had under the Talos exporter, so
+  # its history continues).
+  - job_name: pve
+    scrape_interval: 60s   # the Proxmox API is slow: no need to ask more often
+    scrape_timeout: 30s
+    metrics_path: /pve
+    static_configs:
+      - targets: ['10.10.10.4']
+        labels: {__param_module: minipc, instance: pve-minipc}
+      - targets: ['10.10.10.1']
+        labels: {__param_module: default, instance: pve-srv-1.hughboi.cc}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - target_label: __address__
+        replacement: pve-exporter:9221

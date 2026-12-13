@@ -15,33 +15,31 @@ critical alert (repeated every 6 h until fixed) if it fails, goes stale or stops
 
 | What | How | Where the copy goes | When | Checked | Alert topic |
 |---|---|---|---|---|---|
-| Athena (108), dock-prod (110) VM images | **PBS** `daily-docker-hosts` | `zfs-backups` on pve-srv-1 | daily 04:30 | PBS verify; `pbs-freshness` hourly (newest snapshot ≤ 26 h) | pbs (+ Proxmox's own → proxmox) |
+| Athena (108), dock-prod (110), monitor (112), unifi (113) VM images | **PBS** `daily-docker-hosts` | `zfs-backups` on pve-srv-1 | daily 04:30 | PBS verify; `pbs-freshness` hourly (newest snapshot ≤ 26 h) | pbs (+ Proxmox's own → proxmox) |
 | Talos nodes (901-906), whole VMs including the Longhorn disks | **PBS** `talos-nodes` (mini-PC cluster, added 2026-11-30) | `zfs-backups`, namespace `talos` | daily 05:30 | PBS verify; `pbs-freshness` hourly on pve-srv-2 (newest snapshot ≤ 26 h) | pbs |
 | tailscale-gateway (1000) | **PBS** weekly job | `zfs-backups` | Sun 05:30 | `pbs-freshness` (≤ 8 days) | pbs |
 | dock-prod `/home/hughboi` (bind mounts **and** everything below that lands in `backups/`; minus media and caches, see `apps/docker/restic/excludes.txt`) | **restic** (`apps/docker/restic`) | TrueNAS NFS `The Archive/Restic` | every 12 h; check 10 %/day | restic check | restic |
 | Vaultwarden | `vaultwarden-backup.timer` (`ansible/playbooks/vaultwarden/backup.yaml`) | dock-prod `data/vaultwarden/backups` → restic | daily 08:00 | **test-restore every run** | vaultwarden |
 | Pocket ID | `pocket-id-snapshot` (15 min) + daily check (`docker/pocket-id-backup`) | Athena `backups/pocket-id` (+ Athena PBS) | 15 min | **test-restore daily** | pocket-id |
-| Postgres: Home Assistant, Paperless · MariaDB: Romm, Grimmory · MySQL: ezBookkeeping · Mongo: UniFi | `dock-prod-dumps.timer` (`docker/db-dumps`): real dumps, not live files | `backups/dumps/<date>` → restic, 7 days | daily 23:30 | each dump read back (`pg_restore --list`, "Dump completed", archive listed) | the app's name |
+| Postgres: Paperless · MariaDB: Grimmory · MySQL: ezBookkeeping | `dock-prod-dumps.timer` (`docker/db-dumps`): real dumps, not live files | `backups/dumps/<date>` → restic, 7 days | daily 23:30 | each dump read back (`pg_restore --list`, "Dump completed", archive listed) | the app's name |
 | Paperless documents | same job: `document_exporter` + data/media volumes | same | daily 23:30 | manifest present | paperless |
-| Named volumes (outside restic): mealie, hoarder, romm resources | same job: tar of the volume | same | daily 23:30 | archive listed | the app's name |
+| Named volumes (outside restic): mealie, hoarder | same job: tar of the volume | same | daily 23:30 | archive listed | the app's name |
 | Every other SQLite db under `/home/hughboi/data` (grafana, jellyfin, n8n, freshrss, syncthing, …) | same job: SQLite online backup | same | daily 23:30 | `quick_check` | backups |
-| Athena: Gitea (DB + repos/config), Semaphore DB, BIND zones | `athena-dumps.timer` (`backup/host-backups`), **age-encrypted**, pushed write-only to dock-prod | dock-prod `backups/athena` → restic | daily 23:15 | dumps read back | gitea, semaphore, bind9 |
+| Athena: Gitea (DB + repos/config), Semaphore DB, OpenTofu state DB (`tofu-state`), BIND zones | `athena-dumps.timer` (`backup/host-backups`), **age-encrypted**, pushed write-only to dock-prod | dock-prod `backups/athena` → restic | daily 23:15 | dumps read back | gitea, semaphore, tofu-state, bind9 |
 | Proxmox host config (`/etc/pve`, network, ssh, apt, …) on every Proxmox host (pve-srv-1 to 4, all four in `BackupNeverReported`) | `pve-config-backup.timer` (`backup/host-backups`), **age-encrypted**, pushed write-only to dock-prod | dock-prod `backups/pve-srv-N` → restic | daily 00:45 | size check | proxmox |
 | Immich (both) | Immich's own nightly DB dump, and since 2026-12-01 a checked `pg_dump` of each instance in `dock-prod-dumps` | `immich/upload/backups` and `backups/dumps` → restic; Immich-eros on TrueNAS | daily | the dump is listed with `pg_restore` | `immich-home`, `immich-eros` on backup-report |
-| UniFi | controller autobackup `.unf` + the Mongo dump above | `data/unifi/backup` → restic | ~2 days | – | unifi |
+| UniFi | the controller's own automatic backups (`.unf`), inside the `unifi` VM | the VM's daily PBS backup (row above) | daily | PBS verify; `pbs-freshness` | pbs |
 | Restore drill: a whole VM from PBS | `pbs-restore-drill.timer` on pve-srv-1 (`backup/pbs-restore-drill`): the newest backup of Athena restored to scratch VM 9900, booted with its network unplugged, guest agent checked, deleted | – | weekly, Wed 12:00 | **restore + boot every run** | pbs |
-| Talos: the cluster's own backups, **paused since 2026-11-30** (failing since 2026-11-28, probably because the TrueNAS pool is nearly full; back on when the 40 TB pool is in) | Longhorn `backup-daily` (taken out of `apps/kubernetes/talos/platform/longhorn/recurring-jobs.yaml`) + etcd CronJob (`suspend: true`) | TrueNAS `The Archive/talos` | was nightly | Longhorn drill 10-20 | none while paused (`BackupJobMissing` is commented out); the PBS `talos-nodes` job above stands in |
-| Secrets | SOPS + age in git | Gitea + every clone (+ GitHub mirror, **stale since 2026-08-12**) | every commit | – | – |
+| Talos: the cluster's own backups (paused 2026-11-30 to 2026-12-08: the nodes had no path to the storage network) | Longhorn `backup-daily` (`apps/kubernetes/talos/platform/longhorn/recurring-jobs.yaml`) + etcd CronJob (`platform/etcd-backup/`, snapshots **age-encrypted** to the homelab and Mac keys), over each node's VLAN 40 card | TrueNAS `The Archive/talos` (NFS `10.10.40.5`) | nightly | Longhorn drill 10-20 | `BackupJobMissing` (no success in 26 h) and `BackupJobNeverSucceeded` (`platform/monitoring/homelab-rules.yaml`) |
+| RomM's database (on Talos since 2026-12-09; library, saves and covers are files on TrueNAS `Gaming`) | `romm-db-backup` CronJob (`apps/kubernetes/talos/apps/romm/db-backup.yaml`): `mariadb-dump`, **age-encrypted** like the etcd snapshots | TrueNAS `Gaming/romm/db-backups`, 14 days | nightly 09:15 UTC | the dump must be non-empty | `BackupJobMissing`, `BackupJobNeverSucceeded` |
+| The repo itself (history, the SOPS-encrypted secrets, network policy) | git | Gitea on Athena, the Mac's clone, and the private GitHub copy `itshughboi/homelab-mirror` (Gitea's push mirror, off-site) | every push | `repo-mirror-check` on Athena every 6 h: GitHub is at Gitea's commit and still private | `repo-mirror` (backups) |
 | The age private keys | Vaultwarden + paper | – | – | – | – |
 
 **Restore the encrypted ones:** `age -d -i <homelab or Mac age key> <file>.age > <file>`, then
 `pg_restore` / `mysql` / `tar -xzf` as usual.
 
 > [!CAUTION] Still no off-site copy, and the photos have no verified second copy
-> Everything above ends on pve-srv-1 (PBS disks, TrueNAS disks). TrueNAS ZFS snapshots were seen
-> only on the Restic dataset (daily) and Liyah (weekly); the photo datasets (Epoch-1/2, Eros) and
-> Music have none that could be verified. Open work: TrueNAS snapshot tasks on every dataset, the
-> GitHub mirror token (#175), and the off-site copy below.
+> Everything above ends on pve-srv-1 (PBS disks, TrueNAS disks). TrueNAS ZFS snapshots were seen only on the Restic dataset (daily) and Liyah (weekly); the photo datasets (Epoch-1/2, Eros) and Music have none that could be verified. Open work: TrueNAS snapshot tasks on every dataset, the off-site copy below.
 
 ### Data retention: nothing is lost by accident
 
@@ -90,10 +88,9 @@ The jobs are in git: `proxmox/backup-jobs.json`, compared and applied with `scri
 
 | Job | Schedule | VMs | Target | Keep |
 |---|---|---|---|---|
-| `daily-docker-hosts` | daily 04:30 | 108 (Athena), 110 (dock-prod) | `pbs` | `keep-top`: 7 daily, 8 weekly, 12 monthly, 1 yearly |
+| `daily-docker-hosts` | daily 04:30 | 108 (Athena), 110 (dock-prod), 112 (monitor, with its data disk: Prometheus, Loki, Grafana, Alertmanager), 113 (unifi: the UniFi controller and its own automatic backups) | `pbs` | `keep-top`: 7 daily, 8 weekly, 12 monthly, 1 yearly |
 | `backup-3ac2f4e0-0b5b` | weekly Sun 05:30 | 1000 (tailscale-gateway) | `pbs` | `keep-top` (same as above) |
 | `talos-nodes` (mini-PC cluster) | daily 05:30 | 901-906 (Talos) | `pbs`, namespace `talos` | `keep-talos`: 7 daily, 4 weekly |
-| `backup-41605da9-bb21` | weekly Sun 06:00 | 110 (dock-prod) | `synology-pbs` | **disabled** (`enabled: 0`), see below |
 
 **Backup window: 04:30-09:00** (changed 2026-10-25 from 01:00): the owner is often up until ~4 am
 and never between 4 and 9, and a PBS backup locks the VM (no config changes) and reads its whole
@@ -101,7 +98,7 @@ disk for about an hour. The small jobs (restic 00:00/12:00, database dumps 23:30
 23:15, Proxmox config 00:45, Vaultwarden 08:00) take seconds and don't lock anything, so they
 stay where they are. Change a PBS schedule: edit the job in `proxmox/backup-jobs.json` on a branch (`scripts/pve-backup-jobs.sh` shows the difference), open a PR and merge: since 2026-12-01 the merge applies it (Semaphore template `proxmox-jobs`), and the run fails unless the live jobs then match. The same goes for `proxmox/pbs-jobs.json` (retention, verify, garbage collection). A change made in the UI is found by the hourly drift check (checks `pve-backup-jobs` and `pbs-jobs`, alert ConfigDrift after two hours); the next merge that touches the file puts it back, and `scripts/pve-backup-jobs.sh` (no arguments) shows it any time.
 
-A Talos VM backup is a crash-consistent copy of each node, taken at slightly different moments: it brings the volumes' data back, but a restored control plane can need the etcd recovery steps of the runbook (chapter 13). It stands in for the cluster's own backups to TrueNAS, which are paused until the 40 TB pool is in.
+A Talos VM backup is a crash-consistent copy of each node, taken at slightly different moments: it brings the volumes' data back, but a restored control plane can need the etcd recovery steps of the runbook (chapter 13). It is a second, independent copy next to the cluster's own backups to TrueNAS.
 
 All of them report through Proxmox's notification system (ntfy `/proxmox`, errors also to Discord:
 [Notifications.md](Notifications.md)). Until 2026-10-25 every one of those ntfy posts failed
@@ -119,13 +116,8 @@ usually recover, not guaranteed).
 - **dock-prod:** agent working; the backup log shows `issuing guest-agent 'fs-freeze' command`
   (checked 2026-10-24).
 
-> [!NOTE] The `synology-pbs` job was kept enabled on purpose on 2026-10-25 (the weekly failure message was the reminder). In `proxmox/backup-jobs.json` it is disabled today (`enabled: 0`), so nothing reminds any more: it has to be turned back on, or removed, when the Synology question is decided.
-
-> [!WARNING] Off-site (Synology) is not working
-> `/mnt/synology` isn't mounted on PBS, so the `synology-pbs` job failed (last attempt failed
-> 2026-10-18; the job is disabled now), and the Synology volume is ~99.5 % full anyway. Details and the fix:
-> [4-storage/PBS §7](4-storage/PBS/README.md#7-offsite-to-synology). Until it's fixed or removed,
-> there is **no off-site copy of any VM**.
+> [!WARNING] There is no off-site copy of any VM
+> The old `synology` datastore on PBS (17-month-old backups on a full share) and its `synology-pbs` storage and job on pve-srv-1 were retired on 2026-12-11. The Synology becomes the off-site copy when it moves out: plain storage that the home PBS reaches over Tailscale, verified and test-restored from home (plan: [4-storage/PBS §7](4-storage/PBS/README.md#7-offsite-to-synology)).
 
 ### Secrets: in git, encrypted
 
@@ -143,7 +135,7 @@ every 12 h, and PBS has the whole VM. Until 2026-10-22 an n8n flow did this over
 password; it stopped silently when password SSH was turned off, unnoticed for 2 days.
 
 > [!NOTE] TODO(owner): Is there an export of Vaultwarden (with the age key in it) stored outside
-> pve-srv-1? The audit asks for one ([Audit-2026-10](Audit-2026-10.md), "age private keys").
+> pve-srv-1? The audit asks for one ([Audit-2026-10](audits/Audit-2026-10.md), "age private keys").
 
 ---
 
@@ -152,14 +144,12 @@ password; it stopped silently when password SSH was turned off, unnoticed for 2 
 | Gap | State |
 |---|---|
 | No off-site copy of VMs, NAS data or Longhorn backups | Open; waits on more storage ([Roadmap](Roadmap.md)) |
-| The cluster's own backups (Longhorn, etcd) are paused | Since 2026-11-30, until the 40 TB pool is in; the daily PBS backup of the Talos VMs stands in |
 | PBS backups are not encrypted, and there is no second copy of the PBS datastore | Open; both wait for the 40 TB pool |
 | restic: nothing alerts if it stops succeeding | **Closed:** restic and its check report through `backup-report` (`restic-dock-prod`, `restic-check-dock-prod`), so `BackupFailed`, `BackupStale` and `BackupNeverReported` cover it |
 | PBS failed-task alerts | **Closed:** PBS sends its task results to ntfy `/pbs` (errors also to Discord) since 2026-11-30 (`ansible/playbooks/proxmox/notifications`), and `pbs-freshness` alerts on a VM whose newest snapshot is too old. Whether the exporter still reports `pbs_up 0` for the unmounted Synology datastore needs a look on the host |
-| No scheduled restore drill for PBS or restic | Vaultwarden and Pocket ID test-restore on every run; nothing restores a VM or a restic path on a schedule. The scheduled jobs (`.gitea/workflows/scheduled.yaml`) have no restore check; the old `backup-verify` playbook never worked and is retired (`ansible/playbooks/_sunset/backup-verify`) |
-| `docker/volume-backup` (named volumes → TrueNAS) | Exists, runs only by hand |
+| Restore drills cover little | A weekly drill restores Athena's newest PBS backup and boots it (`pbs-restore-drill`, Wed 12:00); Vaultwarden and Pocket ID test-restore on every run. Nothing restores dock-prod, a restic path or a database dump on a schedule: the dumps are only read back (Audit-2026-12 R-07) |
 
-What *does* alert today: every job in the table at the top, through `backup-report` and the three backup alerts; the Pocket ID snapshot also through healthchecks.io, if its ping URL is set; and the PBS jobs through Proxmox's and PBS's own notifications. The cluster's `BackupJobMissing` rule for the etcd CronJob is commented out while that job is paused.
+What *does* alert today: every job in the table at the top, through `backup-report` and the three backup alerts; the Pocket ID snapshot also through healthchecks.io, if its ping URL is set; and the PBS jobs through Proxmox's and PBS's own notifications. The cluster's etcd and Longhorn backups through `BackupJobMissing` and `BackupJobNeverSucceeded`.
 
 ---
 
@@ -193,14 +183,41 @@ Restoring a path: [apps/docker/restic/README.md](../apps/docker/restic/README.md
 Before trusting restic, check the NFS share is really mounted (`mount | grep truenas`): an
 unmounted share once made restic start an empty repository (issue #44).
 
+### Athena from its dumps
+
+For an Athena built fresh (BUILD Phase 5) when no PBS backup of VM 108 is left. `athena-dumps` writes, every night: `gitea.pgdump`, `gitea-data.tar.gz`, `semaphore.sql.gz`, `tofu-state.pgdump` and `bind9.tar.gz`, each age-encrypted, as `<date>T<time>-<name>.age`.
+
+1. **Get the newest set.** dock-prod keeps the last 7 days in `/home/hughboi/backups/athena`. If dock-prod is gone too, they're in restic: restore that path (`/mnt/volumes/backups/athena` inside the snapshots) as in [apps/docker/restic/README.md](../apps/docker/restic/README.md#restoring-files), with the restic password from the offline kit.
+2. **Copy them to the new Athena and decrypt** with the homelab or Mac age key: `age -d -i <key> <file>.age > <file>` for each.
+3. **After `setup-athena`** (the containers exist, nothing in them yet), on Athena, in the order below. Each service's `.env` values come from its `.env.sops` (`scripts/sops-run.sh <service>` runs compose with them).
+   - **OpenTofu state** (first: BUILD Phase 6 plans against it), as in [apps/docker/tofu-state](../apps/docker/tofu-state/README.md#backup-and-restore):
+     ```sh
+     docker exec -i tofu-state pg_restore -U tofu -d tofu_state --clean --if-exists < tofu-state.pgdump
+     ```
+   - **Gitea:** stop the `gitea` container, then
+     ```sh
+     docker exec -i gitea-postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' < gitea.pgdump
+     sudo tar -xzf gitea-data.tar.gz -C /home/hughboi/data
+     ```
+     and start it again.
+   - **Semaphore:** stop `semaphore`, then
+     ```sh
+     gunzip -c semaphore.sql.gz | docker exec -i semaphore-mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u"$MYSQL_USER" "$MYSQL_DATABASE"'
+     ```
+     and start it again.
+   - **BIND:** stop `bind9`, `sudo tar -xzf bind9.tar.gz -C /home/hughboi`, start it again.
+4. **Check:** Gitea shows its issues and PRs; a Semaphore template runs; `dig @10.10.10.8 athena.hughboi.cc` answers; `scripts/tofu.sh vms` from the Mac says no changes.
+
+Never done for real yet: the commands follow what `athena-dumps` writes, but no drill has run them end to end.
+
 ### Longhorn: restore a volume
 
 `apps/kubernetes/talos/restore-drill.sh` does the whole thing (last result: PASS, 2026-10-20). By
-hand and for a real app: [9-talos 6.5 / 6.6](9-talos/06-Storage-Longhorn.md). While the Longhorn backups are paused (since 2026-11-30) no new backups are made on a schedule, so the drill only proves the ones that already exist.
+hand and for a real app: [9-talos 6.5 / 6.6](9-talos/06-Storage-Longhorn.md).
 
 ### etcd: check the snapshot
 
-The CronJob is suspended since 2026-11-30 (`suspend: true` in `apps/kubernetes/talos/platform/etcd-backup/etcd-backup.yaml`), so *LAST SCHEDULE* stays old until it is switched back on; a job made by hand as below still runs, and may fail the way the scheduled ones did since 2026-11-28.
+The snapshot on TrueNAS is encrypted; read it back with `sops decrypt --input-type binary --output-type binary` on the Mac or Athena ([9-talos 12.9](9-talos/12-Operations.md#129-etcd-backups)).
 
 ```sh
 kubectl -n kube-system get cronjob etcd-backup       # LAST SCHEDULE within a day

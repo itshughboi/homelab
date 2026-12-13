@@ -24,9 +24,7 @@ scripts/semaphore-run.sh docker-image-prune   # through Semaphore (template `doc
 (cd ansible && ansible-playbook playbooks/docker/image-prune/main.yaml -l dock-prod)   # by hand from the Mac
 ```
 
-**As a Semaphore Task Template:** `docker-image-prune` runs weekly (Sunday 11:00 UTC, started by `.gitea/workflows/scheduled.yaml`) — no Survey Variables,
-it targets the `docker` group, limited to `dock-prod` (the CI runner VM has its own cleanup timer, `docker/ci-cleanup`). Reports results via ntfy (`ntfy.hughboi.cc/homelab`) either way —
-success shows counts removed + `docker system df` output, failure alerts urgently.
+**As a Semaphore Task Template:** `docker-image-prune` runs weekly (Sunday 04:00 Denver, started by the scheduled-jobs timers on Athena, `ansible/semaphore/scheduled-jobs.tsv`) — no Survey Variables, it targets the `docker` group, limited to `dock-prod` (the CI runner VM has its own cleanup timer, `docker/ci-cleanup`). Reports results via ntfy (`ntfy.hughboi.cc/homelab`) either way — success shows counts removed + `docker system df` output, failure alerts urgently.
 
 ## Replaces
 

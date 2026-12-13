@@ -32,6 +32,12 @@
       - /etc/apt/sources.list.d/ceph.sources
 
   tasks:
+    - name: The run names its hosts (-l pve-srv-4, or the hosts field in Semaphore)  # noqa: run-once[task]
+      ansible.builtin.assert:
+        that: (ansible_limit | default('')) | length > 0
+        fail_msg: "name the host: -l pve-srv-4. Without a limit this would full-upgrade all four Proxmox hosts, pve-srv-1 included."
+      run_once: true
+
     - name: Check this is a Proxmox VE host
       ansible.builtin.stat:
         path: /usr/bin/pveversion

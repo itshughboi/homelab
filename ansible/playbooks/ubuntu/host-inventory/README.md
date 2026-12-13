@@ -4,7 +4,7 @@ Generates a markdown snapshot of every host: OS version, kernel, CPU, RAM, disk 
 
 ## What it does
 
-Collects Ansible facts plus `lscpu`, `lsblk`, and disk usage into a structured markdown report saved to `/tmp/host-inventory-<date>.md` on the controller (inside the Semaphore container when Semaphore runs it; the monthly run in `.gitea/workflows/scheduled.yaml` uses the template `host-inventory`). Read-only — makes no changes.
+Collects Ansible facts plus `lscpu`, `lsblk`, and disk usage into a structured markdown report saved to `/tmp/host-inventory-<date>.md` on the controller (inside the Semaphore container when Semaphore runs it; the monthly run (`ansible/semaphore/scheduled-jobs.tsv`) uses the template `host-inventory`). Read-only — makes no changes.
 
 ## Run
 

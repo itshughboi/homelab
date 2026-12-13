@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Export the Kubernetes dashboards of the kube-prometheus-stack chart as plain JSON files.
 
-The Talos Grafana gets these dashboards from the chart itself. The central Grafana on dock-prod
+The Talos Grafana gets these dashboards from the chart itself. The central Grafana on the monitor VM
 has the same metrics (the cluster's Prometheus remote-writes everything) but no chart, so this
-writes the dashboards into apps/docker/promgraftail/grafana/dashboards/Kubernetes/ for it.
+writes the dashboards into apps/docker/monitoring/grafana/dashboards/Kubernetes/ for it.
 Re-run after upgrading the chart (apps/kubernetes/talos/argocd/apps/kube-prometheus-stack.yaml):
 
     scripts/k8s-dashboards-export.py            # chart version from the Argo CD app
@@ -15,7 +15,7 @@ if/else on "multicluster"; this evaluates exactly that (and fails loudly on anyt
 import io, json, pathlib, re, sys, tarfile, urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-OUT = ROOT / "apps/docker/promgraftail/grafana/dashboards/Kubernetes"
+OUT = ROOT / "apps/docker/monitoring/grafana/dashboards/Kubernetes"
 APP = ROOT / "apps/kubernetes/talos/argocd/apps/kube-prometheus-stack.yaml"
 # Not on this cluster: Windows/AIX/macOS nodes, kube-proxy (Cilium replaces it), the multi-cluster view
 SKIP = re.compile(r"windows|aix|darwin|^proxy$|multicluster")

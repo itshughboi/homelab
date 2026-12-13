@@ -59,5 +59,6 @@ spec:
   ingress:
     - from:
         - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: homepage
+            matchExpressions:
+              # homepage-test: the second Homepage for trying the new design (apps/homepage-test)
+              - {key: kubernetes.io/metadata.name, operator: In, values: [homepage, homepage-test]}

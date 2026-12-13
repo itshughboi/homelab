@@ -12,7 +12,7 @@
 #   systemctl unmask fwupd-refresh.timer fwupd.service && systemctl enable --now fwupd-refresh.timer
 
 - name: Turn off firmware update checks on VMs
-  hosts: docker:runners
+  hosts: docker:runners:tofu_vms
   gather_facts: false
   become: true
   tasks:

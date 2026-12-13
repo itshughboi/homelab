@@ -11,8 +11,8 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 APPLY=${1:-}; MAP=network/unifi/wifi.tsv
 [[ -r $MAP ]] || { echo "cannot read $MAP"; exit 2; }
-BASE=https://unifi.hughboi.cc; S=default; D=$(mktemp -d); JAR=$D/jar; trap 'rm -rf "$D"' EXIT
-bye() { [[ -n ${UNIFI_FROM_DIR:-} ]] || curl -sS -o /dev/null -b "$JAR" -X POST "$BASE/api/logout"; }
+BASE=${UNIFI_URL:-https://unifi.hughboi.cc}; S=default; D=$(mktemp -d); JAR=$D/jar; trap 'rm -rf "$D"' EXIT
+bye() { [[ -n ${UNIFI_FROM_DIR:-} ]] || unifi_logout; }
 ok() { jq -e '.meta.rc == "ok"' "$D/out.json" >/dev/null 2>&1 && echo "   done" || { echo "   FAILED: $(head -c 400 "$D/out.json")"; bye; exit 5; }; }
 # shellcheck source=scripts/unifi-login.sh
 . scripts/unifi-login.sh
@@ -21,9 +21,9 @@ if [[ -n ${UNIFI_FROM_DIR:-} ]]; then   # tests: plan from a saved dump (scripts
   for f in networks:nets wlans:wlans user-groups:groups; do jq 'if type == "array" then {data: .} else . end' "$UNIFI_FROM_DIR/${f%%:*}.json" > "$D/${f##*:}.json"; done
 else
   unifi_login "$APPLY"
-  curl -fsS -b "$JAR" "$BASE/api/s/$S/rest/networkconf" > "$D/nets.json"
-  curl -fsS -b "$JAR" "$BASE/api/s/$S/rest/wlanconf" > "$D/wlans.json"
-  curl -fsS -b "$JAR" "$BASE/api/s/$S/rest/usergroup" > "$D/groups.json"
+  uc -fsS -b "$JAR" "$BASE/api/s/$S/rest/networkconf" > "$D/nets.json"
+  uc -fsS -b "$JAR" "$BASE/api/s/$S/rest/wlanconf" > "$D/wlans.json"
+  uc -fsS -b "$JAR" "$BASE/api/s/$S/rest/usergroup" > "$D/groups.json"
 fi
 n=0; : > "$D/seen"
 while read -r ssid net on limit; do
@@ -38,10 +38,10 @@ while read -r ssid net on limit; do
   [[ $on == on || $on == off ]] || { echo "$ssid: third column must be on or off"; bye; exit 4; }
   want=$(jq -cn --arg n "$nid" --arg g "$gid" --arg o "$on" '{networkconf_id:$n, usergroup_id:$g, enabled:($o == "on")}')
   have=$(jq -c '{networkconf_id, usergroup_id, enabled}' <<<"$rec")
-  if [[ $(jq -S . <<<"$want") == $(jq -S . <<<"$have") ]]; then echo "ok     $ssid"; continue; fi
+  if [[ $(jq -S . <<<"$want") == "$(jq -S . <<<"$have")" ]]; then echo "ok     $ssid"; continue; fi
   was=$(jq -r --slurpfile nn "$D/nets.json" --slurpfile gg "$D/groups.json" '. as $h | "\($nn[0].data[] | select(._id == $h.networkconf_id) | .name) \(if $h.enabled then "on" else "off" end) \($gg[0].data[] | select(._id == $h.usergroup_id) | .name)"' <<<"$have")
   echo "set    $ssid: $was  ->  $net $on $limit"; n=$((n + 1))
-  [[ $APPLY == --apply ]] && { curl -sS -b "$JAR" -o "$D/out.json" -X PUT -H 'Content-Type: application/json' -d "$(jq -c --argjson w "$want" '. + $w' <<<"$rec")" "$BASE/api/s/$S/rest/wlanconf/$(jq -r ._id <<<"$rec")"; ok; }
+  [[ $APPLY == --apply ]] && { uc -sS -b "$JAR" -o "$D/out.json" -X PUT -H 'Content-Type: application/json' -d "$(jq -c --argjson w "$want" '. + $w' <<<"$rec")" "$BASE/api/s/$S/rest/wlanconf/$(jq -r ._id <<<"$rec")"; ok; }
 done < "$MAP"
 jq -r '.data[].name' "$D/wlans.json" | grep -vxF -f "$D/seen" | sed 's/^/extra  /; s/$/: on the controller, not in the file (left alone)/'
 bye

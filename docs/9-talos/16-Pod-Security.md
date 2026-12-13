@@ -55,6 +55,6 @@ spec:
 | paperless-ngx (gotenberg, tika, Postgres, Redis) | to fix | Missing settings only for these; paperless itself is in the row below |
 | freshrss, syncthing, paperless-ngx (paperless itself), romm, mealie, hoarder, searxng | to fix | Images built to start as root (s6 / linuxserver style): their non-root mode, another image, or `baseline` with a reason |
 | home-assistant | retired | Retired from the cluster 2026-12-02; it returns as a Home Assistant OS VM on Proxmox |
-| tube-archivist | to fix | Elasticsearch runs privileged only to raise `vm.max_map_count`: that moves into the Talos node config, then no privilege |
+| tube-archivist | retired | Retired from the cluster 2026-12-12 (`_sunset/tube-archivist`); the Docker one on dock-prod is the real one |
 
 Last step, once every namespace has its label: the Talos default becomes enforce `restricted` (cluster patch, `admissionControl` PodSecurity), so a new namespace is restricted unless it says otherwise, and a CI check fails a namespace without a label.

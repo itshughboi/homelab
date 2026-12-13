@@ -14,4 +14,4 @@ Runs `journalctl --vacuum-size=500M --vacuum-time=30d` on each host, reports fre
 
 ## Schedule
 
-Not scheduled: there is no Semaphore template for it and it is not in `.gitea/workflows/scheduled.yaml`; run it by hand. Without a limit, `/var/log/journal` grows indefinitely on busy hosts. The defaults (500 MB, 30 days) keep the root disk safe on 20 GB VMs. On the Docker hosts `docker/daemon-config` also caps journald permanently (`SystemMaxUse=1G`).
+Not scheduled: there is no Semaphore template for it and it is not in `ansible/semaphore/scheduled-jobs.tsv`; run it by hand. Without a limit, `/var/log/journal` grows indefinitely on busy hosts. The defaults (500 MB, 30 days) keep the root disk safe on 20 GB VMs. On the Docker hosts `docker/daemon-config` also caps journald permanently (`SystemMaxUse=1G`).

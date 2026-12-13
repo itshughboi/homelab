@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # notify-deploy.sh: after a deploy or config apply on main succeeded, tell ntfy (topic "ci", the same
 # topic as every CI failure: one place for everything CI does; failures come with high priority).
-# Run by CI as the last step of deploy-docker and apply-tailscale, so every merge that deploys
+# Run by merge-watch on Athena after deploy-on-merge.sh and apply-on-merge.sh, so every merge that deploys
 # something ends with a notice that it is live. Merges that deploy nothing (a playbook, a script)
 # never reach this step: playbooks are run by hand from Semaphore, never on merge.
 #

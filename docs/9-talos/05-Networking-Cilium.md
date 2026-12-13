@@ -106,7 +106,7 @@ metadata:
 |---|---|---|
 | 10.10.30.71 | `traefik/traefik` (all web traffic) | 80, 443 |
 | 10.10.30.73 | `storage-exporters/truenas-graphite-push` (TrueNAS pushes Graphite, chapter 10.7) | 9109 |
-| 10.10.30.74 | `monitoring/alertmanager-peer` (the central Alertmanager on dock-prod reaches the in-cluster one) | 9093, 9094 TCP/UDP |
+| 10.10.30.74 | `monitoring/alertmanager-peer` (the central Alertmanager on the monitor VM reaches the in-cluster one) | 9093, 9094 TCP/UDP |
 
 `syncthing/syncthing-sync` and `adguard/adguard-home` are LoadBalancer Services without a fixed address in git: each takes a free one from the pool (`kubectl get svc -A | grep LoadBalancer` shows which).
 
@@ -170,7 +170,7 @@ etcd, node-exporter and the control-plane metrics ports (etcd's on plain HTTP).
 | 53 tcp/udp | Talos host DNS (`169.254.116.108`) | pods | CoreDNS forwards external names to it |
 | 8123 tcp, 1900/5353 udp (workers) | Home Assistant (hostNetwork) | pods (Traefik) + nodes; discovery from the LAN | Wherever HA lands |
 
-"Nodes" = `10.10.30.0/24` (VLAN 30) plus the management network `10.10.10.0/24` (the central Prometheus on dock-prod; Tailscale arrives as `10.10.80.10`), "pods" = `10.244.0.0/16`. Pods reach node services **from their own
+"Nodes" = `10.10.30.0/24` (VLAN 30) plus the management network `10.10.10.0/24` (the central Prometheus on the monitor VM; Tailscale arrives as `10.10.80.10`), "pods" = `10.244.0.0/16`. Pods reach node services **from their own
 pod IPs** (Cilium doesn't masquerade pod-to-node traffic), so leaving the pod CIDR out breaks
 Prometheus, Hubble and DNS. Not affected: pod-to-pod traffic (NetworkPolicies, chapter 11),
 LoadBalancer IPs (Cilium handles them in eBPF before the firewall), loopback, replies to the

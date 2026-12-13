@@ -3,7 +3,9 @@
 **URL:** https://pinchflat.hughboi.cc
 **Docs:** https://github.com/kieraneglin/pinchflat/wiki
 
-YouTube downloader built on yt-dlp. Watches channels and playlists and drops plain files under `/mnt/truenas/yt-archive` (meant for the NAS; for now a folder on dock-prod's own disk, see Volumes); it is not a player. Replaces Tube Archivist for most content: audio is played straight from the NAS share, and only real videos go to Jellyfin.
+YouTube downloader built on yt-dlp. Watches channels and playlists and drops plain files on the NAS (`/mnt/truenas/yt-archive`, the TrueNAS dataset `YT-Archive`); it is not a player. Replaces Tube Archivist for most content: audio is played straight from the NAS share, and only real videos go to Jellyfin.
+
+By hand (first run, a fresh install): [MANUAL.md](MANUAL.md).
 
 ## Stack
 
@@ -16,17 +18,7 @@ Pinchflat has **no login of its own**. Keep it reachable from the LAN only, or s
 | Host Path | Container Path | Purpose |
 |---|---|---|
 | `/home/hughboi/data/pinchflat/config` | `/config` | SQLite database and settings. Local disk on purpose: SQLite misbehaves on NFS |
-| `/mnt/truenas/yt-archive/pinchflat` | `/downloads` | Downloaded media. Not a TrueNAS share yet: `/mnt/truenas/yt-archive` is a plain folder on dock-prod's own disk while Pinchflat is being tried out (`nfs_local_ok` in `ansible/playbooks/docker/nfs-mounts/mounts.yaml`), so it is on no NAS and in no backup |
-
-## First Run
-
-1. Open https://pinchflat.hughboi.cc
-2. Create two **Media Profiles** before adding any source. A profile's output path cannot be cleanly changed once media has downloaded.
-   - **Audio**: Preferred Resolution `Audio Only` (m4a), embed thumbnail on, everything else off. Output path:
-     `/audio/{{ source_custom_name }}/{{ upload_yyyy_mm_dd }} - {{ title }}.{{ ext }}`
-   - **Video**: start from the `Media Center` preset (NFO files and artwork for Jellyfin), output under `/video/`
-3. Add **Sources** (a channel or a playlist) and assign each one a profile.
-4. Point a Jellyfin library at `yt-archive/pinchflat/video` only. Audio is browsed directly on the share.
+| `/mnt/truenas/yt-archive/pinchflat` | `/downloads` | Downloaded media, on TrueNAS: dataset `The Archive/YT-Archive` (`storage/truenas/datasets.tsv`), NFS share for dock-prod only (`nfs-shares.tsv`), mounted by the `nfs-mounts` playbook. When the share is not mounted Pinchflat does not start (`create_host_path: false`) rather than write to dock-prod's disk, and the mount check alerts (`NfsMountMissing`) |
 
 ## Choosing what downloads
 

@@ -19,7 +19,7 @@ Gitea (on Athena), Paperless-ngx, Immich (both instances), Home Assistant — an
 
 ## Schedule
 
-Monthly, on the 1st: `.gitea/workflows/scheduled.yaml` starts the Semaphore template `postgres-maintenance`. Without periodic vacuuming, dead tuple accumulation causes noticeable query slowdowns over months.
+Monthly, on the 1st: the scheduled-jobs timers on Athena start the Semaphore template `postgres-maintenance`. Without periodic vacuuming, dead tuple accumulation causes noticeable query slowdowns over months.
 
 ## Target
 

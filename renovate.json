@@ -47,7 +47,7 @@
   },
   "terraform": {
     "managerFilePatterns": [
-      "/terraform/.*\\.tf$/"
+      "/opentofu/.*\\.tf$/"
     ]
   },
   "ansible": {

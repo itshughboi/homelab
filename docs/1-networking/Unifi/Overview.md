@@ -45,6 +45,6 @@ Settings → System → Backup
 
 **Schedule:** Monday / Wednesday / Friday, keep 12 backups (~1 month of coverage)
 
-**Cloud sync:** Not available for self-hosted controllers — automated backups are local only. They land in `/home/hughboi/data/unifi/backup` on dock-prod (`apps/docker/unifi/compose.yaml`), which restic backs up with the rest of the app data (`apps/docker/restic`).
+**Cloud sync:** Off, by choice: the controller's automatic backups stay local. They are inside the `unifi` VM (UniFi OS Server, `ansible/playbooks/ubuntu/setup-unifi`), and the whole VM is in the daily PBS job.
 
 **Before any significant change** (firewall rules, VLAN restructure, firmware update): take a manual backup first. Settings → System → Backup → Download Backup.

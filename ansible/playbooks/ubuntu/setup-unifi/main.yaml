@@ -1,0 +1,155 @@
+---
+# The UniFi controller VM, after opentofu/vms created it: the base every opentofu/vms VM gets, without
+# Docker (host_vars/unifi.yaml: vm_base_docker false), then Podman, swap and Ubiquiti's UniFi OS Server
+# installer. README.md next to this file has the rest (first login, restore, ports).
+#
+#   (cd ansible && ansible-playbook playbooks/ubuntu/setup-unifi/main.yaml -l unifi)
+#   Semaphore: template setup-unifi
+#
+# The installer is pinned in host_vars/unifi.yaml (address and SHA-256). While the checksum there is
+# empty, the run downloads the file, prints its SHA-256 and stops before running anything.
+# It installs once: a server that is already installed is left alone, and updates itself from its own
+# settings page.
+- name: Only for the unifi VM
+  hosts: all
+  gather_facts: false
+  any_errors_fatal: true
+  # run_once below needs the linear strategy (the default), so it is set rather than left implied.
+  strategy: linear
+  tasks:
+    - name: The run is limited to unifi (the imported playbooks also target other hosts)  # noqa: run-once[task]
+      ansible.builtin.assert:
+        that: (ansible_limit | default('')) == 'unifi'
+        fail_msg: "add -l unifi: the imported playbooks would otherwise run on every host they target"
+      run_once: true
+
+- name: The base every opentofu/vms VM gets (no Docker on this one)
+  ansible.builtin.import_playbook: ../vm-base/main.yaml
+
+- name: UniFi OS Server
+  hosts: unifi_os
+  gather_facts: true
+  become: true
+  vars:
+    uos_installer: "/var/lib/uos-installer/unifi-os-server-{{ uos_version }}"
+    uos_reinstall: false
+  tasks:
+    - name: No Docker on this VM (it takes port 8080 and confuses the server about its own address)
+      ansible.builtin.command: which docker
+      register: has_docker
+      changed_when: false
+      failed_when: has_docker.rc == 0
+
+    - name: What the installer needs
+      ansible.builtin.apt:
+        name: [podman, uidmap, slirp4netns, jq, curl, ca-certificates]
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Podman is new enough (4.9.3 or later)
+      ansible.builtin.command: podman version --format {% raw %}'{{.Client.Version}}'{% endraw %}
+      register: podman_version
+      changed_when: false
+      failed_when: podman_version.stdout is version('4.9.3', '<')
+
+    # The installer warns without swap, and the server is tight in 4 GiB without it.
+    - name: A 2 GiB swap file
+      ansible.builtin.shell:
+        cmd: fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile
+        creates: /swapfile
+
+    - name: Swap in fstab
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        line: "/swapfile none swap sw 0 0"
+      register: swap_fstab
+
+    - name: Swap is on
+      ansible.builtin.command: swapon -a
+      changed_when: false
+
+    - name: Is the server already installed?
+      ansible.builtin.stat:
+        path: /usr/local/bin/uosserver
+      register: uos_bin
+
+    - name: Install it (skipped when it is already there)
+      when: not uos_bin.stat.exists or (uos_reinstall | bool)
+      block:
+        - name: Folder for the installer
+          ansible.builtin.file:
+            path: /var/lib/uos-installer
+            state: directory
+            owner: root
+            group: root
+            mode: "0700"
+
+        - name: Download the installer ({{ uos_version }})
+          ansible.builtin.get_url:
+            url: "{{ uos_installer_url }}"
+            dest: "{{ uos_installer }}"
+            owner: root
+            group: root
+            mode: "0700"
+            timeout: 120
+
+        - name: Its SHA-256
+          ansible.builtin.stat:
+            path: "{{ uos_installer }}"
+            checksum_algorithm: sha256
+          register: uos_file
+
+        - name: Stop here until the checksum is recorded in git
+          ansible.builtin.fail:
+            msg:
+              - "Downloaded, NOT run. The file's SHA-256 is:"
+              - "{{ uos_file.stat.checksum }}"
+              - "Compare it with Ubiquiti's for UniFi OS Server {{ uos_version }} (Linux x64), then put it in ansible/inventories/host_vars/unifi.yaml as uos_installer_sha256, merge, and run this again."
+          when: (uos_installer_sha256 | default('')) | length == 0
+
+        - name: The file is the one recorded in git
+          ansible.builtin.assert:
+            that: uos_file.stat.checksum == uos_installer_sha256
+            fail_msg: "SHA-256 is {{ uos_file.stat.checksum }}, host_vars/unifi.yaml says {{ uos_installer_sha256 }}. Not running it."
+
+        - name: Room for it (15 GiB under /home, 2 GiB in /tmp)
+          ansible.builtin.shell:
+            cmd: |
+              set -eu
+              home=$(df --output=avail -BG /home | tail -1 | tr -dc 0-9)
+              tmp=$(df --output=avail -BG /tmp | tail -1 | tr -dc 0-9)
+              [ "$home" -ge 15 ] && [ "$tmp" -ge 2 ] || { echo "/home ${home}G free, /tmp ${tmp}G free"; exit 1; }
+          changed_when: false
+
+        # The installer asks one question (continue? y/N) and has no flag to skip it.
+        - name: Run the installer
+          ansible.builtin.shell:
+            cmd: printf 'y\n' | {{ uos_installer | quote }}
+          register: uos_install
+          changed_when: true
+
+        - name: What the installer said (last lines)
+          ansible.builtin.debug:
+            msg: "{{ uos_install.stdout_lines[-15:] }}"
+
+    - name: The server and its updater run at boot
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop: [uosserver, uosserver-updater]
+
+    - name: The web UI answers on 11443
+      ansible.builtin.uri:
+        url: "https://{{ ansible_host }}:11443/"
+        validate_certs: false
+        status_code: [200, 301, 302, 303, 307, 308]
+      register: ui
+      retries: 30
+      delay: 10
+      until: ui is succeeded
+      become: false
+
+    - name: Where to go next
+      ansible.builtin.debug:
+        msg: "UniFi OS Server is up: https://{{ ansible_host }}:11443/ (first login and restore: ansible/playbooks/ubuntu/setup-unifi/README.md)"

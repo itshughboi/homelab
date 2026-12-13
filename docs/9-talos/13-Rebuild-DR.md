@@ -7,20 +7,15 @@ rebuild you've never done takes far longer than the one you have.
 
 | Thing | Lives in | Survives losing the cluster? | Survives losing `pve-srv-1`? |
 |---|---|---|---|
-| All configuration (Talos patches, Helm values, manifests, Argo CD apps) | git: Gitea on Athena + public GitHub mirror + every clone | ✅ | ✅ (GitHub, laptop clone) |
+| All configuration (Talos patches, Helm values, manifests, Argo CD apps) | git: Gitea on Athena + the private GitHub copy (`itshughboi/homelab-mirror`) + every clone | ✅ | ✅ (the private GitHub copy, laptop clone) |
 | Secrets (encrypted) | git (`*.sops.yaml`) | ✅ | ✅ |
 | **age private keys** (decrypt every secret) | Mac, Athena, **Vaultwarden** | ✅ | ⚠️ Mac + Vaultwarden export only |
-| App data (Longhorn volumes) | 2 replicas on the workers (mini PCs) + nightly backups on TrueNAS NFS (**paused since 2026-11-30**, chapter 6) + the daily PBS backup of the Talos VMs | ⚠️ while the Longhorn backups are paused: only inside the PBS VM backups, and the older backups on TrueNAS | ⚠️ the replicas, yes (the workers are on pve-srv-2/3/4); every backup, no: **TrueNAS and PBS are VMs on pve-srv-1** |
-| etcd snapshots | Nightly to TrueNAS `/mnt/The Archive/talos/etcd/` (14 days; **paused since 2026-11-30**, chapter 12.9), plus manual ones in `talos/lab/backups/` | ✅ (the ones taken before the pause) | ❌ TrueNAS is on pve-srv-1 (manual copies on the laptop survive) |
+| App data (Longhorn volumes) | 2 replicas on the workers (mini PCs) + nightly backups on TrueNAS NFS (chapter 6) + the daily PBS backup of the Talos VMs | ✅ | ⚠️ the replicas, yes (the workers are on pve-srv-2/3/4); every backup, no: **TrueNAS and PBS are VMs on pve-srv-1** |
+| etcd snapshots | Nightly to TrueNAS `/mnt/The Archive/talos/etcd/` (14 days, age-encrypted, chapter 12.9), plus manual ones in `talos/lab/backups/` | ✅ | ❌ TrueNAS is on pve-srv-1 (manual copies on the laptop survive) |
 | Tokens (Cloudflare, Gitea, Discord, healthchecks) | Encrypted in git; re-creatable in each service | ✅ | ✅ |
 | VM-level backups | PBS (a VM on `pve-srv-1`): all six Talos VMs daily, datastore `zfs-backups`, namespace `talos` (`proxmox/backup-jobs.json`, job `talos-nodes`) | ✅ | ❌ |
 
-> [!CAUTION]
-> **Today every backup of the app data lives on one physical host, pve-srv-1.** The live replicas are on the mini PCs (pve-srv-2/3/4), but the Longhorn and etcd backups go to TrueNAS (a VM on pve-srv-1; paused since 2026-11-30 until the new 40 TB pool exists) and PBS is a VM on it too. There is no second copy and no encryption yet. One dead power supply or motherboard there and
-> the backups depend on the passed-through disks being readable elsewhere. The fix is an **off-site
-> copy** (3-2-1: 3 copies, 2 media, 1 off-site): Longhorn's second backup target as S3 on an
-> off-site provider (Backblaze B2, Wasabi, Hetzner Storage Box), and/or a PBS sync to a second
-> location (the inactive `synology-pbs` storage). Top of the DR roadmap.
+> [!CAUTION] **Today every backup of the app data lives on one physical host, pve-srv-1.** The live replicas are on the mini PCs (pve-srv-2/3/4), but the Longhorn and etcd backups go to TrueNAS (a VM on pve-srv-1) and PBS is a VM on it too. There is no off-site copy yet, and only the etcd snapshots are encrypted. One dead power supply or motherboard there and the backups depend on the passed-through disks being readable elsewhere. The fix is an **off-site copy** (3-2-1: 3 copies, 2 media, 1 off-site): Longhorn's second backup target as S3 on an off-site provider (Backblaze B2, Wasabi, Hetzner Storage Box), and/or a PBS sync to a second location (the Synology, once it is off-site). Top of the DR roadmap.
 
 **The one thing you can't recreate: the age private keys.** Without one of them, no secret in the
 repo decrypts. Keep the Vaultwarden copy current and make sure Vaultwarden itself is backed up
@@ -34,7 +29,7 @@ Pods on it are evicted after ~5 minutes (the default `not-ready` toleration) and
 another worker (Longhorn's `nodeDownPodDeletionPolicy` force-deletes the stuck pods so their volumes can move); their Longhorn volumes are **Degraded** (one replica left) but work. Services stop
 sending traffic to it after ~40–50 s.
 
-Replace it from `terraform/talos`: replace both the VM and its config apply ([4.3](04-Changing-The-Cluster.md#43-add-move-or-replace-a-node) has the command), so the new VM gets the **same MAC and static IP** (from `talos/lab/nodes.txt`) and its machine config. It rejoins as
+Replace it from `opentofu/talos`: replace both the VM and its config apply ([4.3](04-Changing-The-Cluster.md#43-add-move-or-replace-a-node) has the command), so the new VM gets the **same MAC and static IP** (from `talos/lab/nodes.txt`) and its machine config. It rejoins as
 `w1`. In the Longhorn UI, remove the old node's disk if it's gone; replicas rebuild onto the new
 disk. Wait for all volumes `healthy`.
 
@@ -46,7 +41,7 @@ crash). Replace the node:
 ```bash
 talosctl -n 10.10.30.51 etcd members                    # find the dead member's ID
 talosctl -n 10.10.30.51 etcd remove-member <member-id>  # forget it
-# recreate the VM (same MAC) and apply its config: terraform apply -replace for both resources (4.3)
+# recreate the VM (same MAC) and apply its config: tofu apply -replace for both resources (4.3)
 talosctl -n 10.10.30.51 etcd members                    # 3 again
 ```
 
@@ -56,27 +51,28 @@ The API is down; running pods keep running but nothing can change. Recover from 
 snapshot (TrueNAS share `talos/etcd/`, copy it to your laptop; [12.9](12-Operations.md#129-etcd-backups)):
 
 1. Get all control planes into maintenance mode or freshly installed with their configs
-   (to recreate a VM from Terraform, [4.3](04-Changing-The-Cluster.md#43-add-move-or-replace-a-node)), **without** running `bootstrap`: read the plan and make sure it doesn't include `talos_machine_bootstrap.this`.
-2. On one control plane: `talosctl -n 10.10.30.51 bootstrap --recover-from=./etcd-<date>.db`.
-3. The others join. Check with `talosctl -n 10.10.30.51 etcd members` and `kubectl get nodes`.
+   (to recreate a VM from OpenTofu, [4.3](04-Changing-The-Cluster.md#43-add-move-or-replace-a-node)), **without** running `bootstrap`: read the plan and make sure it doesn't include `talos_machine_bootstrap.this`.
+2. Decrypt it on Athena or the Mac (the snapshots are age-encrypted since 2026-12-09): `sops decrypt --input-type binary --output-type binary etcd-<date>.db.sops > etcd-<date>.db`.
+3. On one control plane: `talosctl -n 10.10.30.51 bootstrap --recover-from=./etcd-<date>.db`.
+4. The others join. Check with `talosctl -n 10.10.30.51 etcd members` and `kubectl get nodes`.
 
 Everything changed after the snapshot is lost from etcd (not from Longhorn volumes). Follow the
 Talos docs' *Disaster Recovery* page for your version alongside this.
 
 ### One app's data is corrupted or deleted
 
-Restore its volume from the nightly backup: [6.6](06-Storage-Longhorn.md#66-restoring-a-real-apps-volume). While the nightly backups are paused (since 2026-11-30), the newest Longhorn backup is from before the pause; anything newer is only inside the PBS backups of the worker VMs.
+Restore its volume from the nightly backup: [6.6](06-Storage-Longhorn.md#66-restoring-a-real-apps-volume). The backups missed 2026-11-30 to 2026-12-08 (the nodes had no path to TrueNAS then); that week is only inside the PBS backups of the worker VMs.
 
 ### The whole cluster is gone (the host is fine)
 
-The fast, declarative path: Terraform for the VMs and Talos, scripts for Cilium and Argo CD, git
+The fast, declarative path: OpenTofu for the VMs and Talos, scripts for Cilium and Argo CD, git
 for everything else. Each step is explained in [2 · Build from code](02-Build-From-Code.md) (steps 1 to 3) and [3 · Bootstrap GitOps](03-Bootstrap-GitOps.md) (steps 4 to 7); the table is the order and the timing.
 
 | Step | What | Time (2026-11-07 run) |
 |---|---|---|
-| 1 | Tools + your age key; Terraform state current (`jq .serial terraform.tfstate` = the decrypted `terraform.tfstate.sops.json`) | 2 min |
-| 2 | `terraform destroy -target=proxmox_virtual_environment_vm.node` (if old VMs exist): 14 resources, never `talos_machine_secrets` | 1 min |
-| 3 | `terraform plan` (15 to add, 0 change) then `terraform apply`: 6 VMs, Talos installed, configs applied, etcd bootstrapped | ~10 min |
+| 1 | Tools + your age key; Athena up (it holds the OpenTofu state: `scripts/tofu.sh talos` plans without errors) | 2 min |
+| 2 | `tofu destroy -target=proxmox_virtual_environment_vm.node` (if old VMs exist): 14 resources, never `talos_machine_secrets` | 1 min |
+| 3 | `tofu plan` (15 to add, 0 change) then `tofu apply`: 6 VMs, Talos installed, configs applied, etcd bootstrapped | ~10 min |
 | 4 | `talos/lab/scripts/bootstrap.sh`: kubeconfig, Cilium, LB pool, `talosctl health` | ~5 min |
 | 5 | **Data to keep?** Longhorn by hand first, backup target set, **restore every volume** (below), *before* step 6 | 15–30 min |
 | 6 | `source talos/lab/env.sh`, then `apps/kubernetes/talos/deploy.sh`: Argo CD + KSOPS + root app; Argo syncs the rest | ~12 min to all green |

@@ -1,80 +1,9 @@
-Health
-- Doctor Visit
-- Dental Visit
-- Prescription
-- Mental Health
-- Insurance
-- Gym
-
-IT
-- IT Pro
-- Domain
-- Email
-- Misc
-- Subscription
-- Apple Care
-
-Financial
-- Car loan
-- Personal loan
-- House loan
-- Investments
-- Balance Adjustment
-- Card Payments
-- Monthly Interest
-- Dividend Payout
-- Taxes
-
-Shopping
-- Clothing
-- Merch
-- Books
-- Vinyl
-- Misc
-- Etsy
-
-Entertainment
-- Streaming Service
-- Subscription
-- Concert tickets
-- Dates
-- Misc
-- Drugs
-
-Travel
-- Accomodation (hotels, airbnb)
-- Food
-- Travel tickets
-- Gas
-
-Food
-- Restaurants
-- Coffee
-- DoorDash
-- Delivery Subscription
-- Alcohol
-- Groceries
-- MyProtein
-
-Gaming
-- Games
-- Game subscription
-- Mod subscription
-
-Home
-- Utilities
-- Maintenance
-- Furniture/Appliances
-- Insurance
-
----
-
 # ezBookkeeping
 
 **URL:** https://bookkeeping.hughboi.cc
 **Docs:** https://github.com/mayswind/ezbookkeeping
 
-Personal finance tracker. Log income and expenses against the categories above, view trends, and keep track of where money goes.
+Personal finance tracker. Log income and expenses against the categories in [categories.md](categories.md), view trends, and keep track of where money goes.
 
 ## Stack
 
@@ -114,7 +43,7 @@ Two containers:
 3. Navigate to https://bookkeeping.hughboi.cc
 4. Create an account on first visit
 5. Set up accounts (checking, savings, credit cards) under **Accounts**
-6. Add the transaction categories from the list above
+6. Add the transaction categories from [categories.md](categories.md)
 
 ## Upgrade Notes
 

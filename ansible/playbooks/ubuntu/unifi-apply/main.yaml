@@ -1,8 +1,8 @@
 ---
 # Applies a UniFi file from main to the controller: networks.tsv, dhcp.tsv, wifi.tsv,
 # firewall.yaml or clients.tsv (network/unifi/). Run by Semaphore (template "unifi-apply") when a
-# merge to main changes one of those files (.gitea/workflows/ci.yaml, job apply-tailscale, via
-# scripts/apply-on-merge.sh, which applies them in that order). By hand:
+# merge to main changes one of those files (merge-watch on Athena, via scripts/apply-on-merge.sh,
+# which applies them in that order). By hand:
 #
 #   cd ansible
 #   ansible-playbook playbooks/ubuntu/unifi-apply/main.yaml -e what=clients

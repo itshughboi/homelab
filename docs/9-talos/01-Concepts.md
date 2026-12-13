@@ -78,7 +78,7 @@ browser → DNS: home.talos.hughboi.cc? → BIND9 (10.10.10.8): 10.10.30.71 (wil
 
 Pods are disposable; data must not be. **Longhorn** gives each PVC a block device whose data is
 **replicated** to two of the three workers' dedicated data disks. If a worker dies, the pod restarts on another worker and reattaches the surviving replica. Longhorn also takes **snapshots** and
-**backups** (copies to TrueNAS over NFS; paused since 2026-11-30, chapter 6). A replica is *not* a backup: a deleted file is deleted
+**backups** (copies to TrueNAS over NFS, chapter 6). A replica is *not* a backup: a deleted file is deleted
 in both replicas instantly.
 
 ## GitOps

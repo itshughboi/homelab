@@ -19,7 +19,7 @@ scripts/bootstrap.sh
 What it does, in order (it is safe to re-run):
 
 1. Waits until cp1 (the first control plane in `nodes.txt`) answers on its installed IP.
-2. Runs `talosctl bootstrap` on cp1. After Terraform this prints `already bootstrapped`: Terraform did it.
+2. Runs `talosctl bootstrap` on cp1. After OpenTofu this prints `already bootstrapped`: OpenTofu did it.
 3. Writes `rendered/kubeconfig` with `talosctl kubeconfig` and waits until the API answers on the VIP.
 4. Installs Cilium `CILIUM_VERSION` from `env.sh` (`helm upgrade --install cilium cilium/cilium -n kube-system -f cilium/values.yaml`), waiting up to 10 minutes.
 5. Applies `cilium/lb-pool.yaml` (LoadBalancer pool 10.10.30.70-79 and the L2 announcement policy).
@@ -60,7 +60,7 @@ Argo CD needs two secrets before it can read or decrypt anything from git. Both 
 ## 3.3 Argo CD and the app of apps
 
 > [!IMPORTANT]
-> **Data to keep?** Restore the Longhorn volumes before this step, or every app gets a new, empty volume. The order is in [13.2](13-Rebuild-DR.md#the-whole-cluster-is-gone-the-host-is-fine) ("Why Longhorn before Argo CD"). While the Longhorn backups to TrueNAS are paused (since 2026-11-30), the newest data is only inside the PBS backups of the worker VMs.
+> **Data to keep?** Restore the Longhorn volumes before this step, or every app gets a new, empty volume. The order is in [13.2](13-Rebuild-DR.md#the-whole-cluster-is-gone-the-host-is-fine) ("Why Longhorn before Argo CD"). The PBS backups of the worker VMs hold a second copy.
 
 With `env.sh` loaded in your shell:
 
@@ -128,6 +128,6 @@ It checks nodes, Cilium, etcd, `talosctl health`, Argo CD, every pod, each app's
 Then:
 
 - Log in to Argo CD with SSO and delete `argocd-initial-admin-secret` once that works.
-- If you haven't yet, save the encrypted Terraform state ([2.3](02-Build-From-Code.md#23-build), step 5).
+- If you haven't yet, save the encrypted OpenTofu state ([2.3](02-Build-From-Code.md#23-build), step 5).
 
 Next: [4 · Changing the cluster](04-Changing-The-Cluster.md)

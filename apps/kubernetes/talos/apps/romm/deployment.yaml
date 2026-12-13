@@ -21,7 +21,7 @@ spec:
           command: ["sh", "-c", "until nc -z romm-mariadb 3306; do sleep 2; done"]
       containers:
         - name: romm
-          image: rommapp/romm:4.8.1
+          image: rommapp/romm:5.5.2   # the tag is in kustomization.yaml (images:)
           ports:
             - containerPort: 8080
               name: http
@@ -38,14 +38,27 @@ spec:
             - secretRef:
                 name: romm-env
           volumeMounts:
-            - name: resources
+            # TrueNAS: the library in the ES-DE layout (roms/<system>, bios/<system>), shared with
+            # Bazzite/ES-DE; saves, states and screenshots (assets); the metadata cache (resources).
+            # Only these folders, so RomM never sees archive/ or media/ next to them.
+            - name: gaming
+              mountPath: /romm/library/roms
+              subPath: roms
+            - name: gaming
+              mountPath: /romm/library/bios
+              subPath: bios
+            - name: gaming
+              mountPath: /romm/assets
+              subPath: romm/assets
+            - name: gaming
               mountPath: /romm/resources
+              subPath: romm/resources
             - name: redis
               mountPath: /redis-data
-            - name: library
-              mountPath: /romm/library
-            - name: assets
-              mountPath: /romm/assets
+            - name: config
+              mountPath: /romm/config/config.yml
+              subPath: config.yml
+              readOnly: true
           readinessProbe:
             httpGet:
               path: /api/heartbeat
@@ -66,15 +79,12 @@ spec:
               cpu: 1000m
               memory: 1Gi
       volumes:
-        - name: resources
+        - name: gaming
           persistentVolumeClaim:
-            claimName: romm-resources
+            claimName: romm-gaming   # "The Archive/Gaming" on TrueNAS (gaming-volume.yaml)
         - name: redis
           persistentVolumeClaim:
             claimName: romm-redis
-        - name: library
-          persistentVolumeClaim:
-            claimName: romm-library
-        - name: assets
-          persistentVolumeClaim:
-            claimName: romm-assets
+        - name: config
+          configMap:
+            name: romm-config     # config.yaml in this folder (configMapGenerator)

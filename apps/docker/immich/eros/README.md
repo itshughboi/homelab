@@ -5,6 +5,8 @@
 
 Second Immich instance for a separate photo library. Runs independently from the `home` instance with its own database, storage, and ML container.
 
+By hand (first run, a fresh install): [MANUAL.md](MANUAL.md).
+
 ## Stack
 
 Same architecture as `immich/home` — see [../home/README.md](../home/README.md) for full service descriptions.
@@ -51,10 +53,6 @@ The compose file no longer has a `group_add` line; the server gets `/dev/dri` th
 stat -c "%g" /dev/dri/renderD128
 ```
 and add a `group_add` with that GID to the server service.
-
-## First Run
-
-Same as the home instance — see [../home/README.md](../home/README.md#first-run).
 
 ## Upgrade Notes
 

@@ -4,7 +4,7 @@ The NFS mounts of the Docker hosts are one list, `mounts.yaml`. This playbook wr
 
 ## Run
 
-From Athena (or a Semaphore template with Limit `dock-prod`):
+Semaphore template `nfs-mounts` (pick the host), or from Athena:
 
 ```bash
 cd ~/homelab/ansible
@@ -31,7 +31,7 @@ The first run "adopts" the host: the hand-written lines are replaced by the mana
 ## Common jobs
 
 - **Add a mount:** add the share's NFS permission for the host in TrueNAS, add an entry, merge, run.
-- **Retire a mount:** add `state: absent`, merge, run. Remove the entry in a later change.
+- **Retire a mount:** add `state: absent`, merge, run. The folder goes too if only empty folders are left in it. Remove the entry in a later change.
 - **Change options:** edit `opts`, merge, run. A mount in use is not remounted; the report shows "applies after a remount" until the next reboot or a manual `umount` + `mount`.
 
 ## The report
@@ -45,6 +45,10 @@ Every run ends with one line per mount and fails when it finds one of these:
 | `LOCAL` | A folder under `/mnt/truenas` that is not a mount. A container writing there fills the host's own disk while looking like it writes to the NAS. If it is deliberate, add it to `nfs_local_ok`. |
 
 `NOT USED by any service` on an `ok` line is information, not a failure.
+
+## The watch
+
+The playbook installs `nfs-mount-check` with a one-minute timer on every host that has mounts. It writes `nfs_mount_up` for each mount in the managed fstab block (1 when mounted and answering within 10 seconds, 0 when not), and the central Prometheus alerts on 0 after 5 minutes (`NfsMountMissing`, critical) and when the check itself stops reporting (`NfsMountCheckStale`). It also writes the free space and size each share reports (`nfs_mount_avail_bytes`, `nfs_mount_size_bytes`). The TrueNAS datasets have no quotas, so that free space is the pool's, and it is what `TrueNASPoolSpaceLow` (under 150 GB) and `TrueNASPoolSpaceCritical` (under 50 GB) read, because TrueNAS itself does not export it. A new mount is watched as soon as the playbook has run; there is no second list to keep.
 
 ## Not here
 

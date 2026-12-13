@@ -18,6 +18,11 @@ services:
       - RUN_ON_STARTUP=true
       - BACKUP_CRON=0 */12 * * *
       - RESTIC_REPOSITORY=/restic
+      # Never create a repository on its own: when the share is not mounted, /restic is an empty
+      # folder on dock-prod's disk, and the image would "init" a new repository there and report
+      # success (how the history was lost on 2026-07-17). With this a missing repository is a failed
+      # run and an alert. A new repository is made by hand: README.md, "A new repository".
+      - SKIP_INIT=true
       - RESTIC_PASSWORD=${RESTIC_PASSWORD}
       - RESTIC_BACKUP_SOURCES=/mnt/volumes
       - RESTIC_COMPRESSION=auto
@@ -31,7 +36,13 @@ services:
       - TZ=${TZ}
     volumes:
       - /mnt/truenas/restic:/restic
-      - /mnt/truenas/restic/tmp-for-restore:/tmp-for-restore
+      # A folder that only exists on the share. create_host_path: false = when the share is not
+      # mounted the container does not start, instead of Docker creating the folder on local disk.
+      - type: bind
+        source: /mnt/truenas/restic/tmp-for-restore
+        target: /tmp-for-restore
+        bind:
+          create_host_path: false
       - /home/hughboi:/mnt/volumes:ro
       - ./excludes.txt:/etc/restic/excludes.txt:ro
       # backup-report (ansible/files/backup-report): metrics for the central Prometheus + an
@@ -53,9 +64,13 @@ services:
     security_opt:
       - no-new-privileges:true
     environment:
-      - RUN_ON_STARTUP=true
+      # Not at startup: prune takes an exclusive lock, and on a deploy all three containers start
+      # together, so the backup's own startup run found the repository locked and reported a
+      # failure (2026-12-10). Prune runs at 04:00, away from the backups at 00:00 and 12:00.
+      - RUN_ON_STARTUP=false
       - PRUNE_CRON=0 0 4 * * *
       - RESTIC_REPOSITORY=/restic
+      - SKIP_INIT=true   # see the backup service
       - RESTIC_PASSWORD=${RESTIC_PASSWORD}
       - TZ=${TZ}
     volumes:
@@ -81,6 +96,7 @@ services:
       - POST_COMMANDS_SUCCESS=backup-report restic-check-dock-prod ok 93600
       - 'POST_COMMANDS_FAILURE=NTFY_TOPIC=restic backup-report restic-check-dock-prod fail 93600 "restic check failed (repo damaged?), see: docker logs restic-check"'
       - RESTIC_REPOSITORY=/restic
+      - SKIP_INIT=true   # see the backup service
       - RESTIC_PASSWORD=${RESTIC_PASSWORD}
       - TZ=${TZ}
     volumes:

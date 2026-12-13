@@ -1,0 +1,24 @@
+---
+# The UniFi controller VM (opentofu/vms, VM 113): UniFi OS Server, set up by playbooks/ubuntu/setup-unifi.
+
+# No Docker here. UniFi OS Server runs its own Podman container and needs ports Docker would take
+# (8080), and with Docker present it can pick a Docker bridge address as its own.
+vm_base_docker: false
+
+# Ubiquiti's installer for Linux x64, pinned: the address and what the file must hash to.
+# Both are on https://ui.com/download/software/unifi-os-server (the release's download link and its
+# details). A new version: change both, merge, run the playbook with -e uos_reinstall=true ONLY if you
+# mean to reinstall; a running server updates itself from its own settings page instead.
+uos_version: "5.1.42"
+uos_installer_url: "https://fw-download.ubnt.com/data/unifi-os-server/5172-linux-x64-5.1.42-12e9e3cf-8f8b-4e54-928c-76b80a10c8a4.42-x64"
+# What the file hashed to when the playbook first downloaded it (2026-12-10), compared with Ubiquiti's
+# own value before it was recorded. For a new version: empty this, run the playbook (it downloads,
+# prints the SHA-256 and stops without running the file), compare with Ubiquiti's, put it here.
+uos_installer_sha256: "f6111e9396a42c74016f5dde9b01fbef486a6fe69efe137935e6e38b7c22f94d"
+
+# unpoller (playbooks/ubuntu/unifi-poller): the project's release for Linux x64, pinned. The address
+# and the SHA-256 are the release's linux_amd64.tar.gz and its digest on
+# https://github.com/unpoller/unpoller/releases. A download that hashes to anything else is refused.
+unpoller_version: "5.12.0"
+unpoller_url: "https://github.com/unpoller/unpoller/releases/download/v5.12.0/unpoller_5.12.0_linux_amd64.tar.gz"
+unpoller_sha256: "4953e6ce30d38a43e792829fe3e0ad5b91b1673f673cc7e7213304e4a6153a7e"

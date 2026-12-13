@@ -2,7 +2,7 @@
 # Applies a Tailscale file from main to the live tailnet: the access policy
 # (network/tailscale/policy.hujson) or the DNS settings (network/tailscale/dns.json).
 # Run by Semaphore (template "tailscale-apply") when a merge to main changes one of those files
-# (.gitea/workflows/ci.yaml, job apply-tailscale, via scripts/apply-on-merge.sh). By hand:
+# (merge-watch on Athena, via scripts/apply-on-merge.sh). By hand:
 #
 #   cd ansible
 #   ansible-playbook playbooks/ubuntu/tailscale-apply/main.yaml -e what=policy

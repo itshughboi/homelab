@@ -1,0 +1,147 @@
+# Log shipping for the VMs that have no Alloy container: Grafana Alloy from Grafana's signed apt
+# repository, as a systemd service. It sends the host's journal (every unit, kernel included) to Loki
+# on the monitor VM and its own metrics to Prometheus there, the same way the Alloys on dock-prod and
+# Athena do. README.md next to this file has the rest.
+#
+#   (cd ansible && ansible-playbook playbooks/ubuntu/log-shipper/main.yaml)
+#   Semaphore: template log-shipper
+#
+# Hosts: group log_shipper in hosts.ini (unifi, runner). The monitor VM's firewall must let them in
+# first: host_vars/monitor.yaml, published_ports_allow, then the published-ports-firewall playbook.
+# Version: alloy_version in group_vars/log_shipper.yaml, kept in step with the Alloy images.
+- name: Alloy as a native service
+  hosts: log_shipper
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Keyring folder
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+
+    - name: Grafana's signing key
+      ansible.builtin.get_url:
+        url: https://apt.grafana.com/gpg.key
+        dest: /etc/apt/keyrings/grafana.asc
+        mode: "0644"
+
+    - name: Grafana's repository
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/grafana.list
+        content: |
+          # Managed by ansible/playbooks/ubuntu/log-shipper
+          deb [signed-by=/etc/apt/keyrings/grafana.asc] https://apt.grafana.com stable main
+        mode: "0644"
+
+    - name: Package lists, with Grafana's repository
+      ansible.builtin.apt:
+        update_cache: true
+      changed_when: false
+
+    # Grafana's packages carry a suffix (1.18.1-1 and the like), so find the exact package version
+    # for alloy_version instead of guessing it; fail with what is on offer when it is not there.
+    - name: Versions of alloy on offer
+      ansible.builtin.shell: |
+        set -o pipefail
+        apt-cache madison alloy | awk -F"|" "{gsub(/ /, \"\", \$2); print \$2}"
+      args:
+        executable: /bin/bash
+      register: alloy_offer
+      changed_when: false
+
+    - name: The package version for {{ alloy_version }}
+      ansible.builtin.set_fact:
+        alloy_pkg_version: "{{ alloy_offer.stdout_lines | select('match', '^' ~ (alloy_version | regex_escape) ~ '([-~+].*)?$') | first | default('') }}"
+
+    - name: It is there
+      ansible.builtin.assert:
+        that: alloy_pkg_version | length > 0
+        fail_msg: "alloy {{ alloy_version }} is not in Grafana's repository. On offer: {{ alloy_offer.stdout_lines[:8] | join(', ') }} (alloy_version in group_vars/log_shipper.yaml)"
+        quiet: true
+
+    - name: Alloy {{ alloy_version }} ({{ alloy_pkg_version }}), held at that version (apt upgrade must not move it)
+      ansible.builtin.apt:
+        name: "alloy={{ alloy_pkg_version }}"
+        state: present
+        allow_downgrade: true
+      notify: Restart alloy
+
+    - name: Hold it
+      ansible.builtin.dpkg_selections:
+        name: alloy
+        selection: hold
+
+    - name: The alloy user reads the journal
+      ansible.builtin.user:
+        name: alloy
+        groups: [systemd-journal, adm]
+        append: true
+      notify: Restart alloy
+
+    - name: Service options (UI and metrics on localhost only, no usage reporting)
+      ansible.builtin.copy:
+        dest: /etc/default/alloy
+        content: |
+          # Managed by ansible/playbooks/ubuntu/log-shipper
+          CONFIG_FILE="/etc/alloy/config.alloy"
+          CUSTOM_ARGS="--server.http.listen-addr=127.0.0.1:12345 --disable-reporting"
+          RESTART_ON_UPGRADE=true
+        mode: "0644"
+      notify: Restart alloy
+
+    - name: Config (checked with alloy fmt before it is put in place)
+      ansible.builtin.template:
+        src: config.alloy.j2
+        dest: /etc/alloy/config.alloy
+        owner: root
+        group: alloy
+        mode: "0640"
+        validate: /usr/bin/alloy fmt %s
+      notify: Restart alloy
+
+    - name: Running, and starts at boot
+      ansible.builtin.systemd:
+        name: alloy
+        enabled: true
+        state: started
+
+  handlers:
+    - name: Restart alloy
+      ansible.builtin.systemd:
+        name: alloy
+        state: restarted
+
+- name: Check that it ships
+  hosts: log_shipper
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Flush the restart first
+      ansible.builtin.meta: flush_handlers
+
+    - name: Ready
+      ansible.builtin.uri:
+        url: http://127.0.0.1:12345/-/ready
+      register: ready
+      retries: 12
+      delay: 5
+      until: ready.status == 200
+
+    - name: Lines sent to Loki and none dropped (after 30 s)
+      ansible.builtin.shell: |
+        set -o pipefail
+        sleep 30
+        m=$(curl -s http://127.0.0.1:12345/metrics)
+        sent=$(grep -E '^loki_write_sent_entries_total' <<<"$m" | awk '{s+=$2} END {print s+0}')
+        dropped=$(grep -E '^loki_write_dropped_entries_total' <<<"$m" | awk '{s+=$2} END {print s+0}')
+        echo "sent=$sent dropped=$dropped"
+        [ "${sent%.*}" -gt 0 ] && [ "${dropped%.*}" -eq 0 ]
+      args:
+        executable: /bin/bash
+      register: shipped
+      changed_when: false
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }}: {{ shipped.stdout }}"

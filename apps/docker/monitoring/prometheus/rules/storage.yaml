@@ -1,0 +1,142 @@
+# The storage itself: the TrueNAS pool, the Synology, the PBS datastores and the physical disks.
+# Everything the backups land on. Added after audit 2026-12-09 (O-06): until then a degraded pool
+# or a failing disk was found by logging in.
+#
+# Where the numbers come from, checked against the live series on 2026-12-10:
+#   zfs_pool, raidStatus, diskTemperature, pbs_*   the storage exporters in the Talos cluster, pushed
+#                                                  here by remote write (label cluster="talos")
+#   nfs_mount_avail_bytes                          nfs-mount-check on dock-prod (playbook docker/nfs-mounts)
+#   smartmon_*                                     the weekly SMART textfile on the Proxmox hosts
+# Not here yet: TrueNAS disk temperatures (the series do not arrive; fix at the source first).
+groups:
+  - name: storage
+    rules:
+      # zfs_pool has one series per pool and state; exactly the current state is 1.
+      - alert: TrueNASPoolNotOnline
+        expr: zfs_pool{job="truenas", state="online"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'TrueNAS pool {{ $labels.pool }} is not online'
+          description: 'The pool is degraded, faulted or gone: a disk has probably failed. Every backup and every NFS app sits on it. In TrueNAS: Storage, then the pool, or zpool status on its shell.'
+      # TrueNAS does not export the pool's free space. The datasets have no quotas, so the free space
+      # any NFS share reports is the pool's: the smallest one seen from dock-prod is used.
+      - alert: TrueNASPoolSpaceLow
+        expr: min by (instance) (nfs_mount_avail_bytes{mountpoint=~"/mnt/truenas/.+"}) < 150e9
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The TrueNAS pool has {{ $value | humanize1024 }}B free'
+          description: 'Seen from the NFS mounts on {{ $labels.instance }}. Below 150 GB: restic, the database dumps, the Talos backups and the NFS apps all write here, and a full pool stops them together. docs/Backup-Recovery.md, "Data retention".'
+      - alert: TrueNASPoolSpaceCritical
+        expr: min by (instance) (nfs_mount_avail_bytes{mountpoint=~"/mnt/truenas/.+"}) < 50e9
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'The TrueNAS pool has only {{ $value | humanize1024 }}B free'
+          description: 'Seen from the NFS mounts on {{ $labels.instance }}. Free space now: a full pool fails every backup and every app that writes to a share.'
+      # Synology's own codes: 1 normal, 2 repairing, 3 migrating, 4 expanding, 5 deleting, 6 creating,
+      # 7 syncing, 8 parity check, 9 assembling, 10 cancelling, 11 degraded, 12 crashed.
+      - alert: SynologyRaidDegraded
+        expr: raidStatus{job="synology"} >= 11
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Synology {{ $labels.raidName }} is {{ if eq $value 12.0 }}crashed{{ else }}degraded{{ end }}'
+          description: 'A disk has failed or dropped out (raidStatus {{ $value }}). The PBS datastore and the concert library are on it. In DSM: Storage Manager.'
+      - alert: SynologyRaidBusy
+        expr: raidStatus{job="synology"} != 1 and raidStatus{job="synology"} < 11
+        for: 24h
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Synology {{ $labels.raidName }} has not been in its normal state for a day (status {{ $value }})'
+          description: '2 repairing, 7 syncing, 8 parity check: fine for some hours, not for a day. In DSM: Storage Manager.'
+      - alert: SynologyDiskHot
+        expr: diskTemperature{job="synology"} > 50
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'A Synology disk is at {{ $value }} °C'
+          description: 'Disk {{ $labels.diskID }} on {{ $labels.instance }} has been above 50 °C for 30 minutes (normal here: mid 30s).'
+      - alert: PBSExporterCannotReachPBS
+        expr: pbs_up == 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The PBS exporter cannot reach Proxmox Backup Server'
+          description: 'PBS is down or refuses the exporter''s token. The backups have their own alerts (BackupStale); this one says the datastore numbers are blind.'
+      # Only datastores that still receive backups: a retired one that is full is not a problem.
+      - alert: PBSDatastoreAlmostFull
+        expr: |
+          pbs_used / pbs_size > 0.85
+          and on (datastore) count by (datastore) (time() - pbs_snapshot_vm_last_timestamp < 7 * 86400) > 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: 'PBS datastore {{ $labels.datastore }} is {{ $value | humanizePercentage }} full'
+          description: 'It still receives backups. Prune or garbage-collect before it fills: a full datastore fails every backup job.'
+      - alert: PBSDatastoreFull
+        expr: |
+          pbs_used / pbs_size > 0.95
+          and on (datastore) count by (datastore) (time() - pbs_snapshot_vm_last_timestamp < 7 * 86400) > 0
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'PBS datastore {{ $labels.datastore }} is {{ $value | humanizePercentage }} full'
+          description: 'It still receives backups and the next ones will fail. Prune and run garbage collection now.'
+      # The verify job runs daily (proxmox/pbs-jobs.json). 1 = the newest snapshot verified fine.
+      # Only guests whose newest snapshot is under 30 days old: old leftovers are not checked.
+      - alert: PBSBackupNotVerified
+        expr: |
+          pbs_snapshot_vm_last_verify == 0
+          and on (datastore, vm_id) (time() - pbs_snapshot_vm_last_timestamp < 30 * 86400)
+        for: 3d
+        labels:
+          severity: warning
+        annotations:
+          summary: 'PBS: the newest backup of {{ if $labels.vm_name }}{{ $labels.vm_name }}{{ else }}guest {{ $labels.vm_id }}{{ end }} has not verified for 3 days'
+          description: 'Datastore {{ $labels.datastore }}. Either the daily verify job is not running or the snapshot is damaged. In PBS: the datastore, Verify Jobs, and the snapshot''s verify state.'
+      # Physical disks only: a VM's virtual disk (type scsi) has no SMART and always reports 0.
+      - alert: DiskSmartFailing
+        expr: smartmon_device_smart_healthy{type=~"sat|nvme"} == 0
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $labels.instance }}: {{ $labels.disk }} fails its SMART health check'
+          description: 'The drive itself says it is failing. Replace it. On the host: smartctl -a {{ $labels.disk }}.'
+      - alert: DiskBadSectors
+        expr: |
+          smartmon_current_pending_sector_raw_value{type="sat"} > 0
+          or smartmon_offline_uncorrectable_raw_value{type="sat"} > 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.instance }}: {{ $labels.disk }} has {{ $value }} unreadable sectors'
+          description: 'Pending or uncorrectable sectors are the usual first sign of a dying disk, before the health check fails. On the host: smartctl -a {{ $labels.disk }}; plan a replacement.'
+      # These series come through the cluster. While the cluster still pushes other things, one of
+      # them gone means its exporter stopped (or TrueNAS lost its netdata config in an upgrade).
+      # When the whole cluster is silent, TalosMetricsMissing (rules/cluster.yaml) says so instead.
+      - alert: StorageMetricsMissing
+        expr: |
+          (
+            absent(zfs_pool{job="truenas"})
+            or absent(raidStatus{job="synology"})
+            or absent(pbs_up{job="pbs-exporter"})
+          ) and on () count(up{cluster="talos"}) > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'No {{ $labels.job }} metrics for 30 minutes: the storage alerts for it are blind'
+          description: 'The exporter in the storage-exporters namespace stopped, or (truenas) TrueNAS no longer sends: after a TrueNAS upgrade its netdata export has to be set again (docs/9-talos/10-Observability.md).'

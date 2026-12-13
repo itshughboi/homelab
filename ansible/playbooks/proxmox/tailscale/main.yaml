@@ -140,6 +140,13 @@
           {{ ts_oauth_file | basename }} (docs/5-security/Tailscale.md) or run with TS_AUTHKEY=...
       when: ts_needs_join and ts_join_key | length == 0 and not ansible_check_mode
 
+    - name: Re-tagging names its host (it logs the host out of the tailnet first)  # noqa: run-once[task]
+      ansible.builtin.assert:
+        that: (ansible_limit | default('')) | length > 0
+        fail_msg: "ts_retag=true needs -l HOST: without a limit every Proxmox host would be logged out of the tailnet at once."
+      run_once: true
+      when: ts_retag | bool
+
     # Checked before anything is logged out: a re-join must end up tagged.
     - name: Re-tagging needs the OAuth client
       ansible.builtin.fail:

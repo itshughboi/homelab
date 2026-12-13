@@ -5,7 +5,7 @@ two 8 TB HDDs are passed through from the host and PBS builds a **local ZFS** da
 (PBS prefers to own its storage rather than back onto NFS). Backups are meant to go **off-site to
 the Synology**: that part is **not working** (see § 7). There is no TrueNAS NFS datastore.
 
-- **Built by hand from the PBS installer ISO** (an appliance, like TrueNAS; not Terraform, not Ansible). As built, checked 2026-11-29: Debian 12, PBS 3.4, VM 106 on pve-srv-1.
+- **Built by hand from the PBS installer ISO** (an appliance, like TrueNAS; not OpenTofu, not Ansible). As built, checked 2026-11-29: Debian 12, PBS 3.4, VM 106 on pve-srv-1.
 - **root is the only Linux account.** There is no `hughboi` user and no sudo. SSH takes root with a key only (the `ubuntu/ssh-baseline` playbook, `-l pbs`); the inventory logs in as root there.
 - Addresses: `10.10.10.6` (Management; the UI is https://pbs.hughboi.cc, on port 443 or 8007, see § 9) and `10.10.40.6` (Storage, MTU 9000, not used by a datastore yet).
 
@@ -22,7 +22,7 @@ the Synology**: that part is **not working** (see § 7). There is no TrueNAS NFS
 Download the PBS ISO to pve-srv-1 (`local` storage, ISO images), then create VM 106 on pve-srv-1. This is the VM as it runs today (`qm config 106`):
 
 ```sh
-qm create 106 --name pbs --ostype l26 --cores 2 --cpu host --memory 8192 --balloon 0 \
+qm create 106 --name pbs --ostype l26 --cores 2 --cpu host --memory 6144 --balloon 0 \
   --scsihw virtio-scsi-single --scsi0 local-lvm:25,discard=on,iothread=1 \
   --net0 virtio,bridge=vmbr1,mtu=1500 \
   --net1 virtio,bridge=vmbr1,tag=40,mtu=9000,firewall=1 \
@@ -108,7 +108,7 @@ full list is in [Backup-Recovery.md](../../Backup-Recovery.md).
 
 Datastore jobs (on PBS):
 
-The jobs of `zfs-backups` are in git, `proxmox/pbs-jobs.json`, applied with `scripts/pbs-jobs.sh` (the `synology` datastore's jobs are not, they stay as they were):
+The jobs of `zfs-backups` are in git, `proxmox/pbs-jobs.json`, applied with `scripts/pbs-jobs.sh`:
 
 | Job | Schedule |
 | --- | --- |
@@ -137,16 +137,8 @@ mkdir /mnt/synology
 ```
 Then add a datastore with **Backing Path** `/mnt/synology` (sync/replicate finished backups here).
 
-> [!WARNING]
-> **Broken as of 2026-10-22.** `/mnt/synology` isn't mounted on PBS, so the `synology` datastore
-> fails with *unable to open chunk store at "/mnt/synology/.chunks"*. The Sunday 01:00 job that
-> backs dock-prod (VM 110) up to `synology-pbs` failed on 2026-10-18; the same job to the local
-> `zfs-backups` datastore is fine (269 snapshots). The Synology volume is also ~99.5 % full, so it
-> can't take backups even when mounted. It also makes the Grafana PBS exporter report `pbs_up 0`.
-> Fix (PBS shell): `findmnt /mnt/synology`, check the `/etc/fstab` line, `mount /mnt/synology`,
-> then `ls /mnt/synology/.chunks | head`; free space on the Synology first. Or, if off-site
-> PBS isn't wanted any more: remove the `synology` datastore in PBS and the `synology-pbs`
-> storage + job in Proxmox VE.
+> [!NOTE] Retired on 2026-12-11, not rebuilt yet
+> The first `synology` datastore (set up as above in 2025) filled the share and broke in October 2026. Its jobs, the datastore with its data, the mount on PBS and the `synology-pbs` storage on pve-srv-1 were removed on 2026-12-11. The steps above are the outline for the next one, built when the Synology moves off-site.
 
 ## 8. Homepage widget
 

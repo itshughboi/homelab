@@ -9,10 +9,11 @@
 #   loki_job
 #
 # What this does:
-#   1. VACUUM the live DB into a temp file (non-destructive, live DB untouched)
-#   2. Integrity check the vacuumed copy — abort and delete temp if it fails
-#   3. Verify the live DB is still present before touching the container
-#   4. Stop Vaultwarden, back up live DB, swap in optimized DB, restart
+#   1. Stop Vaultwarden first, so nothing is written while the copy is made (a copy taken
+#      from the running database lost whatever was saved before the swap)
+#   2. Keep one copy of the database as it was (db.sqlite3.before-vacuum, replaced each run)
+#   3. VACUUM into a temp file, integrity check must answer exactly "ok"
+#   4. Swap it in, start Vaultwarden. On any failure the untouched database is started again
 #   5. Notify ntfy and log failures to Loki
 
 - name: Vaultwarden SQLite VACUUM
@@ -22,20 +23,13 @@
   vars:
     db_path: /home/hughboi/data/vaultwarden/data/db.sqlite3
     db_temp: /home/hughboi/data/vaultwarden/data/db_optimized.sqlite3
+    db_backup: /home/hughboi/data/vaultwarden/data/db.sqlite3.before-vacuum
     container_name: vaultwarden
 
   tasks:
     - name: Vaultwarden VACUUM
       block:
-        - name: VACUUM live database into temp file
-          ansible.builtin.command:
-            cmd: sqlite3 {{ db_path }} "VACUUM INTO '{{ db_temp }}';"
-
-        - name: Run integrity check on vacuumed database
-          ansible.builtin.shell:
-            cmd: sqlite3 "{{ db_temp }}" "PRAGMA integrity_check;" | grep -q "ok"
-
-        - name: Verify live database is still present before swap
+        - name: Live database is present
           ansible.builtin.stat:
             path: "{{ db_path }}"
           register: live_db_stat
@@ -45,13 +39,33 @@
           ansible.builtin.command:
             cmd: docker stop {{ container_name }}
 
-        - name: Back up current live database
+        - name: Keep one copy of the database as it was (replaces the last one)
+          ansible.builtin.copy:
+            src: "{{ db_path }}"
+            dest: "{{ db_backup }}"
+            remote_src: true
+            mode: preserve
+
+        - name: VACUUM the stopped database into a temp file
           ansible.builtin.command:
-            cmd: cp {{ db_path }} {{ db_path }}.bak_{{ ansible_facts.date_time.date }}
+            cmd: sqlite3 {{ db_path }} "VACUUM INTO '{{ db_temp }}';"
+
+        - name: Integrity check on the vacuumed database
+          ansible.builtin.command:
+            cmd: sqlite3 "{{ db_temp }}" "PRAGMA integrity_check;"
+          register: integrity
+          changed_when: false
+          failed_when: integrity.stdout | trim != 'ok'
 
         - name: Swap optimized database into place
           ansible.builtin.command:
             cmd: mv {{ db_temp }} {{ db_path }}
+
+        - name: Remove write-ahead files that belonged to the old database
+          ansible.builtin.file:
+            path: "{{ db_path }}{{ item }}"
+            state: absent
+          loop: ["-wal", "-shm"]
 
         - name: Start Vaultwarden container
           ansible.builtin.command:

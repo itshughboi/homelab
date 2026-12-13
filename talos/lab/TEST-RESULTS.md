@@ -1,10 +1,10 @@
 # Mini-PC Talos cluster: test build with the scripts (2026-10-25)
 
 A first build of the 6-node cluster on pve-srv-2/3 (VLAN 30) with the lab's scripts, to prove the
-hardware, network and config before the real build with **Terraform** (`bpg/proxmox` +
-`siderolabs/talos`). This cluster is temporary: it gets torn down and rebuilt by Terraform.
+hardware, network and config before the real build with **OpenTofu** (`bpg/proxmox` +
+`siderolabs/talos`). This cluster is temporary: it gets torn down and rebuilt by OpenTofu.
 
-> Done 2026-11-07: the cluster was rebuilt with Terraform on three hosts (pve-srv-2/3/4), see `terraform/talos/README.md`. This page is the record of the test build.
+> Done 2026-11-07: the cluster was rebuilt with OpenTofu on three hosts (pve-srv-2/3/4), see `opentofu/talos/README.md`. This page is the record of the test build.
 
 ## Result: it works
 
@@ -21,13 +21,13 @@ hardware, network and config before the real build with **Terraform** (`bpg/prox
 Not tested yet: Argo CD and the apps (the dock-prod/Proxmox/PBS firewall rules in issue #176 are
 still missing), Longhorn itself, backups to TrueNAS (needs the VLAN 40 NIC, also #176).
 
-## What had to change (carry these into the Terraform build)
+## What had to change (carry these into the OpenTofu build)
 
 1. **Tailscale must route VLAN 30.** The gateway only advertised 10.10.10.0/24 and 10.10.80.0/24,
    so the Mac sent 10.10.30.x out the local Wi-Fi. Fixed: `tailscale set --advertise-routes=
    10.10.10.0/24,10.10.30.0/24,10.10.80.0/24` on tailscale-gateway + approved in the admin console.
 2. **VLAN 30 had no DHCP**, and a fresh Talos VM needs an address before it has a config. For this
-   test: DHCP **10.10.30.200-220** on VLAN 30 (DHCP Guarding: 10.10.30.254). For Terraform, prefer
+   test: DHCP **10.10.30.200-220** on VLAN 30 (DHCP Guarding: 10.10.30.254). For OpenTofu, prefer
    giving each VM its static address up front (Proxmox cloud-init + the Talos `nocloud` image), so
    DHCP can be turned off again.
 3. **Two Proxmox hosts:** each VM's host is a column in `nodes.txt`; the VM script creates only its

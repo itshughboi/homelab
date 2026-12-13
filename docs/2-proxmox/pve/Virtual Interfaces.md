@@ -58,12 +58,12 @@ so it has no Corosync interface (its `vmbr1.20` was removed on 2026-10-24).
 > 1. In Proxmox: VM → Hardware → Add → Network Device → Bridge: `vmbr1`, VLAN Tag: `40`, MTU: `9000`
 > 2. Inside TrueNAS: configure the new NIC with static IP `10.10.40.5`, no gateway, DNS `9.9.9.9`
 > 3. Inside PBS: configure the new NIC with static IP `10.10.40.6`, no gateway, DNS `9.9.9.9`
-> 4. Inside dock-prod: static IP `10.10.40.10`, no gateway (keep the VLAN 10 default route). NIC is defined in [`dock-prod.tf`](../../../terraform/proxmox/dock-prod.tf).
+> 4. Inside dock-prod: static IP `10.10.40.10`, no gateway (keep the VLAN 10 default route). NIC is defined in [`imported.tf`](../../../opentofu/vms/imported.tf) (on VLAN 10 there today: see [TrueNAS](../../4-storage/TrueNAS/README.md)).
 > 5. Add MAC reservations in UniFi for the new NICs (see [MAC Reservations.md](../../1-networking/Unifi/Assignments/MAC%20Reservations.md))
 > 6. Update the `TORRENT → TrueNAS NFS` firewall rule destination from `10.10.10.5` → `10.10.40.5` (see Firewall/Rules.md)
 > 7. Verify jumbo frames end-to-end: `ping -M do -s 8972 10.10.40.5`
 >
-> ⚠️ **dock-prod is live production** — prefer hot-adding the NIC in the Proxmox UI over `terraform apply` (which may force a restart).
+> ⚠️ **dock-prod is live production** — prefer hot-adding the NIC in the Proxmox UI over `tofu apply` (which may force a restart).
 
 > [!IMPORTANT]
 > `vmbr1` itself must be set to MTU 9000. The parent bridge MTU must be >= the highest sub-interface MTU.
@@ -79,7 +79,7 @@ so it has no Corosync interface (its `vmbr1.20` was removed on 2026-10-24).
 > | TrueNAS / PBS — management NIC | VLAN 10 | `1500` |
 > | TrueNAS / PBS — storage NIC | VLAN 40 | `9000` |
 >
-> In Terraform: set `mtu = 1500` or `mtu = 9000` in the `network_device` block.
+> In OpenTofu: set `mtu = 1500` or `mtu = 9000` in the `network_device` block.
 > In Proxmox UI: Hardware → Network Device → Edit → MTU field.
 
 **Available but unused NICs on pve-srv-1:**
@@ -137,7 +137,7 @@ monitor), in case SSH drops.
 5. `sed -i 's/bridge=vmbr1/bridge=vmbr0/' /etc/pve/qemu-server/*.conf`, start the guests in their
    usual order (TrueNAS, PBS, Athena, dock-prod, Tailscale), check each answers.
 6. In the repo: `pve_mgmt_bridge: vmbr0` in `ansible/inventories/host_vars/pve-srv-1.yaml`,
-   `bridge = "vmbr0"` in `terraform/proxmox/*.tf` and `terraform/pbs/main.tf`, and the docs that mention `vmbr1` (`grep -rl vmbr1`).
+   `bridge = "vmbr0"` in `opentofu/vms/*.tf` and `opentofu/pbs/main.tf`, and the docs that mention `vmbr1` (`grep -rl vmbr1`).
 
 To undo: copy the backed-up `interfaces` and VM configs back, `ifreload -a`, start the guests.
 

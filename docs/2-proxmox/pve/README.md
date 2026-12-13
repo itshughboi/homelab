@@ -1,7 +1,7 @@
 # Proxmox Host Operations
 
 Day-to-day operation of the Proxmox hypervisor hosts. For **provisioning** (node install, VM
-template, cluster formation, Terraform) see [provisioning/](../provisioning/README.md).
+template, cluster formation, OpenTofu) see [provisioning/](../provisioning/README.md).
 Per-node hardware (NICs / MACs) lives in the network inventory:
 [Inventory/](../../1-networking/Unifi/Assignments/Inventory/) — not duplicated here.
 
@@ -90,7 +90,7 @@ hypervisor defaults that apply to any VM are documented there too, so they live 
 6. **PCI passthrough:** enable IOMMU in BIOS **and** Proxmox; the VM must be **q35** (not
    i440fx). Full steps: [gpu-passthrough/](gpu-passthrough/README.md).
 7. **Windows VMs:** set the correct OS type/version, upload the VirtIO drivers, add a TPM.
-8. **Templates:** maintain the golden template (ID 9999) — see provisioning VM Template.
+8. **Templates:** the Ubuntu template (ID 9026) is built and refreshed by OpenTofu (`opentofu/vms/template.tf`) — see provisioning VM Template.
 9. **Wake-on-LAN:**
    ```sh
    ethtool enp4s0 | grep "Wake-on"     # confirm a 'g' is present

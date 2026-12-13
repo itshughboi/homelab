@@ -36,6 +36,9 @@ terraform.tfvars
 # Terraform state — local state is safe locally but must never be committed
 terraform.tfstate
 terraform.tfstate.backup
+# scripts/tofu.sh: the plan of the last run (the binary one holds sensitive values)
+tfplan
+tfplan.txt
 .terraform/
 # NOTE: .terraform.lock.hcl IS committed (provider version+hash pinning — supply-chain
 # protection). Only the .terraform/ plugin cache dir is ignored.
@@ -111,8 +114,8 @@ docs/hugo/resources/
 
 # alertmanager.yml holds the Discord webhook (a secret). Committed encrypted as
 # alertmanager.yml.sops; the decrypted plaintext lives here but must never be
-# committed. See apps/docker/promgraftail/prometheus/alertmanager.yml.example.
-apps/docker/promgraftail/prometheus/alertmanager.yml
+# committed. See apps/docker/monitoring/prometheus/alertmanager.yml.example.
+apps/docker/monitoring/prometheus/alertmanager.yml
 
 # Traefik Cloudflare DNS token — decrypted at deploy from cf_api_token.txt.sops.
 # The plaintext must never be committed; only the .sops version is tracked.
@@ -139,10 +142,10 @@ talos/_sunset/*/backups/
 # talos-stress.sh reports (cluster names/IPs; regenerate any time)
 stress-reports/
 # Decrypted on deploy from the *.sops files next to them; never commit these.
-apps/docker/promgraftail/alertmanager/discord-webhook-url
-apps/docker/promgraftail/alertmanager/healthchecks-url
-apps/docker/promgraftail/pve-exporter/pve.yml
-apps/docker/promgraftail/pve-exporter/pve.yaml
+apps/docker/monitoring/alertmanager/discord-webhook-url
+apps/docker/monitoring/alertmanager/healthchecks-url
+apps/docker/monitoring/pve-exporter/pve.yml
+apps/docker/monitoring/pve-exporter/pve.yaml
 
 # Per-node install ISOs (bootstrap/per-node-iso): ~1.8 GB each, with the root password hash and
 # SSH keys baked in. Never commit them.
@@ -154,7 +157,7 @@ apps/docker/_sunset/promgraftail-alertmanager/alertmanager.yml
 apps/docker/_sunset/wazuh/config/wazuh_dashboard/wazuh.yml
 
 # A live Grafana dashboard folder that the `**/logs/` rule above would otherwise hide
-!apps/docker/promgraftail/grafana/dashboards/Logs/
+!apps/docker/monitoring/grafana/dashboards/Logs/
 
 # Certificates and key bundles (private keys are covered by *.key/*.pem above)
 *.crt

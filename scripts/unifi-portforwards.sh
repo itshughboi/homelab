@@ -10,12 +10,12 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 FILE=network/unifi/port-forwards.tsv
 [[ -r $FILE ]] || { echo "cannot read $FILE"; exit 2; }
-BASE=https://unifi.hughboi.cc; S=default; D=$(mktemp -d); JAR=$D/jar; trap 'rm -rf "$D"' EXIT
+BASE=${UNIFI_URL:-https://unifi.hughboi.cc}; S=default; D=$(mktemp -d); JAR=$D/jar; trap 'rm -rf "$D"' EXIT
 # shellcheck source=scripts/unifi-login.sh
 . scripts/unifi-login.sh; unifi_login ""
-curl -fsS -b "$JAR" "$BASE/api/s/$S/rest/portforward" > "$D/pf.json" || { echo "could not read the port forwards"; exit 3; }
-curl -fsS -b "$JAR" "$BASE/api/s/$S/rest/setting" > "$D/set.json" || { echo "could not read the settings"; exit 3; }
-curl -sS -o /dev/null -b "$JAR" -X POST "$BASE/api/logout" || true
+uc -fsS -b "$JAR" "$BASE/api/s/$S/rest/portforward" > "$D/pf.json" || { echo "could not read the port forwards"; exit 3; }
+uc -fsS -b "$JAR" "$BASE/api/s/$S/rest/setting" > "$D/set.json" || { echo "could not read the settings"; exit 3; }
+unifi_logout
 jq -r '.data[] | [.name, (.proto // "tcp_udp"), (.dst_port // ""), (.fwd // ""), (.fwd_port // ""), (if .enabled == false then "disabled" else "" end)] | @tsv' "$D/pf.json" \
   | sed 's/\t$//' | sort > "$D/live.tsv"
 grep -vE '^\s*(#|$)' "$FILE" | sort > "$D/file.tsv"

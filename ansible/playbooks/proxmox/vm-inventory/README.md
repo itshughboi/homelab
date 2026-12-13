@@ -4,7 +4,7 @@ Generates a full VM and container inventory report across all Proxmox nodes as a
 
 ## What it does
 
-Queries each node via `pvesh` and collects: node, VMID, name, status, CPU cores, RAM (MB), disk (GB), OS type, uptime. Saves output to `/tmp/pve-vm-inventory-<date>.md` on the Ansible controller (inside the Semaphore container when Semaphore runs it). Runs monthly through the Semaphore template `vm-inventory` (`.gitea/workflows/scheduled.yaml`).
+Queries each node via `pvesh` and collects: node, VMID, name, status, CPU cores, RAM (MB), disk (GB), OS type, uptime. Saves output to `/tmp/pve-vm-inventory-<date>.md` on the Ansible controller (inside the Semaphore container when Semaphore runs it). Runs monthly through the Semaphore template `vm-inventory` (`ansible/semaphore/scheduled-jobs.tsv`).
 
 ## Run
 

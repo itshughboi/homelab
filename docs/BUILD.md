@@ -11,8 +11,8 @@ Every phase has the same shape:
 The details live in the section docs; this page links to them instead of copying them.
 A one-screen version of this page is [QUICKSTART.md](QUICKSTART.md).
 
-> [!NOTE] What runs today (2026-11-30)
-> **pve-srv-1 (10.10.10.1)**, a standalone Proxmox host, runs the Docker VMs **Athena** (10.10.10.8: Gitea, Semaphore, BIND9) and **dock-prod** (10.10.10.10: Traefik, monitoring, most apps), **TrueNAS**, **PBS** and a **Tailscale gateway**. Three mini PCs (**pve-srv-2/3/4**) form their own Proxmox cluster and run the **Talos cluster** (VMs 901-906, VLAN 30, one control plane and one worker per mini PC, built with OpenTofu: Phase 9).
+> [!NOTE] What runs today (2026-12-08)
+> **pve-srv-1 (10.10.10.1)**, a standalone Proxmox host, runs **Athena** (10.10.10.8: BIND9, Gitea, Semaphore, and the database that holds the OpenTofu state), **dock-prod** (10.10.10.10: Traefik and most apps), the **monitor** VM (10.10.10.12: Prometheus, Alertmanager, Grafana, Loki), the CI **runner** VM (10.10.10.11), **TrueNAS**, **PBS** and a **Tailscale gateway**. Three mini PCs (**pve-srv-2/3/4**) form their own Proxmox cluster and run the **Talos cluster** (VMs 901-906, VLAN 30, one control plane and one worker per mini PC, built with OpenTofu: Phase 9).
 > k3s was designed but never built; its record is in [_sunset/7-k3s](_sunset/7-k3s/index.md).
 
 ## Words used on this page
@@ -21,7 +21,7 @@ A one-screen version of this page is [QUICKSTART.md](QUICKSTART.md).
 |---|---|
 | **Proxmox (PVE)** | The software on each server that runs virtual machines. Web UI on port 8006. |
 | **VM** | Virtual machine: a computer simulated by Proxmox. Each has a number (VM ID), e.g. 110. |
-| **Template** | A VM kept only to copy ("clone") new VMs from. Ours is VM 9999 (Ubuntu). |
+| **Template** | A VM kept only to copy ("clone") new VMs from. Ours is VM 9026 (Ubuntu 26.04), built by OpenTofu. |
 | **Cloud-init** | Sets a cloned VM's user, SSH key and IP on its first boot. |
 | **Passthrough** | Giving a VM a real disk or GPU directly, instead of a virtual one. |
 | **VLAN** | A separate virtual network on the same cables (e.g. 10 = management, 40 = storage). |
@@ -36,10 +36,7 @@ A one-screen version of this page is [QUICKSTART.md](QUICKSTART.md).
 There are two ways back, and the fast one depends on which disks survived:
 
 - **Restore (fast).** If the PBS hard disks (2× 8 TB) and the TrueNAS SSDs in pve-srv-1 survived,
-  do Phases 1, 2, 4 and 5, then **restore** Athena (VM 108), dock-prod (VM 110), the Tailscale
-  gateway (VM 1000) from PBS instead of building them (the Talos VMs are in PBS too, namespace `talos`, or are rebuilt with OpenTofu: Phase 9). Each phase below
-  says where to do that. PBS and TrueNAS themselves are not in a backup job: you rebuild those two
-  VMs and re-attach their disks.
+  do Phases 1, 2 and 4, then **restore** Athena (VM 108) in Phase 5, and dock-prod (VM 110), the monitor (VM 112) and the Tailscale gateway (VM 1000) from PBS in the phases that build them, instead of building them. The runner (VM 111) is not backed up on purpose: OpenTofu rebuilds it in Phase 6. The Talos VMs are in PBS too (namespace `talos`), or are rebuilt with OpenTofu: Phase 9. PBS and TrueNAS themselves are not in a backup job: you rebuild those two VMs and re-attach their disks.
 - **Rebuild (slow).** Nothing survived, or you want clean machines: every phase, in order. Data then
   comes only from what is stored off the host, which today is almost nothing
   ([Backup-Recovery.md](Backup-Recovery.md)).
@@ -55,7 +52,7 @@ There are two ways back, and the fast one depends on which disks survived:
 
 **You need:**
 
-- A laptop (the Mac) with `git`, `ansible`, `terraform` and `tofu` (the move to OpenTofu is half done: `terraform/pbs` uses `tofu`, `terraform/talos` and `terraform/proxmox` still use Terraform, see [terraform/README.md](../terraform/README.md)), `sops` and `age`. For the
+- A laptop (the Mac) with `git`, `ansible`, `tofu` (OpenTofu 1.10 or newer, for every folder under `opentofu/`: [opentofu/README.md](../opentofu/README.md)), `jq`, `sops` and `age`. For the
   Talos phases also `talosctl`, `kubectl` and `helm` at the versions in
   [9-talos/02-Build-From-Code](9-talos/02-Build-From-Code.md#tools-on-the-mac).
 - The SSH key `~/.ssh/homelab-mac_id_ed25519` ([how it's made](2-proxmox/provisioning/README.md#ssh-keys)).
@@ -63,12 +60,12 @@ There are two ways back, and the fast one depends on which disks survived:
   be decrypted, and there is no way to recover them.
 - A Cloudflare API token (for TLS certificates) and the Proxmox VE ISO (`proxmox-ve_9.2-1.iso`).
 - One USB stick.
-- The repo. Gitea is gone in a full rebuild, so clone the GitHub push mirror:
+- The repo. Gitea is gone in a full rebuild, so clone the private GitHub copy (it is complete: history and the encrypted secrets; the public `itshughboi/homelab` is a filtered snapshot and cannot rebuild anything). It needs your GitHub login:
   ```sh
-  git clone https://github.com/itshughboi/homelab-v2.git homelab && cd homelab
+  git clone https://github.com/itshughboi/homelab-mirror.git homelab && cd homelab
   ```
 
-**How Ansible is run on this page.** Until Semaphore exists (Phase 6), you run playbooks from the
+**How Ansible is run on this page.** Until Semaphore exists (Phase 5), you run playbooks from the
 laptop. The inventory (the list of hosts) is [`ansible/inventories/hosts.ini`](../ansible/inventories/hosts.ini)
 and `ansible/ansible.cfg` loads it for you, so always run from the `ansible/` folder:
 
@@ -223,60 +220,18 @@ UI of any of them shows all of them under *Datacenter*. pve-srv-1's UI shows onl
 
 ---
 
-## Phase 4 — VM template and OpenTofu
-
-**Why:** new Ubuntu VMs are copies of one template (VM 9999); OpenTofu describes some of them as code (the folder is still named `terraform/`).
-
-**You need:** Phase 2.
-
-**Do:**
-
-1. **Build template 9999** (downloads the current Ubuntu 24.04 cloud image onto pve-srv-1 and turns
-   it into a template; [details](../ansible/playbooks/proxmox/vm-template-refresh/README.md)):
-   ```sh
-   cd ansible
-   ansible-playbook playbooks/proxmox/vm-template-refresh/main.yaml -e ansible_ssh_private_key_file=~/.ssh/homelab-mac_id_ed25519
-   ```
-   (Packer was never adopted: [packer/_sunset](../packer/_sunset/).)
-2. **An API token for OpenTofu:** create user `terraform@pve` and its token as in
-   [terraform/proxmox/README.md](../terraform/proxmox/README.md#1-proxmox-api-token-preferred-over-user-password)
-   (UI: **Datacenter → Permissions → API Tokens**). Store the secret in Vaultwarden: it's shown once.
-3. **Set up OpenTofu:**
-   ```sh
-   cd terraform/proxmox
-   cp terraform.tfvars.example terraform.tfvars    # fill in the API URL, token and your SSH public key
-   terraform init
-   terraform plan                                       # read it; apply nothing yet
-   ```
-
-> [!WARNING] `terraform plan` before every `apply`: the code has drift
-> - **No remote state.** The record of what was built is a local file on whichever machine
->   ran it last; a new laptop has none, so OpenTofu thinks nothing exists.
-> - **The code doesn't match the live VMs.** `athena.tf` says VM 100, Athena is VM **108**.
->   dock-prod was installed by hand with the Ubuntu installer, so `dock-prod.tf` doesn't describe it.
-> - Rule: apply only with `-target=` for one VM, and only if the plan creates exactly that VM.
->   If a plan wants to **replace or destroy** a running VM, stop.
->
-> TODO(owner): Where does the current `terraform.tfstate` live? Fix `athena.tf` to VM 108 before
-> the next use?
-
-**Verify:** in the UI, VM 9999 shows on pve-srv-1 with the template icon (`qm config 9999` works);
-`terraform plan` runs without errors.
-
----
-
-## Phase 5 — Storage: TrueNAS and PBS
+## Phase 4 — Storage: TrueNAS and PBS
 
 **Why:** TrueNAS holds the files (media, documents, backups); PBS holds the VM backups.
 
-**You need:** Phase 2 (and Phase 4 for PBS).
+**You need:** Phase 2.
 
 **Do — TrueNAS** (VM 105, built by hand, not from code): [4-storage/TrueNAS](4-storage/TrueNAS/README.md).
 Create the VM, pass the 2× Samsung SSDs through, then create the mirror pool **`The Archive`**,
 its datasets and NFS shares, and the two network cards (`10.10.10.5` for the UI, `10.10.40.5` with
 MTU 9000 for data). If the SSDs survived, import the existing pool instead of creating one.
 
-**Do — PBS** (VM 106, built by hand from the PBS installer ISO; `terraform/pbs` is written to build it from code but is not applied yet): [4-storage/PBS](4-storage/PBS/README.md). In the README's order: create the VM and install PBS (§1, including the SSH baseline), pass the 2× 8 TB HDDs through and create the `zfs-backups` datastore, or import it if the disks survived (§2), repositories and updates (§3), notifications (§4), then add PBS to Proxmox as the storage `pbs` with the `proxmox/pbs-storage` playbook (template `proxmox-pbs-storage`) from the Mac (it gives each Proxmox installation a PBS login of its own that can write backups but not delete them; the mini-PC cluster's part needs Phase 3). The Homepage token (§8), the name `pbs.hughboi.cc` with its own certificate (`ansible/playbooks/backup/pbs-certificate`) and Pocket ID login (`ansible/playbooks/backup/pbs-sso`) can wait until Phases 6 to 9 are done.
+**Do — PBS** (VM 106, built by hand from the PBS installer ISO; `opentofu/pbs` is written to build it from code but is not applied yet): [4-storage/PBS](4-storage/PBS/README.md). In the README's order: create the VM and install PBS (§1, including the SSH baseline), pass the 2× 8 TB HDDs through and create the `zfs-backups` datastore, or import it if the disks survived (§2), repositories and updates (§3), notifications (§4), then add PBS to Proxmox as the storage `pbs` with the `proxmox/pbs-storage` playbook (template `proxmox-pbs-storage`) from the Mac (it gives each Proxmox installation a PBS login of its own that can write backups but not delete them; the mini-PC cluster's part needs Phase 3). The Homepage token (§8), the name `pbs.hughboi.cc` with its own certificate (`ansible/playbooks/backup/pbs-certificate`) and Pocket ID login (`ansible/playbooks/backup/pbs-sso`) can wait until Phases 5 to 9 are done.
 
 The backup jobs and what PBS keeps are files in git: `scripts/pve-backup-jobs.sh --apply` creates the Proxmox jobs from `proxmox/backup-jobs.json`, and `scripts/pbs-jobs.sh --apply` sets PBS's prune, verify and garbage-collection jobs from `proxmox/pbs-jobs.json` ([Backup-Recovery.md](Backup-Recovery.md#pbs-vm-backups)).
 
@@ -285,25 +240,19 @@ The backup jobs and what PBS keeps are files in git: `scripts/pve-backup-jobs.sh
 the disks survived.
 
 ---
-
-## Phase 6 — Athena: DNS, Git, Semaphore, secrets
+## Phase 5 — Athena: DNS, Git, Semaphore, secrets
 
 **Why:** Athena is the control center: BIND9 answers every DNS lookup, Gitea holds the repo,
-Semaphore runs the playbooks. After this phase the laptop is no longer needed.
+Semaphore runs the playbooks, and its `tofu-state` database holds the OpenTofu state of every other VM. It comes before OpenTofu (Phase 6) for that reason. After this phase the laptop is no longer needed.
 
-**You need:** Phases 4 and 5, the age private key.
+**You need:** Phases 2 and 4, the age private key.
 
 **Do — restore (if PBS has it):** UI → **pve-srv-1 → pbs → Backups** → pick the newest
 `vm/108` → **Restore**. Start it, then skip to *Verify*.
 
 **Do — fresh build:**
 
-1. **Create the VM** (read the plan: it will say VM 100, not 108, see Phase 4):
-   ```sh
-   cd terraform/proxmox
-   terraform plan  -target=proxmox_virtual_environment_vm.athena
-   terraform apply -target=proxmox_virtual_environment_vm.athena
-   ```
+1. **Create the VM by hand.** Athena is in `opentofu/bootstrap` (its own folder: it runs the database that holds every other folder's state), as an imported VM that OpenTofu manages but can't build. In the Proxmox UI: VM ID 108, Ubuntu 26.04 from the cloud image or the ISO, 2 vCPU, 6 GB, a 50 GB disk, one NIC on `vmbr1` with MAC `BC:24:11:8D:65:48` (UniFi gives that MAC `10.10.10.8`). Then `scripts/tofu.sh bootstrap apply` from the Mac adopts it (its state is the encrypted file `opentofu/bootstrap/terraform.tfstate` in git, so it needs no database), and the plan shows what differs from the code.
 2. **Install the management stack** (Docker, BIND9, Gitea, Semaphore, OpenTofu, SOPS, age; it clones the repo to `~hughboi/homelab`):
    ```sh
    cd ansible
@@ -319,26 +268,50 @@ Semaphore runs the playbooks. After this phase the laptop is no longer needed.
    git remote add gitea http://10.10.10.8:3000/hughboi/homelab.git
    git push gitea main
    ```
-   Then in Gitea, **repo → Settings → Mirror Settings**: add the push mirror to GitHub. A fresh
-   Gitea has no issues or PR history; those come back only from a PBS restore.
+   Then in Gitea, **repo → Settings → Mirror Settings**: add the push mirror to the private `itshughboi/homelab-mirror` on GitHub, and run the `repo-mirror-check` playbook so a stalled mirror alerts. A fresh Gitea has no issues or PR history; they come back from a PBS restore, or from the nightly dump (next step).
 5. **CI runner and its secrets:** register the Gitea Actions runner (part of the Gitea stack), and
    add the repo's Actions secrets: `SEMAPHORE_API_TOKEN` ([Deploy on merge](6-docker/Deploy-On-Merge.md)), `RENOVATE_TOKEN` ([Renovate](Renovate.md)) and `TAILSCALE_READONLY_CLIENT_ID` / `TAILSCALE_READONLY_CLIENT_SECRET` (the Tailscale check in CI).
-6. **Semaphore:** `http://10.10.10.8:3001` → add the SSH key, the Gitea repo and the inventory ([3-athena: Semaphore setup](3-athena/index.md#semaphore-setup)), then create the task templates (`sops-deploy`, `bind9-deploy`, …) from git: `scripts/semaphore-templates.sh --apply` reads `ansible/semaphore/templates.json`. Semaphore itself has no schedules to recreate: the timed jobs are `.gitea/workflows/scheduled.yaml`, which starts Semaphore templates and works as soon as the `SEMAPHORE_API_TOKEN` secret is set.
-7. **DNS records:** the zone file in git is only a seed. The static records of `hughboi.cc` are `network/dns/hughboi.cc.tsv`; apply them with the Semaphore template `dns-records` (it runs `scripts/dns-records.sh --apply` on Athena).
+6. **Semaphore:** `http://10.10.10.8:3001` → add the SSH key, the Gitea repo and the inventory ([3-athena: Semaphore setup](3-athena/index.md#semaphore-setup)), then create the task templates (`sops-deploy`, `bind9-deploy`, …) from git: `scripts/semaphore-templates.sh --apply` reads `ansible/semaphore/templates.json`. Semaphore itself has no schedules to recreate: the timed jobs are `ansible/semaphore/scheduled-jobs.tsv`, started by the scheduled-jobs timers on Athena (playbook `ansible/playbooks/ubuntu/scheduled-jobs`) with merge-watch's token from SOPS.
+7. **Without a PBS restore: the data from the nightly dumps.** Gitea's database and data, Semaphore's database, the BIND zones and the OpenTofu state database are dumped every night, age-encrypted, and kept in restic on TrueNAS: [Backup-Recovery.md, "Athena from its dumps"](Backup-Recovery.md#athena-from-its-dumps). The OpenTofu state matters most: Phase 6 plans against it.
+8. **DNS records:** the zone file in git is only a seed. The static records of `hughboi.cc` are `network/dns/hughboi.cc.tsv`; apply them with the Semaphore template `dns-records` (it runs `scripts/dns-records.sh --apply` on Athena).
 
 **Verify:** `dig @10.10.10.8 athena.hughboi.cc` answers `10.10.10.8`; Gitea at
 `http://10.10.10.8:3000` shows the repo; a Semaphore template (e.g. `audit-users`) runs green;
 `sops -d` of any `.env.sops` works on Athena.
 
 ---
+## Phase 6 — OpenTofu: the template and the VMs
 
-## Phase 7 — dock-prod: Traefik, monitoring, apps
+**Why:** new Ubuntu VMs are copies of one template (VM 9026, Ubuntu 26.04 cloud image), and every VM on pve-srv-1 is described in OpenTofu: `opentofu/vms` (the template, the runner and monitor VMs it clones, and dock-prod and the Tailscale gateway, imported), and `opentofu/bootstrap` for Athena (Phase 5).
 
-**Why:** dock-prod runs everything people use (behind Traefik, the reverse proxy for
-`*.hughboi.cc`) and the central monitoring and alerting.
+**You need:** Phase 5 (the state of `opentofu/vms` is in Postgres on Athena, [opentofu/README.md](../opentofu/README.md#state)), OpenTofu, `sops` and the age key on the Mac.
 
-**You need:** Phase 6 (dock-prod resolves through BIND9 and deploys through Semaphore), TrueNAS
-NFS (Phase 5), the GPU passthrough (Phase 2).
+**Do:**
+
+1. **The API token** (role `Tofu`, user `tofu@pve`, token `vms`, written encrypted to `opentofu/vms/proxmox.sops.yaml`; it also lets the storage `local` take uploaded cloud images). From the repo root:
+   ```sh
+   scripts/pve-tofu-token.sh --apply vms
+   ```
+   Commit `opentofu/vms/proxmox.sops.yaml` if it changed.
+2. **Plan** ([opentofu/vms/README.md](../opentofu/vms/README.md)). If Athena was built fresh in Phase 5, its `tofu-state` database must have been restored from the dump first; with an empty database the plan believes nothing exists. From the repo root:
+   ```sh
+   scripts/tofu.sh vms
+   ```
+   On a rebuilt pve-srv-1 the plan creates the template (it uploads Ubuntu's current cloud image) and the cloned VMs (runner, monitor). The imported VMs (dock-prod, the Tailscale gateway) come back from PBS (Phases 7 and 8), not from OpenTofu: their resources refuse to be created or destroyed by a plan.
+3. `scripts/tofu.sh vms apply` only if the plan shows what you want.
+4. **The runner and the monitor.** The runner: `ubuntu/setup-runner` (`-l runner`), then its service from `apps/docker/gitea-runner`. The monitor: restore VM 112 from PBS to get its data (Prometheus, Grafana, Alertmanager silences, Loki) back, or build it with `ubuntu/setup-monitor` (`-l monitor`; this also puts the firewall in front of its ports) and let deploy-on-merge start `apps/docker/monitoring`.
+
+**Verify:** in the UI, VM 9026 shows on pve-srv-1 with the template icon; `scripts/tofu.sh bootstrap` and `scripts/tofu.sh vms` both say no changes.
+
+---
+
+## Phase 7 — dock-prod: Traefik and apps
+
+**Why:** dock-prod runs everything people use, behind Traefik, the reverse proxy for
+`*.hughboi.cc` (the monitoring it fronts lives on the monitor VM, Phase 6).
+
+**You need:** Phases 5 and 6 (dock-prod resolves through BIND9 and deploys through Semaphore; its logs and metrics go to the monitor), TrueNAS
+NFS (Phase 4), the GPU passthrough (Phase 2).
 
 **Do — restore (recommended today):** UI → **pve-srv-1 → pbs → Backups** → newest `vm/110` →
 **Restore**, then start it. dock-prod has no cloud-init, so its keys, name and network come back
@@ -347,9 +320,7 @@ unchanged.
 **Do — fresh build** (never done end to end yet; making dock-prod rebuildable from the template is
 [Roadmap Phase 3](Roadmap.md#phase-3-docker-down-to-its-essentials)):
 
-1. A VM from template 9999 with two network cards (`10.10.10.10`, and `10.10.40.10` on VLAN 40,
-   MTU 9000) and the Arc A380 passed through. `dock-prod.tf` describes these, but read the plan:
-   it doesn't match the live VM.
+1. A VM from template 9026 with two network cards (`10.10.10.10`, and `10.10.40.10` on VLAN 40, MTU 9000) and the Arc A380 passed through (`qm set 110 --hostpci0 0000:2d:00`, root only). The running dock-prod is in `opentofu/vms/imported.tf`: a rebuild means a new cloned entry in `vms` with its size and NICs.
 2. Base setup, each with `-l dock-prod` (from Semaphore now, or the laptop):
    `docker/install-docker.yaml -e my_hosts=dock-prod`, `docker/daemon-config`, `ubuntu/dns-client`,
    `ubuntu/ssh-baseline`, `docker/repo-sync`.
@@ -357,7 +328,7 @@ unchanged.
    [NFS-Client-Mounts](4-storage/TrueNAS/NFS-Client-Mounts.md). Check `mount | grep nfs` before
    starting any app.
 4. Deploy the services **in the order in** [6-docker: dock-prod](6-docker/index.md#dock-prod--production-services)
-   (Traefik, AdGuard, ntfy, Vaultwarden, promgraftail, Pocket ID, …) with Semaphore's
+   (Traefik, alloy-dock-prod, AdGuard, ntfy, Vaultwarden, Pocket ID, …) with Semaphore's
    `sops-deploy` template (`service=<name>`, Limit `dock-prod`).
 
 > [!NOTE] TODO(owner): For a fresh dock-prod, no playbook clones the repo to `~/homelab` (`repo-sync` only fast-forwards an existing checkout). What's the intended step? (The Loki Docker log driver this note also asked about is retired: Alloy reads the capped `json-file` logs.)
@@ -365,7 +336,7 @@ unchanged.
 **Then, either way:**
 
 - **Proxmox login with Pocket ID** (needs Pocket ID running): the `proxmox/sso` playbook (template `proxmox-sso`) from the Mac sets the `Pocket` realm on pve-srv-1 and on the mini-PC cluster in one run and copies your user and its permissions to the cluster. On a host built from nothing the realm does not exist on pve-srv-1 either: create it there once in the UI (*Datacenter → Permissions → Realms → Add → OpenID Connect*: realm `Pocket`, issuer `https://pocket.hughboi.cc`, username claim `username`, autocreate users, default realm) and give your user `PVEAdmin` on `/`; the script supplies the client ID and secret and does the cluster.
-- **Alerts:** the central Alertmanager runs in `promgraftail` on dock-prod. Check the healthchecks.io dead man's switch shows *up*, and put the Proxmox and PBS notification targets (ntfy + Discord) back with `ansible-playbook playbooks/proxmox/notifications/main.yaml` (Semaphore template `proxmox-notifications`). On a rebuilt pve-srv-1 add the Discord target's secrets once in the UI first: [Notifications.md](Notifications.md#proxmox-ve-and-pbs-in-git).
+- **Alerts:** the central Alertmanager runs in `monitoring` on the monitor VM ([6-docker: monitor](6-docker/index.md#monitor--central-monitoring)). Check the healthchecks.io dead man's switch shows *up*, and put the Proxmox and PBS notification targets (ntfy + Discord) back with `ansible-playbook playbooks/proxmox/notifications/main.yaml` (Semaphore template `proxmox-notifications`). On a rebuilt pve-srv-1 add the Discord target's secrets once in the UI first: [Notifications.md](Notifications.md#proxmox-ve-and-pbs-in-git).
 - **Deploys:** from now on a merged PR deploys itself ([Deploy on merge](6-docker/Deploy-On-Merge.md)).
 
 **Verify:** `https://traefik.hughboi.cc` loads with a valid certificate; `docker ps` on dock-prod
@@ -404,9 +375,9 @@ The VM as it runs today (`qm config 1000`, 2026-11-29): Ubuntu 22.04, 2 cores (`
 
 **Why:** the Kubernetes cluster where apps are tried before they move off Docker.
 
-**You need:** Phases 3, 6 and 7 (the mini-PC Proxmox cluster, BIND9, Gitea for Argo CD, the central Alertmanager), the Talos tools and the age key.
+**You need:** Phases 3, 5, 6 and 7 (the mini-PC Proxmox cluster; BIND9, Gitea for Argo CD and the OpenTofu state on Athena; the central Alertmanager on the monitor; Traefik on dock-prod), the Talos tools and the age key.
 
-**Do:** `terraform/talos` (VMs + Talos; Terraform today, OpenTofu after the migration, [README](../terraform/talos/README.md)) →
+**Do:** `opentofu/talos` with `scripts/tofu.sh talos` (VMs + Talos, [README](../opentofu/talos/README.md)) →
 `talos/lab/scripts/bootstrap.sh` (Cilium) → `apps/kubernetes/talos/deploy.sh` (Argo CD) →
 `talos/lab/scripts/verify.sh`. Background in [9-talos](9-talos/index.md). After a loss, use the fast path in
 [13 · Disaster recovery, "The whole cluster is gone"](9-talos/13-Rebuild-DR.md#the-whole-cluster-is-gone-the-host-is-fine):
@@ -423,7 +394,7 @@ Where the data comes from today: since 2026-11-30 the six VMs are backed up whol
 
 **Why:** a Talos cluster spread over three hosts survives losing one of them.
 
-Done: the cluster of Phase 9 is this one. It moved from pve-srv-1 to the mini PCs on 2026-10-25 and has run one control plane VM and one worker VM per mini PC (6 VMs, built from git with `terraform/talos`) since 2026-11-07. There is no second cluster and nothing more to build here. The design notes are in [Roadmap Phase 2](Roadmap.md#phase-2-the-mini-pc-cluster-pve-srv-234); a rebuild is planned for December 2026 (the VM IDs become 351-353 and 361-363).
+Done: the cluster of Phase 9 is this one. It moved from pve-srv-1 to the mini PCs on 2026-10-25 and has run one control plane VM and one worker VM per mini PC (6 VMs, built from git with `opentofu/talos`) since 2026-11-07. There is no second cluster and nothing more to build here. The design notes are in [Roadmap Phase 2](Roadmap.md#phase-2-the-mini-pc-cluster-pve-srv-234); a rebuild is planned for December 2026 (the VM IDs become 351-353 and 361-363).
 
 ---
 
@@ -432,7 +403,7 @@ Done: the cluster of Phase 9 is this one. It moved from pve-srv-1 to the mini PC
 **Why:** a backup you've never restored is only a hope.
 
 **Do:** the drill in [Backup-Recovery.md](Backup-Recovery.md#the-drill): restore one VM from PBS to a
-spare VM ID, one Longhorn volume (from the backups that exist: new ones are paused since 2026-11-30), one restic file. Then read its *known gaps*: no off-site copy, the cluster's own backups paused, no scheduled restore drill.
+spare VM ID, one Longhorn volume, one restic file. Then read its *known gaps*: no off-site copy, and the weekly automatic drill only restores and boots Athena.
 
 **Verify:** each restore boots or opens, and the temporary copies are deleted.
 

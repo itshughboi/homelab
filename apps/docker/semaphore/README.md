@@ -3,7 +3,9 @@
 **URL:** https://semaphore.hughboi.cc
 **Docs:** https://docs.semaphoreui.com/
 
-Web UI for running Ansible playbooks. Used to trigger automation tasks across the homelab without SSH-ing into machines manually — backups, updates, provisioning, maintenance, and the Docker deploys on merge (`sops-deploy`). Semaphore itself holds no schedules: scheduled jobs are started by `.gitea/workflows/scheduled.yaml`, which calls the templates in `ansible/semaphore/templates.json`. Sign-in is Pocket ID.
+Web UI for running Ansible playbooks. Used to trigger automation tasks across the homelab without SSH-ing into machines manually — backups, updates, provisioning, maintenance, and the Docker deploys on merge (`sops-deploy`). Semaphore itself holds no schedules: scheduled jobs are started by the scheduled-jobs timers on Athena (`ansible/semaphore/scheduled-jobs.tsv`), which call the templates in `ansible/semaphore/templates.json`. Sign-in is Pocket ID.
+
+By hand (first run, a fresh install): [MANUAL.md](MANUAL.md).
 
 ## Stack
 
@@ -47,40 +49,6 @@ Gitea. See [6-docker/index.md](../../../docs/6-docker/index.md) for the full exp
 | `COMPOSE_UID` / `COMPOSE_GID` | Run as this user — **must be `1001:0`**, not the usual `1000:1000` Docker convention. The `semaphoreui/semaphore` image's built-in user is UID 1001 (`/etc/passwd` inside the image), and `/tmp/semaphore` is created at image-build time owned by that UID. Running as `1000:1000` gets a valid-but-wrong user that can't write there — `mkdir /tmp/semaphore/project_1: permission denied` at task-run time, not at container start. Named `COMPOSE_UID`, not `UID` — `UID` is a bash readonly built-in that `sops-run.sh` can't override to a value other than your real host UID (see `scripts/sops-run.sh`'s comments), so a service needing a *different* UID needs its own variable name. |
 
 ---
-
-## Installation
-1. On Athena, from the repo root: `git pull`, then `scripts/sops-run.sh semaphore up -d`. This stack is never deployed on merge, because Semaphore would restart under its own deploy task (`apps/docker/deploy-targets.txt`).
-2. Create user // probably need to do it from the container
-```
-semaphore user add --admin --login hughboi --name hughboi --email info@hughboi.cc --passwo
-rd CHANGEME
-```
-
-3. Add templates. Today the templates are a file in git, `ansible/semaphore/templates.json`: `scripts/semaphore-templates.sh --apply` creates and updates them. The list below is the original plan.
-    - Update
-        - apt upgrade & restart
-    - Maintenance
-        - Check diskspace and send notification if running low
-        - Provision VM's
-    - Installation
-        - Install docker
-        - apt update
-    - Configuration
-        - ssh-copy
-    - Deployment
-4. Do the following
-- Define an inventory (list of IP -> Hosts)
-- Secure Authentication
-- Create Playbooks
-- Git
-
-5. Add SSH Key in keystore
-6. Create Inventory and use DNS or IP
-7. Create repository
-- Point this to my Git Repository
-- Access Key is only used if I ned to do ssh rather than HTTPS or if it's private repo
-8. Add environment
-- For now just put in {}
 
 ## Backups
 

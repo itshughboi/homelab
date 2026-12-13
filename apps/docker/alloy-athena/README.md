@@ -4,9 +4,9 @@ Athena's two monitoring agents: Alloy ships the container logs, cAdvisor (added 
 
 ## Alloy
 
-Collects Athena's container logs and pushes them to Loki on dock-prod
-(`https://loki.hughboi.cc`). It replaced the Docker Loki plugin (audit S-03,
-`docs/Audit-2026-11.md`); bind9, gitea and semaphore were converted on 2026-11-27.
+Collects Athena's container logs and pushes them to Loki on the monitor VM
+(`http://10.10.10.12:3100`, straight there since 2026-12-07; before that through Traefik at `https://loki.hughboi.cc`). It replaced the Docker Loki plugin (audit S-03,
+`docs/audits/Audit-2026-11.md`); bind9, gitea and semaphore were converted on 2026-11-27.
 
 - **What it reads:** `/var/lib/docker/containers/*/*-json.log`, read-only. No Docker socket.
 - **What it ships:** only containers whose compose file uses the `json-file` driver with `tag`
@@ -15,10 +15,10 @@ Collects Athena's container logs and pushes them to Loki on dock-prod
 - **Deploy:** on merge, through Semaphore `sops-deploy` (`apps/docker/deploy-targets.txt`, no secrets).
 - **Check:** Grafana → Explore → Loki → `{host="athena", job="docker"}`. Alloy's own log is the
   first stream to arrive (`container_name="alloy"`).
-- **DNS:** the container asks BIND9 on this host from its Docker address (172.x). BIND9 must allow that (`acl "athena-docker"` in `apps/docker/bind9/named.conf.options`); until 2026-11-27 it did not, and every batch was dropped with `lookup loki.hughboi.cc ... server misbehaving`.
-- **Watched:** Prometheus on dock-prod scrapes this Alloy on `10.10.10.8:12345` and alerts when it is down (`LogShipperDown`) or dropping logs (`LogsDropped`), `apps/docker/promgraftail/prometheus/rules/logs.yaml`.
-- **Allowed in:** `loki.hughboi.cc` only admits 10.10.10.8 and the Talos nodes (allow list on the route in `apps/docker/promgraftail/compose.yaml`). If Athena's address changes, logs are refused with 403.
-- **BIND** must keep `container_name="bind9"` (7-day retention rule in `promgraftail/loki/config.yaml`).
+- **DNS:** not needed for Loki any more (it pushes to an address). The container still asks BIND9 on this host from its Docker address (172.x), which BIND9 allows (`acl "athena-docker"` in `apps/docker/bind9/named.conf.options`); until 2026-11-27 it did not, and every batch was dropped with `lookup loki.hughboi.cc ... server misbehaving`.
+- **Watched:** the central Prometheus (monitor VM) scrapes this Alloy on `10.10.10.8:12345` and alerts when it is down (`LogShipperDown`) or dropping logs (`LogsDropped`), `apps/docker/monitoring/prometheus/rules/logs.yaml`.
+- **Reaches Loki:** on 10.10.10.12:3100, Management VLAN to Management VLAN. Loki has no login yet (#241).
+- **BIND** must keep `container_name="bind9"` (7-day retention rule in `monitoring/loki/config.yaml`).
 - **Before committing a config change:** `alloy fmt config.alloy` (a syntax error stops all
   shipping from this host).
 
@@ -28,10 +28,10 @@ and basic auth (password as a SOPS-encrypted Docker secret); the deploy mode the
 
 ## cAdvisor
 
-Per-container CPU, memory, network and disk for the Grafana dashboard **Docker → Docker containers** (pick host `athena`) and the container alerts (`apps/docker/promgraftail/prometheus/rules/containers.yaml`: killed for memory, restart loop, near its memory limit).
+Per-container CPU, memory, network and disk for the Grafana dashboard **Docker → Docker containers** (pick host `athena`) and the container alerts (`apps/docker/monitoring/prometheus/rules/containers.yaml`: killed for memory, restart loop, near its memory limit).
 
-- **Same as dock-prod:** image, version and flags are a copy of the `cadvisor` service in `apps/docker/promgraftail/compose.yaml`. Change both together.
-- **Scraped:** Prometheus on dock-prod, job `cadvisor`, target `10.10.10.8:18080`, label `host="athena"`. The port is published on the Management address only.
+- **Same as dock-prod and monitor:** image, version and flags are a copy of the `cadvisor` service in `apps/docker/alloy-dock-prod/compose.yaml` and `apps/docker/monitoring/compose.yaml`. Change them together.
+- **Scraped:** the central Prometheus (monitor VM), job `cadvisor`, target `10.10.10.8:18080`, label `host="athena"`. The port is published on the Management address only.
 - **Privileged, read-only:** it needs to see every container's cgroup, so it runs privileged with the host mounted read-only. It reads nothing from the network except the scrape.
 - **Check:** `up{job="cadvisor", host="athena"}` is 1; `count(container_last_seen{job="cadvisor", host="athena", name!=""})` is the number of containers on Athena.
 - **Its own cost** shows on the dashboard as container `cadvisor` (memory limit 256M).

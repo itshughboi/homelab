@@ -1,7 +1,7 @@
 ---
 # Prometheus node exporter on the Proxmox hosts (Debian package), so the central Prometheus on
 # dock-prod watches the hypervisors themselves: disk, memory, failed systemd units, clock (rules in
-# apps/docker/promgraftail/prometheus/rules/hosts.yaml). Added 2026-10-22: pve-srv-1 had none, while
+# apps/docker/monitoring/prometheus/rules/hosts.yaml). Added 2026-10-22: pve-srv-1 had none, while
 # running at ~98 % RAM. VM- and storage-level metrics come from pve-exporter (dock-prod).
 # Also installs lm-sensors and checks temperatures are exported (2026-11-07: pve-srv-3 overheated).
 #

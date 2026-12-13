@@ -13,7 +13,7 @@ maint_ip() { # vmid mac host -> current IPv4 from the qemu guest agent on that n
 }
 
 want=" $* "
-while read -r name role ip mac vmid host; do
+while read -r name role ip mac vmid host _; do
   [[ $# -gt 0 && "$want" != *" $name "* ]] && continue
   cfg="$RENDERED/$name.yaml"
   # Through the control-plane endpoints (the host firewall only lets the cluster reach a worker's

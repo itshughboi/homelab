@@ -22,4 +22,4 @@ scripts/semaphore-run.sh check-ssh-config   # through Semaphore (template `check
 
 ## Schedule
 
-Monthly, on the 1st (`.gitea/workflows/scheduled.yaml` starts the Semaphore template `check-ssh-config`). The settings it checks are put in place by `ubuntu/ssh-baseline`, which is re-applied weekly (the old hardening playbook is retired).
+Monthly, on the 1st (the scheduled-jobs timers on Athena start the Semaphore template `check-ssh-config`). The settings it checks are put in place by `ubuntu/ssh-baseline`, which is re-applied weekly (the old hardening playbook is retired).

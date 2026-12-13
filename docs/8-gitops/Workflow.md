@@ -86,7 +86,7 @@ out), so a one-playbook PR doesn't wait for 60 playbooks:
 | One playbook (`ansible/playbooks/<area>/<name>/`) | Syntax check + ansible-lint of **that playbook** |
 | `ansible/inventories/`, `group_vars`, `ansible.cfg`, `requirements.yaml`, `ansible/files/` | Every playbook (shared by all of them) |
 | One Talos app (`apps/kubernetes/talos/apps/<app>/`) | kustomize build + kubeconform of **that app** |
-| `platform/`, or the dashboards / Alertmanager config in `apps/docker/promgraftail/` | The platform build (it reads those files) |
+| `platform/`, or the dashboards / Alertmanager config in `apps/docker/monitoring/` | The platform build (it reads those files) |
 | `apps/kubernetes/talos/components/` | Every app (they all include it) |
 | Only `*.md` or `_sunset/` | The job is skipped |
 | `.gitea/workflows/ci.yaml` itself | Everything |
@@ -94,8 +94,7 @@ out), so a one-playbook PR doesn't wait for 60 playbooks:
 Every **Sunday 03:23** a scheduled run checks the whole repo, which catches what the scoping can't
 (a new lint rule, a shared file that broke a playbook nobody touched). It never deploys.
 
-**All checks passed** (`ci-ok`) is the one status `main` requires: it's red if any job failed,
-and skipped jobs count as fine. The Docker deploy (`deploy-docker`) runs after it, on merges only.
+**All checks passed** (`ci-ok`) is the one status `main` requires: it's red if any job failed, and skipped jobs count as fine. After a merge, merge-watch on Athena waits for it to be green and then deploys (`ansible/playbooks/ubuntu/merge-watch`).
 
 ---
 

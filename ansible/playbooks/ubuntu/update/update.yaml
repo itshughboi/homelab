@@ -1,7 +1,31 @@
 ---
-- hosts: all
+# apt dist-upgrade on the Ubuntu VMs, one host at a time, with a reboot when the upgrade asks for one.
+#
+#   cd ansible && ansible-playbook playbooks/ubuntu/update/update.yaml -l runner
+#   Semaphore: template ubuntu-update, which asks for the hosts
+#
+# It refuses a run with no limit: everything at once would reboot Athena (DNS, Gitea, Semaphore),
+# dock-prod and the Tailscale gateway together. The Proxmox hosts and PBS are never touched here
+# (proxmox/repos patches those, with its own checks). Athena reboots only with -e allow_athena_reboot=true,
+# and never from Semaphore, which runs on it: do Athena from the Mac.
+- name: The run names its hosts
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: A limit is set (-l HOST, or the hosts field in Semaphore)  # noqa: run-once[task]
+      ansible.builtin.assert:
+        that: (ansible_limit | default('')) | length > 0
+        fail_msg: "name the hosts: -l runner (or several, comma-separated). Without a limit this would upgrade and reboot every Ubuntu VM."
+      run_once: true
+
+- name: Upgrade the Ubuntu VMs, one at a time
+  hosts: all:!proxmox:!backup_servers
   gather_facts: true
   become: true
+  serial: 1
+  any_errors_fatal: true
+  vars:
+    allow_athena_reboot: false
 
   tasks:
     - name: Update apt repository cache
@@ -25,6 +49,11 @@
         get_checksum: false
       register: reboot_required_file
 
+    - name: Athena needs a reboot and was not allowed one
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} needs a reboot. Run this from the Mac with -e allow_athena_reboot=true (not from Semaphore, which runs on it)."
+      when: reboot_required_file.stat.exists and inventory_hostname in groups['mgmt'] and not (allow_athena_reboot | bool)
+
     - name: Reboot the server if necessary
       ansible.builtin.reboot:
         msg: "Reboot initiated by Ansible for kernel/security updates"
@@ -33,4 +62,4 @@
         reboot_timeout: 300
         connect_timeout: 10
         test_command: uptime
-      when: reboot_required_file.stat.exists
+      when: reboot_required_file.stat.exists and (inventory_hostname not in groups['mgmt'] or (allow_athena_reboot | bool))

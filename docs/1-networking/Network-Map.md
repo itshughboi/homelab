@@ -32,7 +32,7 @@ the map.
 │  106 pbs      (10, 40)      10.10.10.6      1500/9000 Proxmox Backup Server                    │
 │  108 athena   (10)          10.10.10.8      1500      BIND9 DNS, Gitea, Ansible, bind-exporter │
 │  110 dock-prod(10, 10 tag)  10.10.10.10     1500      Docker production: Traefik, AdGuard, apps│
-│  1000 tailscale-gw (80)     10.10.80.x      ⚠ rtl8139 Tailscale subnet router                  │
+│  1000 tailscale-gw (80)     10.10.80.10     virtio    Tailscale subnet router                  │
 │  801–805 talos-*  (10)      .51–.53, .61–.62 9000     Kubernetes (below)                       │
 └─────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -76,7 +76,7 @@ the network (WiFi clients, the Synology, the internet, the other Proxmox hosts) 
 | Flow | Path | Speed limit |
 |---|---|---|
 | Longhorn replication (w1 ↔ w2) | Between mini PCs through the Flex Mini (VLAN 30) | **1 GbE** |
-| Longhorn backups → TrueNAS NFS `10.10.40.5` (paused since 2026-11-30) | Needs a VLAN 40 card on the Talos nodes (#176) | not measured |
+| Longhorn backups → TrueNAS NFS `10.10.40.5` | Each node's second card `net1` on VLAN 40 (since 2026-12-08); only Longhorn's pods may use it | not measured |
 | TrueNAS / PBS ↔ Synology (VLAN 40, MTU 9000) | Out through enp42s0 → Flex Mini → UXG port 1 | **1 GbE** |
 | Clients ↔ TrueNAS shares, Jellyfin/Immich media | Out through the uplink | **1 GbE**, and the client's own link |
 
@@ -94,8 +94,9 @@ the network (WiFi clients, the Synology, the internet, the other Proxmox hosts) 
 | .8 | athena | BIND9 (ns1), Gitea `:3000`, Semaphore |
 | .9 | ns2 | Reserved: second BIND on the Le Potato (`.9` was the old, dead BIND address, so anything still pointing there works again) |
 | .10 | dock-prod | Docker production, AdGuard, UniFi controller `:8443`, monitoring |
-| .11 | runner | Gitea Actions runner VM on pve-srv-1 (ID 111), built by `terraform/vms` |
-| .12 | monitor | The monitoring VM (ID 112, `terraform/vms`): Prometheus, Alertmanager, Grafana, Loki, moved off dock-prod. On pve-srv-1 first, moved to a box of its own later, keeping the address |
+| .11 | runner | Gitea Actions runner VM on pve-srv-1 (ID 111), built by `opentofu/vms` |
+| .12 | monitor | The monitoring VM (ID 112, `opentofu/vms`): Prometheus, Alertmanager, Grafana, Loki, moved off dock-prod. On pve-srv-1 first, moved to a box of its own later, keeping the address |
+| .13 | unifi | The UniFi controller VM (ID 113, `opentofu/vms`): UniFi OS Server, UI `:11443`, device inform `:8080`. Being set up; the controller in use is still the one on dock-prod |
 | .15 | synology | Synology (until it moves off-site) |
 | .100–.200 | | DHCP pool |
 | .201–.253 | | Test and throwaway VMs (fixed, above the pool): pbs-test `.206` (VM 206) |
@@ -130,7 +131,7 @@ Other networks (OOB 20, Talos 30, Storage 40, IoT 50, Home 60, Guest 70, Tailsca
 |---|---|---|---|
 | 1 | **Server on a 1 GbE switch port** (Flex Mini), NIC is 2.5 GbE | Everything leaving pve-srv-1 shares 1 Gbit/s: media streaming, NAS transfers, Synology sync, backups off-host | Move the cable to **UXG Max port 2** (2.5 GbE, free) with the same trunk profile (native Management, tagged 20/30/40). Long term: a 2.5G/10G switch (USW Pro Max / Aggregation) for all hosts |
 | 2 | **Host CPU and memory over-committed** | Every VM's network stack (virtio/vhost threads) waits for CPU; latency jitter under load | Right-size VMs (dock-prod 8 vCPU/32 GB, TrueNAS 32 GB), park unused apps, bring pve-srv-2…4 back for the cluster |
-| 3 | **Tailscale gateway VM uses an emulated `rtl8139` NIC** | Remote access throughput capped far below the uplink, high CPU | `qm set 1000 --net0 virtio=BC:24:11:A6:AA:B1,bridge=vmbr1,firewall=1,tag=80` + reboot |
+| 3 | ~~Tailscale gateway VM uses an emulated `rtl8139` NIC~~ **fixed 2026-11-29** (virtio) | Remote access throughput was capped far below the uplink | `opentofu/vms/imported.tf` describes it with virtio |
 | 4 | ~~Cilium VXLAN + MTU mismatch~~ **fixed 2026-10-20** | Pod traffic was at half speed with retransmits | Native routing, eBPF masquerade, BBR: 8.7 → 14.1 Gbit/s |
 | 5 | **Servers mix resolvers** (pve-srv-1, Athena: BIND9 + AdGuard + 9.9.9.9; dock-prod: dead `10.10.10.9` + AdGuard) | Intermittent internal-name failures, timeouts on the dead server, lookups bypassing BIND9 | Management DHCP DNS = `10.10.10.8` only; fix dock-prod's netplan (drop .9); static resolver on Proxmox/TrueNAS/PBS |
 | 6 | **Unbound (behind AdGuard) fails ~1 in 3 cold lookups** (found 2026-10-20). It also tries IPv6 root/TLD servers, which dock-prod can't reach, and runs out of its send budget: SERVFAIL. 692 in 24 h, led by the root (`. NS`) itself | Random "can't be reached" on AdGuard networks (WiFi), slower cold lookups, CI downloads failing | Unbound `do-ip6: no` (A/B: 17 → 0 failures, 2× faster); `verbosity: 1` (was a 3.3 GB log). Then AdGuard optimistic caching |

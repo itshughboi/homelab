@@ -1,13 +1,13 @@
 ---
 # Alloy on Athena: collects the container logs of this host (bind9, gitea, semaphore, ...) and
-# pushes them to Loki on dock-prod. It is the only way logs leave this host (the Docker Loki
+# pushes them to Loki on the monitor VM (10.10.10.12). It is the only way logs leave this host (the Docker Loki
 # plugin is retired): if it is down, or BIND9 refuses its lookups, logs are dropped. Config: config.alloy.
-# Also cAdvisor: the per-container numbers of this host for Prometheus on dock-prod. The folder
+# Also cAdvisor: the per-container numbers of this host for the central Prometheus. The folder
 # keeps its name; it is Athena's monitoring agents.
 services:
   alloy:
     container_name: alloy
-    image: grafana/alloy:v1.18.1        # keep in step with apps/docker/promgraftail
+    image: grafana/alloy:v1.18.1        # keep in step with alloy-dock-prod and monitoring
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -29,15 +29,15 @@ services:
       # Read-only log files of json-file containers; the Docker socket is NOT mounted.
       - /var/lib/docker/containers:/var/lib/docker/containers:ro
     ports:
-      # Metrics for Prometheus on dock-prod (job "alloy", alerts LogShipperDown / LogsDropped).
+      # Metrics for the central Prometheus on the monitor VM (job "alloy", alerts LogShipperDown / LogsDropped).
       # Also serves Alloy's read-only status page. Management network only.
       - "10.10.10.8:12345:12345"
     dns:
       - 10.10.10.8   # BIND only (docs/1-networking/DNS-Design.md)
 
   # Per-container CPU, memory, network and disk of this host (dashboard "Docker containers",
-  # alerts in promgraftail/prometheus/rules/containers.yaml). Same image and settings as the one on
-  # dock-prod (apps/docker/promgraftail/compose.yaml): keep the two in step. Privileged and
+  # alerts in monitoring/prometheus/rules/containers.yaml). Same image and settings as the ones in
+  # apps/docker/alloy-dock-prod and apps/docker/monitoring: keep them in step. Privileged and
   # read-only on the host; it takes no input from anything but the scrape.
   cadvisor:
     container_name: cadvisor
@@ -68,7 +68,7 @@ services:
       - /var/lib/docker/:/var/lib/docker:ro
       - /dev/disk/:/dev/disk:ro
     ports:
-      # For Prometheus on dock-prod (job "cadvisor"). Management network only.
+      # For the central Prometheus on the monitor VM (job "cadvisor"). Management network only.
       - "10.10.10.8:18080:8080"
     deploy:
       resources:

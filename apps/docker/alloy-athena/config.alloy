@@ -1,22 +1,23 @@
 /*
- * Grafana Alloy on Athena: ships this host's container logs to Loki on dock-prod.
+ * Grafana Alloy on Athena: ships this host's container logs to Loki on the monitor VM.
  *
- * Same "docker" block as dock-prod's Alloy (apps/docker/promgraftail/alloy/config.alloy), with
+ * Same "docker" block as dock-prod's Alloy (apps/docker/alloy-dock-prod/config.alloy), with
  * host = "athena". A service's logs are picked up when its compose file uses the json-file
  * driver with `tag` and `labels` (the standard per-service block; all of Athena's services do
  * since 2026-11-27, and the Docker Loki plugin is retired).
  *
  * BIND: the stream must carry container_name="bind9" (the tag is the container name), or the
- * 7-day retention rule in promgraftail/loki/config.yaml stops matching. BIND's query log is part
+ * 7-day retention rule in monitoring/loki/config.yaml stops matching. BIND's query log is part
  * of that stream (it logs queries to stdout).
  *
  * Run `alloy fmt config.alloy` before committing: a syntax error stops all log shipping from Athena.
  */
 
-// Through Traefik on dock-prod. Open today; gets basic auth + a tenant when Loki's auth is turned on.
+// Straight to the monitor VM (apps/docker/monitoring): no Traefik, no DNS. Open today; gets
+// basic auth + a tenant when Loki's auth is turned on.
 loki.write "default" {
   endpoint {
-    url = "https://loki.hughboi.cc/loki/api/v1/push"
+    url = "http://10.10.10.12:3100/loki/api/v1/push"
   }
 }
 

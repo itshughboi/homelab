@@ -2,13 +2,13 @@
 
 > **Route: Talos**, live on the mini PCs since 2026-10-25: 6 VMs on pve-srv-2/3/4 (three hosts since 2026-11-07), VLAN 30 (VIP
 > `10.10.30.50`, control planes `.51-.53`, workers `.61-.63`, LoadBalancer pool `.70-.79`), built with
-> **Terraform** ([terraform/talos](../../terraform/talos/README.md)), then `talos/lab/scripts/bootstrap.sh`
+> **OpenTofu** ([opentofu/talos](../../opentofu/talos/README.md)), then `talos/lab/scripts/bootstrap.sh`
 > (Cilium) and `apps/kubernetes/talos/deploy.sh` (Argo CD). Check everything with
 > `talos/lab/scripts/verify.sh`; measure the network with `talos/lab/scripts/net-audit.sh`; size
 > memory requests/limits from real use with `talos/lab/scripts/memory-report.sh 7d` (after a week of
 > normal use: request ≈ typical, limit ≈ 2 × peak).
 >
-> **Chapters 2 to 4 describe the build from code** (Terraform, then the two scripts, then Argo CD). The first lab's build by hand is retired (see [The manual build (retired)](#the-manual-build-retired) below). The old
+> **Chapters 2 to 4 describe the build from code** (OpenTofu, then the two scripts, then Argo CD). The first lab's build by hand is retired (see [The manual build (retired)](#the-manual-build-retired) below). The old
 > lab's config is in `talos/_sunset/lab-pve-srv-1/`. The other route is [Docker](../6-docker/index.md) (k3s was
 > never built: [retired](../_sunset/7-k3s/index.md)); which to use for what:
 > [Deployment routes](../Deployment-Routes.md).
@@ -16,7 +16,7 @@
 This section is the runbook for the Talos Kubernetes cluster: how it is built from code, why each piece is there, how to run it day to day, and how to rebuild it from nothing. It is written for someone who has never built a Kubernetes cluster. Every step is a command you type (or a screen you click through), followed by how to check it worked.
 
 > [!NOTE]
-> The cluster is built from the files in git: Terraform (`terraform/talos`) makes the VMs and installs Talos from `talos/lab/`, `talos/lab/scripts/bootstrap.sh` installs Cilium, and `apps/kubernetes/talos/deploy.sh` installs Argo CD, which applies everything else. Chapters 5 to 11 explain each component and still show the plain Helm and `kubectl` commands behind it, so you can follow what the code does and fix it by hand when something fails.
+> The cluster is built from the files in git: OpenTofu (`opentofu/talos`) makes the VMs and installs Talos from `talos/lab/`, `talos/lab/scripts/bootstrap.sh` installs Cilium, and `apps/kubernetes/talos/deploy.sh` installs Argo CD, which applies everything else. Chapters 5 to 11 explain each component and still show the plain Helm and `kubectl` commands behind it, so you can follow what the code does and fix it by hand when something fails.
 
 ---
 
@@ -37,16 +37,16 @@ This section is the runbook for the Talos Kubernetes cluster: how it is built fr
  │  LoadBalancer IPs 10.10.30.70–79 (Cilium answers ARP for them): Traefik .71                           │
  └───────────────────────────────────────────────────────────────────────────────────────────────────────┘
         DNS: BIND9 on Athena 10.10.10.8 (*.talos.hughboi.cc → 10.10.30.71, written by ExternalDNS)
-        Backups: the six VMs → PBS (Longhorn/etcd → TrueNAS NFS paused since 2026-11-30)   Git: Gitea on Athena (Argo CD reads it)
+        Backups: the six VMs → PBS (Longhorn/etcd → TrueNAS NFS on VLAN 40)   Git: Gitea on Athena (Argo CD reads it)
 ```
 
 | Layer | What runs | Chapter |
 |---|---|---|
-| Hardware / hypervisor | Proxmox VE 9 on the mini PCs `pve-srv-2/3/4`, 6 VMs (built by Terraform, `terraform/talos`) | [2](02-Build-From-Code.md) |
+| Hardware / hypervisor | Proxmox VE 9 on the mini PCs `pve-srv-2/3/4`, 6 VMs (built by OpenTofu, `opentofu/talos`) | [2](02-Build-From-Code.md) |
 | Operating system | Talos Linux v1.14.4 (immutable, no SSH, managed by API) | [2](02-Build-From-Code.md), [4](04-Changing-The-Cluster.md) |
 | Kubernetes | v1.37.0, 3 control planes (etcd quorum) + 3 workers | [2](02-Build-From-Code.md), [4](04-Changing-The-Cluster.md) |
 | Pod network + LoadBalancers | Cilium 1.20.3 (eBPF, kube-proxy replacement, L2 announcements) | [5](05-Networking-Cilium.md) |
-| Storage + backups | Longhorn 1.13 (2 replicas); daily backups to TrueNAS NFS are paused since 2026-11-30 | [6](06-Storage-Longhorn.md) |
+| Storage + backups | Longhorn 1.13 (2 replicas); daily backups to TrueNAS NFS over VLAN 40 | [6](06-Storage-Longhorn.md) |
 | Ingress, TLS, DNS | Traefik, cert-manager (Let's Encrypt via Cloudflare), ExternalDNS → BIND9 | [7](07-Certificates-DNS-Ingress.md) |
 | Secrets | SOPS + age in git, decrypted in-cluster by KSOPS | [8](08-Secrets-SOPS.md) |
 | GitOps | Argo CD: git is the source of truth for everything above | [9](09-GitOps-ArgoCD.md) |
@@ -65,7 +65,7 @@ This section is the runbook for the Talos Kubernetes cluster: how it is built fr
 | # | Chapter | You learn |
 |---|---|---|
 | 1 | [Concepts](01-Concepts.md) | The vocabulary: what every moving part is, in plain words |
-| 2 | [Build from code](02-Build-From-Code.md) | The inputs, what must exist first, `terraform apply` end to end, talosconfig and kubeconfig |
+| 2 | [Build from code](02-Build-From-Code.md) | The inputs, what must exist first, `tofu apply` end to end, talosconfig and kubeconfig |
 | 3 | [Bootstrap GitOps](03-Bootstrap-GitOps.md) | Cilium, the bootstrap secrets, Argo CD and the app of apps, what done looks like |
 | 4 | [Changing the cluster](04-Changing-The-Cluster.md) | Day-2 changes from code: patches, nodes, Talos and Kubernetes versions |
 | 5 | [Networking: Cilium](05-Networking-Cilium.md) | Pod network, LoadBalancer IPs, Hubble |
@@ -83,7 +83,7 @@ This section is the runbook for the Talos Kubernetes cluster: how it is built fr
 
 ### The manual build (retired)
 
-How the cluster was built by hand before Terraform (the first lab: 5 VMs on pve-srv-1, VLAN 10, VM IDs 801-805), retired 2026-12-01 and kept for reference, not maintained: [prerequisites](_sunset/02-Prerequisites.md), [Proxmox VMs](_sunset/03-Proxmox-VMs.md), [Talos install](_sunset/04-Talos-Install.md).
+How the cluster was built by hand before OpenTofu (the first lab: 5 VMs on pve-srv-1, VLAN 10, VM IDs 801-805), retired 2026-12-01 and kept for reference, not maintained: [prerequisites](_sunset/02-Prerequisites.md), [Proxmox VMs](_sunset/03-Proxmox-VMs.md), [Talos install](_sunset/04-Talos-Install.md).
 
 ## Conventions
 
@@ -97,7 +97,7 @@ How the cluster was built by hand before Terraform (the first lab: 5 VMs on pve-
 
 | Path | What |
 |---|---|
-| `terraform/talos/` | Terraform: the six VMs, Talos install and etcd bootstrap |
+| `opentofu/talos/` | OpenTofu: the six VMs, Talos install and etcd bootstrap |
 | `talos/proxmox/` | Image Factory schematic, the older VM creation script |
 | `talos/lab/` | Machine-config patches, node files, Cilium values, encrypted cluster secrets |
 | `talos/stress/` | Cluster-agnostic stress/chaos test |
@@ -115,8 +115,8 @@ How the cluster was built by hand before Terraform (the first lab: 5 VMs on pve-
 | Apps | 16 app folders in `apps/kubernetes/talos/apps/`, none parked in git; the retired ones are in `apps/kubernetes/talos/_sunset/` |
 | GitOps | Argo CD live since 2026-10-21 (auto-sync, KSOPS); Renovate PRs since 2026-10-22 |
 | TLS | The wildcard `*.talos.hughboi.cc` is requested from `letsencrypt-production` and the Cloudflare token is in git (`platform/cloudflare-token-secret.sops.yaml`) |
-| Alerts | Routed by the central Alertmanager on dock-prod (since 2026-10-22): ntfy, Discord, healthchecks.io dead man's switch; the in-cluster Alertmanager is its HA peer since 2026-11-07 |
-| Backups | Longhorn and etcd backups to TrueNAS NFS are paused since 2026-11-30 until the new 40 TB pool exists; the daily PBS backup of the six VMs stands in (`proxmox/backup-jobs.json`, job `talos-nodes`) |
+| Alerts | Routed by the central Alertmanager on the monitor VM (since 2026-10-22): ntfy, Discord, healthchecks.io dead man's switch; the in-cluster Alertmanager is its HA peer since 2026-11-07 |
+| Backups | Longhorn and etcd (age-encrypted) backups to TrueNAS NFS nightly, over each node's VLAN 40 card; the daily PBS backup of the six VMs is a second copy (`proxmox/backup-jobs.json`, job `talos-nodes`) |
 
 > [!NOTE] TODO(owner): git has the Cloudflare token and the production issuer; confirm on the cluster that the served certificate is the Let's Encrypt wildcard (7.1 *Verify*).
 

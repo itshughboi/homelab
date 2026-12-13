@@ -12,8 +12,10 @@
 #      Traefik), then clones main, or points an existing checkout's origin at it.
 #   4. Checks the host can fetch.
 #
-# Runs from the Mac (the Gitea token comes from GITEA_TOKEN, else the one git keeps in the macOS
-# keychain for gitea.hughboi.cc, as scripts/gitea-lib.sh does):
+# A host whose key Gitea already accepts needs no token, so a re-run works from anywhere, Semaphore
+# included. Registering a new host's key (step 2) needs a Gitea token, and that is deliberately not
+# in Semaphore: the first run for a host is from the Mac (the token comes from GITEA_TOKEN, else the
+# one git keeps in the macOS keychain for gitea.hughboi.cc, as scripts/gitea-lib.sh does):
 #   (cd ansible && ansible-playbook playbooks/docker/repo-checkout/main.yaml -l monitor -e ansible_ssh_private_key_file=~/.ssh/homelab-mac_id_ed25519)
 # Normally through playbooks/ubuntu/setup-monitor. Remove a host's key: Gitea -> repo -> Settings ->
 # Deploy Keys.
@@ -51,7 +53,28 @@
         src: "{{ key_path }}.pub"
       register: pub
 
-    - name: The Gitea token (controller)
+    # Asked with the key itself: if Gitea lets it read the repo, it is registered, and the token
+    # steps below are skipped.
+    - name: Does Gitea already accept this key
+      ansible.builtin.command:
+        argv:
+          - runuser
+          - -u
+          - "{{ repo_user }}"
+          - --
+          - env
+          - "GIT_SSH_COMMAND=ssh -i {{ key_path }} -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new"
+          - git
+          - ls-remote
+          - --heads
+          - "ssh://git@10.10.10.8:222/{{ gitea_repo }}.git"
+          - main
+      register: key_known
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: The Gitea token (controller; only for a key Gitea does not know yet)
       ansible.builtin.shell: |
         if [ -n "${GITEA_TOKEN:-}" ]; then printf '%s' "$GITEA_TOKEN"
         else printf 'protocol=https\nhost=gitea.hughboi.cc\n\n' | git credential-osxkeychain get 2>/dev/null | sed -n 's/^password=//p'; fi
@@ -61,7 +84,15 @@
       changed_when: false
       check_mode: false
       no_log: true
-      failed_when: token.stdout | length == 0
+      failed_when: false
+      when: key_known.rc != 0
+
+    - name: A new key needs the token
+      ansible.builtin.assert:
+        that: (token.stdout | default('')) | length > 0
+        fail_msg: "Gitea does not accept this host's deploy key yet, and registering it needs a Gitea token, which is not available here. Run this playbook once from the Mac for this host (see the top of ansible/playbooks/docker/repo-checkout/main.yaml)."
+        quiet: true
+      when: key_known.rc != 0
 
     - name: The repo's deploy keys
       ansible.builtin.uri:
@@ -74,11 +105,13 @@
       register: keys
       check_mode: false
       no_log: true
+      when: key_known.rc != 0
 
     - name: Key type and body, for comparing
       ansible.builtin.set_fact:
         pub_key: "{{ (pub.content | b64decode).split()[:2] | join(' ') }}"
         known_keys: "{{ keys.json | map(attribute='key') | join(' | ') }}"
+      when: key_known.rc != 0
 
     - name: Add it as a read-only deploy key
       ansible.builtin.uri:
@@ -96,7 +129,7 @@
       become: false
       changed_when: true
       no_log: true
-      when: pub_key not in known_keys   # type and body; Gitea may store the key without its comment
+      when: key_known.rc != 0 and pub_key not in known_keys   # type and body; Gitea may store the key without its comment
 
     - name: SSH entry for Gitea (by IP, the deploy key only)
       ansible.builtin.blockinfile:

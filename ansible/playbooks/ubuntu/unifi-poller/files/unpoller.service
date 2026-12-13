@@ -1,0 +1,31 @@
+# unpoller on the unifi VM (ansible/playbooks/ubuntu/unifi-poller). Managed by Ansible.
+[Unit]
+Description=unpoller: UniFi numbers as Prometheus metrics
+Wants=network-online.target
+After=network-online.target uosserver.service
+
+[Service]
+Type=simple
+User=unpoller
+Group=unpoller
+ExecStart=/usr/local/bin/unpoller -c /etc/unpoller/up.conf
+Restart=always
+RestartSec=15
+# It needs the network, its config and nothing else.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target
