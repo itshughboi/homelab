@@ -30,9 +30,15 @@
       check_mode: false
       no_log: true
 
+    - name: Where Athena's own checkout fetches from (Gitea over SSH, its read-only deploy key)
+      ansible.builtin.command: git -C /home/hughboi/homelab remote get-url origin
+      register: repo_origin
+      changed_when: false
+      check_mode: false
+
     - name: The main branch from Gitea, in the build folder
       ansible.builtin.git:
-        repo: http://10.10.10.8:3000/hughboi/homelab.git
+        repo: "{{ repo_origin.stdout | trim }}"
         dest: "{{ src_dir }}"
         version: main
         depth: 1

@@ -6,7 +6,7 @@
 #   - dock-prod's Alloy (apps/docker/alloy-dock-prod) pushes dock-prod's logs to Loki and the
 #     metrics of dock-prod's containers to Prometheus (remote write), so nothing on dock-prod has
 #     to publish a port for them.
-#   - Athena's Alloy pushes its logs to Loki at 10.10.10.12:3100.
+#   - Athena's Alloy pushes its logs to Loki at 10.10.10.12:3101 (mutual TLS, loki-gate).
 #   - Traefik on dock-prod routes grafana / alertmanager / loki / metrics.hughboi.cc here
 #     (apps/docker/traefik/data/config.yaml), with the same allow lists as before.
 # Data: /home/hughboi/data/<component> on the VM's data disk (ansible/inventories/host_vars/monitor.yaml).
@@ -109,9 +109,8 @@ services:
   # The front door of Loki, Prometheus and Alertmanager (audit S-03, #241; named when it was only
   # Loki's). None of them has a login of its own. For Loki: the gate asks every sender
   # for a certificate from the lab CA (mutual TLS on 3101; ansible/playbooks/ubuntu/lab-tls gives each
-  # host its own). The old plain port 3100 stays open while senders move, then LOKI_PLAIN=off closes
-  # it (loki-gate/dynamic.yaml). This stack's own Grafana, Alloy and Prometheus still use loki:3100
-  # on the stack's network.
+  # host its own). There is no plain port: 3100, 9090 and 9093 closed on 2026-12-18 (#798, H5). This
+  # stack's own Grafana, Alloy and Prometheus use loki:3100 on the stack's network.
   loki-gate:
     container_name: loki-gate
     image: traefik:v3.6.6   # keep in step with apps/docker/edge
@@ -119,20 +118,13 @@ services:
     logging: *logging
     security_opt:
       - no-new-privileges:true
-    environment:
-      - LOKI_PLAIN=on
-      - METRICS_PLAIN=on   # plain 9090 / 9093: off once the access log shows nobody on them
     command:
-      - --entrypoints.loki.address=:3100
       - --entrypoints.loki-tls.address=:3101
       # Prometheus (UI, API, remote write) and Alertmanager's API, the same way (loki-gate/dynamic.yaml)
-      - --entrypoints.prom.address=:9090
       - --entrypoints.prom-tls.address=:9091
-      - --entrypoints.am.address=:9093
       - --entrypoints.am-tls.address=:9095
       - --entrypoints.prom-tls.transport.respondingTimeouts.readTimeout=300s
       # Large pushes and long Grafana queries: no short read limit
-      - --entrypoints.loki.transport.respondingTimeouts.readTimeout=300s
       - --entrypoints.loki-tls.transport.respondingTimeouts.readTimeout=300s
       - --providers.file.filename=/etc/traefik/dynamic.yaml
       - --accesslog=true
@@ -144,13 +136,9 @@ services:
       - ./loki-gate/dynamic.yaml:/etc/traefik/dynamic.yaml:ro
       - /etc/lab-tls:/etc/lab-tls:ro   # the lab CA, the gate's certificate (lab-tls playbook)
     ports:
-      - "10.10.10.12:3100:3100"
       - "10.10.10.12:3101:3101"
-      - "10.10.10.12:9090:9090"
       - "10.10.10.12:9091:9091"
-      - "10.10.10.12:9093:9093"
       - "10.10.10.12:9095:9095"
-    # Recreated after the services whose ports it takes over (they give 9090 / 9093 up first)
     depends_on:
       - loki
       - prometheus
@@ -175,7 +163,7 @@ services:
     command:
       - --config.file=/etc/prometheus/prometheus.yaml
       - --web.enable-remote-write-receiver
-      - --web.external-url=http://10.10.10.12:9090
+      - --web.external-url=https://prometheus.hughboi.cc
       - --storage.tsdb.retention.time=30d
       - --storage.tsdb.retention.size=40GB
     volumes:
@@ -184,7 +172,7 @@ services:
       - ./prometheus/uptime-targets.yaml:/etc/prometheus/uptime-targets.yaml:ro
       # Runs as nobody (65534): the data dir must be owned by it.
       - /home/hughboi/data/prometheus:/prometheus
-    # Not published: loki-gate publishes 9091 (mutual TLS, lab CA) and, while clients move, plain 9090.
+    # Not published: loki-gate publishes 9091 (mutual TLS, lab CA).
     deploy:
       resources:
         limits:
@@ -223,8 +211,7 @@ services:
       # Silences + notification log. Runs as nobody (65534): the data dir must be owned by it.
       - /home/hughboi/data/alertmanager:/alertmanager
     ports:
-      # 9093 (the API) is not published: loki-gate publishes 9095 (mutual TLS, lab CA) and, while clients
-      # move, plain 9093.
+      # 9093 (the API) is not published: loki-gate publishes 9095 (mutual TLS, lab CA).
       - "10.10.10.12:9094:9094/tcp"   # gossip with the Talos Alertmanager
       - "10.10.10.12:9094:9094/udp"
     deploy:

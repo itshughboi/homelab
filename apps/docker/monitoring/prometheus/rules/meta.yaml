@@ -14,7 +14,7 @@ groups:
         annotations:
           runbook_url: https://docs.hughboi.cc/runbooks/alerts/#prometheusruleevaluationfailing
           summary: 'Prometheus: rule group {{ $labels.rule_group }} fails to evaluate'
-          description: 'Alerts in that group may not fire. The error: http://10.10.10.12:9090/rules (or Grafana → Alerting).'
+          description: 'Alerts in that group may not fire. The error: https://prometheus.hughboi.cc/rules (or Grafana → Alerting).'
       - alert: PrometheusConfigReloadFailed
         expr: prometheus_config_last_reload_successful{job="prometheus"} == 0
         for: 10m
@@ -54,7 +54,7 @@ groups:
         annotations:
           runbook_url: https://docs.hughboi.cc/runbooks/alerts/#scrapetargetdown
           summary: '{{ $labels.job }} ({{ $labels.instance }}) cannot be scraped'
-          description: 'Prometheus gets nothing from this target: it is down, unreachable, or its scrape is rejected (see ScrapeOverSampleLimit). http://10.10.10.12:9090/targets shows the error.'
+          description: 'Prometheus gets nothing from this target: it is down, unreachable, or its scrape is rejected (see ScrapeOverSampleLimit). https://prometheus.hughboi.cc/targets shows the error.'
       - alert: ScrapeOverSampleLimit
         expr: increase(prometheus_target_scrapes_exceeded_sample_limit_total[15m]) > 0
         for: 10m
@@ -63,7 +63,7 @@ groups:
         annotations:
           runbook_url: https://docs.hughboi.cc/runbooks/alerts/#scrapeoversamplelimit
           summary: 'A scrape target serves more series than its sample_limit allows'
-          description: 'Prometheus throws such a scrape away whole, so the target looks down. http://10.10.10.12:9090/targets names it; raise sample_limit for that job in prometheus.yaml or drop what is not needed.'
+          description: 'Prometheus throws such a scrape away whole, so the target looks down. https://prometheus.hughboi.cc/targets names it; raise sample_limit for that job in prometheus.yaml or drop what is not needed.'
       - alert: MonitoringComponentDown
         expr: up{job=~"alertmanager|loki|blackbox"} == 0
         for: 5m

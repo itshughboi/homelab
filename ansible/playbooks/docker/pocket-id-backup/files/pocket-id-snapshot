@@ -3,14 +3,20 @@
 # ansible/playbooks/docker/pocket-id-backup.
 # 1. SQLite online backup of pocket-id.db (consistent while Pocket ID keeps running; includes
 #    whatever is still in the WAL), then PRAGMA integrity_check on the copy
-# 2. + uploads/ (logos, profile pictures) -> pocket-id-<UTC time>.tar.gz
-# 3. rsync to Athena with a key that can only write into /home/hughboi/backups/pocket-id (rrsync)
-# 4. report through backup-report (metrics + urgent ntfy to /pocket-id on failure; critical alert,
+# 2. + uploads/ (logos, profile pictures) -> pocket-id-<UTC time>.tar.gz.age, encrypted here (#798, H6)
+#    for this VM's backup key (the one Vaultwarden's backups use; also in the vault and on paper) and
+#    the Mac's. Athena holds neither: a copy of its disk opens no snapshot. + .sha256
+# 3. test-restore: decrypt it again, integrity_check, count users and OIDC clients
+# 4. rsync to Athena with a key that can only write into /home/hughboi/backups/pocket-id (rrsync)
+# 5. report through backup-report (metrics + urgent ntfy to /pocket-id on failure; critical alert,
 #    repeated every 6 h, if it fails or goes stale for an hour). Optional healthchecks.io ping too.
 # The ENCRYPTION_KEY that the database needs lives in git (apps/docker/pocket-id/.env.sops).
 set -euo pipefail
 SRC=/home/hughboi/data/pocket_id/data
 KEY=$HOME/.ssh/pocket-id-backup   # runs as hughboi (owns the data); see the .service
+AGE_KEY=$HOME/.config/age/keys.txt   # private half of the first recipient, for the test-restore
+RECIPIENTS=(age15zjkhtmytnx5l6fhhpte6gg5ha9ede28tgwcd2ewxtwth9l5090sve0rv6   # the auth VM's backup key
+  age1zafqjaffl4h5ed5g3zkta68fng6uxd6uvh8ve6ra5tyftms3u4gsjk7sj3)            # the Mac's
 ATHENA=hughboi@10.10.10.8
 PING_FILE=/etc/pocket-id-snapshot.ping
 
@@ -22,6 +28,7 @@ stamp=$(date -u +%Y%m%dT%H%MZ)
 name=pocket-id-$stamp
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+umask 077
 mkdir "$work/$name"
 
 python3 - "$SRC/pocket-id.db" "$work/$name/pocket-id.db" <<'PY'
@@ -37,8 +44,26 @@ if ok != "ok" or users < 1:
 print(f"snapshot ok: {users} user(s)")
 PY
 cp -a "$SRC/uploads" "$work/$name/" 2>/dev/null || true
+enc=$name.tar.gz.age
 tar -C "$work" -czf "$work/$name.tar.gz" "$name"
-rsync -t -e "ssh -i $KEY -o BatchMode=yes -o IdentitiesOnly=yes" "$work/$name.tar.gz" "$ATHENA:/"
-echo "shipped $name.tar.gz ($(stat -c %s "$work/$name.tar.gz") bytes) to Athena"
+age "${RECIPIENTS[@]/#/-r=}" -o "$work/$enc" "$work/$name.tar.gz"
+(cd "$work" && sha256sum "$enc" > "$enc.sha256")
+
+mkdir "$work/restore"
+age -d -i "$AGE_KEY" "$work/$enc" | tar -C "$work/restore" -xzf -
+python3 - "$work/restore/$name/pocket-id.db" <<'PY'
+import sqlite3, sys
+db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+ok = db.execute("PRAGMA integrity_check").fetchone()[0]
+users = db.execute("SELECT count(*) FROM users").fetchone()[0]
+clients = db.execute("SELECT count(*) FROM oidc_clients").fetchone()[0]
+if ok != "ok" or users < 1:
+    sys.exit(f"restore test failed: integrity={ok} users={users}")
+print(f"restore test ok: {users} user(s), {clients} OIDC client(s)")
+PY
+
+# the checksum last: Athena's check wants both
+rsync -t -e "ssh -i $KEY -o BatchMode=yes -o IdentitiesOnly=yes" "$work/$enc" "$work/$enc.sha256" "$ATHENA:/"
+echo "shipped $enc ($(stat -c %s "$work/$enc") bytes, encrypted) to Athena"
 ping_hc ""
 backup-report pocket-id ok "$MAX_AGE" >/dev/null

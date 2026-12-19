@@ -1,6 +1,9 @@
 ---
 # dock-prod (opentofu/vms, VM 110): the Docker apps.
 
+# This repo, checked out at ~hughboi/homelab with a read-only deploy key (playbooks/docker/repo-checkout).
+repo_checkout_managed: true
+
 # Who may reach the ports dock-prod's containers publish: everything else is dropped
 # (playbooks/docker/published-ports-firewall; Audit-2026-12 S-40, T4). Traefik is the front door for
 # the apps still here, so 80 and 443 are open to every address that can route to it (the firewall

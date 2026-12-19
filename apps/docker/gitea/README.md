@@ -27,6 +27,18 @@ Host gitea.hughboi.cc
 - This also adds this to the ~/.ssh/config file on your client (dock-prod e.g.)
 
 
+## Who can sign up and see what
+
+Set in `compose.yaml` as `GITEA__...` variables (the image writes them into `app.ini` at every start, so git wins over the file): no sign-up (local or OpenID), new repos private. Nothing can be read without a login (`REQUIRE_SIGNIN_VIEW`), and the repos are private (security scan 2026-12-18, #798). Who reads with what:
+
+| Reader | Login |
+|---|---|
+| The Docker hosts' checkouts, merge-watch's clone, the image builds on Athena | a read-only SSH deploy key per host (`ansible/playbooks/docker/repo-checkout`) |
+| merge-watch, CI results | a token that can only read (`scripts/gitea-read-token.sh`) |
+| The CI runner and setbook, image pulls | a token each that can only pull images (`scripts/gitea-registry-logins.sh`) |
+| Argo CD | its token (`apps/kubernetes/talos/bootstrap/homelab-repo.sops.yaml`) |
+| CI jobs, Renovate | the job's own token; `RENOVATE_TOKEN` |
+
 ## OIDC
 
 Sign-in is Pocket ID (`docs/5-security/Controls.md`). The setup is in Gitea's own settings (Site Administration → Authentication Sources), not in this folder.

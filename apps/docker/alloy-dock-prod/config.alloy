@@ -3,12 +3,12 @@
  * monitor VM (10.10.10.12, apps/docker/monitoring). Push only: nothing on dock-prod publishes
  * a port for Prometheus or Loki.
  *
- * Logs -> Loki (10.10.10.12:3100):
+ * Logs -> Loki (10.10.10.12:3101, mutual TLS):
  *   - dock-prod host /var/log/*log
  *   - docker container logs (json-file, the "docker" block below)
  *   - UniFi gateway syslog on :1515 (published as 1542)
  *
- * Metrics -> Prometheus (10.10.10.12:9090, remote write): the exporters that live on this host's
+ * Metrics -> Prometheus (10.10.10.12:9091, mutual TLS, remote write): the exporters that live on this host's
  * Docker networks (Traefik, the Intel GPU and Jellyfin exporters,
  * cAdvisor) and Alloy's own metrics. Same job names, labels and sample limits as when the
  * Prometheus scraped them itself on dock-prod, so the dashboards and alert rules are unchanged.

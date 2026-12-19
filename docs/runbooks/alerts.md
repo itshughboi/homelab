@@ -23,7 +23,7 @@ Where each goes (`apps/docker/monitoring/alertmanager/alertmanager.yaml`): `Watc
 | `apps/docker/monitoring/prometheus/rules/uptime.yaml` | [EndpointDown](#endpointdown), [TLSCertificateExpiring](#tlscertificateexpiring), [TLSCertificateExpiryCritical](#tlscertificateexpirycritical) |
 | `apps/docker/monitoring/prometheus/rules/watchdog.yaml` | [Watchdog](#watchdog) |
 | `apps/kubernetes/talos/platform/monitoring/homelab-rules.yaml` | [NodeDown](#nodedown), [NodeDiskUsageHigh](#nodediskusagehigh), [CertificateExpiringSoon](#certificateexpiringsoon), [CertificateExpiryCritical](#certificateexpirycritical), [CertificateNotReady](#certificatenotready), [LonghornVolumeDegraded](#longhornvolumedegraded), [LonghornVolumeFaulted](#longhornvolumefaulted), [LonghornNodeStorageFull](#longhornnodestoragefull), [BackupJobMissing](#backupjobmissing), [BackupJobNeverSucceeded](#backupjobneversucceeded), [KubeJobFailed](#kubejobfailed), [KubernetesPVCPending](#kubernetespvcpending), [ContainerOOMKilled](#containeroomkilled), [ArgoCdAppOutOfSync](#argocdappoutofsync), [ArgoCdAppUnhealthy](#argocdappunhealthy), [ArgoCdSyncFailed](#argocdsyncfailed), [ReloaderDown](#reloaderdown), [KyvernoDown](#kyvernodown), [TrivyOperatorDown](#trivyoperatordown), [CriticalVulnerabilityNotFixed](#criticalvulnerabilitynotfixed), [SecretInImage](#secretinimage) |
-| `apps/docker/monitoring/loki/rules/fake/alerts.yaml` | [NtfyAnonymousPublish](#ntfyanonymouspublish), [MonitoringPlainPortUsed](#monitoringplainportused), [SshAuthFailures](#sshauthfailures), [KernelOomKill](#kerneloomkill), [ShellInAppContainer](#shellinappcontainer) |
+| `apps/docker/monitoring/loki/rules/fake/alerts.yaml` | [NtfyAnonymousPublish](#ntfyanonymouspublish), [SshAuthFailures](#sshauthfailures), [KernelOomKill](#kerneloomkill), [ShellInAppContainer](#shellinappcontainer) |
 
 ## AlertmanagerNotificationsFailing
 
@@ -702,7 +702,7 @@ sum(up{namespace="kyverno"}) == 0 or absent(up{namespace="kyverno"})
 
 **What it means:** Alloy on `host` (`cluster` cluster, pod `pod`) is dropping logs
 
-**What to do:** `value` log lines could not be delivered to Loki in the last 15 minutes. On a Docker host look at: docker logs alloy (is Loki at 10.10.10.12:3100 reachable from there, Loki itself on the monitor VM). On Talos: kubectl -n monitoring logs <pod> and the cluster Loki.
+**What to do:** `value` log lines could not be delivered to Loki in the last 15 minutes. On a Docker host look at: docker logs alloy (is Loki at 10.10.10.12:3101 reachable from there, Loki itself on the monitor VM). On Talos: kubectl -n monitoring logs <pod> and the cluster Loki.
 
 ```promql
 increase(loki_write_dropped_entries_total{job="alloy"}[15m]) > 0
@@ -726,7 +726,7 @@ up{job="alloy"} == 0
 
 **What it means:** Alloy on dock-prod has sent no metrics for 10 minutes
 
-**What to do:** dock-prod's logs and the metrics of its containers (Traefik, UniFi, GPU, Jellyfin, cAdvisor) are not arriving. On dock-prod: docker logs alloy (apps/docker/alloy-dock-prod); is 10.10.10.12:9090 reachable from there?
+**What to do:** dock-prod's logs and the metrics of its containers (Traefik, UniFi, GPU, Jellyfin, cAdvisor) are not arriving. On dock-prod: docker logs alloy (apps/docker/alloy-dock-prod); is 10.10.10.12:9091 reachable from there?
 
 **Why it exists:** dock-prod's Alloy is not scraped here: it pushes its own metrics (and those of the exporters on dock-prod) by remote write, so when it stops, its series stop instead of turning 0. Not in the first 15 minutes after Prometheus starts: while it starts up it refuses pushes (HTTP 503), which leaves a hole that looked like a silent Alloy (2026-12-07, after a redeploy).
 
@@ -799,20 +799,6 @@ longhorn_volume_robustness == 3
 
 ```promql
 up{job=~"alertmanager|loki|blackbox"} == 0
-```
-
-## MonitoringPlainPortUsed
-
-**info** after 0s · `apps/docker/monitoring/loki/rules/fake/alerts.yaml`, group `logs-security` · evaluated by the central Loki's ruler (monitor VM), on log lines (LogQL)
-
-**What it means:** `ClientHost` still uses the plain `entryPointName` port on the monitor VM
-
-**What to do:** Move that client to the mutual-TLS port (Loki 3101, Prometheus 9091, Alertmanager 9095) with its lab CA certificate (ansible/playbooks/ubuntu/lab-tls). When this stays quiet for a week, set LOKI_PLAIN=off and METRICS_PLAIN=off in apps/docker/monitoring/compose.yaml (#214, S-03).
-
-**Why it exists:** The last step of audit S-03: the monitoring ports without a client certificate (Loki 3100, Prometheus 9090, Alertmanager 9093 on the loki-gate) close once nothing uses them. The stack's own services talk to Loki directly, so a request through these entrypoints is a client outside it still on the old way in.
-
-```logql
-sum by (ClientHost, entryPointName) (count_over_time({container_name="loki-gate"} | json | entryPointName =~ "loki|prom|am" [1h])) > 0
 ```
 
 ## NfsMountCheckStale
@@ -1015,7 +1001,7 @@ prometheus_config_last_reload_successful{job="prometheus"} == 0
 
 **What it means:** Prometheus: rule group `rule_group` fails to evaluate
 
-**What to do:** Alerts in that group may not fire. The error: http://10.10.10.12:9090/rules (or Grafana → Alerting).
+**What to do:** Alerts in that group may not fire. The error: https://prometheus.hughboi.cc/rules (or Grafana → Alerting).
 
 ```promql
 increase(prometheus_rule_evaluation_failures_total{job="prometheus"}[15m]) > 0
@@ -1121,7 +1107,7 @@ increase(smartmon_reallocated_sector_ct_raw_value[1d]) > 0
 
 **What it means:** A scrape target serves more series than its sample_limit allows
 
-**What to do:** Prometheus throws such a scrape away whole, so the target looks down. http://10.10.10.12:9090/targets names it; raise sample_limit for that job in prometheus.yaml or drop what is not needed.
+**What to do:** Prometheus throws such a scrape away whole, so the target looks down. https://prometheus.hughboi.cc/targets names it; raise sample_limit for that job in prometheus.yaml or drop what is not needed.
 
 ```promql
 increase(prometheus_target_scrapes_exceeded_sample_limit_total[15m]) > 0
@@ -1133,7 +1119,7 @@ increase(prometheus_target_scrapes_exceeded_sample_limit_total[15m]) > 0
 
 **What it means:** `job` (`instance`) cannot be scraped
 
-**What to do:** Prometheus gets nothing from this target: it is down, unreachable, or its scrape is rejected (see ScrapeOverSampleLimit). http://10.10.10.12:9090/targets shows the error.
+**What to do:** Prometheus gets nothing from this target: it is down, unreachable, or its scrape is rejected (see ScrapeOverSampleLimit). https://prometheus.hughboi.cc/targets shows the error.
 
 **Why it exists:** Every scrape job that has no alert of its own elsewhere (hosts, containers, alloy, pve and the three below have). Without this a target could be down for as long as nobody looked: the UniFi poller was, for a day, after its scrape went over its sample limit (2026-12-10). cluster="": only what this Prometheus scrapes or dock-prod pushes; the Talos cluster watches its own.
 

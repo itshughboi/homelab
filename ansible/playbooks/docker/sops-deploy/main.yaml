@@ -89,10 +89,10 @@
       run_once: true
       delegate_to: localhost
 
-    # Gitea by direct IP:port on Athena, NOT https://gitea.hughboi.cc — that
-    # hostname is served by Traefik on dock-prod, so when Traefik is down (or is
-    # the very service being deployed) the pull fails with "Failed to connect to
-    # gitea.hughboi.cc port 443" and this playbook can't bring Traefik back up.
+    # Through the remote the checkout already has: repo-checkout sets it to Gitea's SSH by IP with the
+    # host's read-only deploy key. Passing a URL here would reset it (audit 2026-12-09, F2). Never
+    # https://gitea.hughboi.cc: that name is served by Traefik, so with Traefik down (or being the
+    # service deployed) the pull would fail and this playbook couldn't bring Traefik back up.
     # Prune deleted branches on every fetch: a stale origin/renovate ref once blocked fetching
     # renovate/cilium-1.x ("cannot lock ref"), which failed every deploy (2026-10-25).
     - name: Prune stale remote branches on fetch
@@ -101,11 +101,19 @@
       vars:
         ansible_become: false
       changed_when: false
-      failed_when: false   # first deploy to a host: the repo isn't cloned yet
+      failed_when: false
+
+    - name: Where the checkout fetches from
+      ansible.builtin.command:
+        cmd: git -C {{ remote_repo_dir }} remote get-url origin
+      vars:
+        ansible_become: false
+      register: repo_origin
+      changed_when: false
 
     - name: Pull latest repo on target host
       ansible.builtin.git:
-        repo: http://10.10.10.8:3000/hughboi/homelab.git
+        repo: "{{ repo_origin.stdout | trim }}"
         dest: "{{ remote_repo_dir }}"
         version: main
         update: true

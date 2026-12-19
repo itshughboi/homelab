@@ -10,6 +10,8 @@
 #   3. Decrypts REGISTRATION_TOKEN from .env.sops on the controller, writes .env (0600), runs
 #      `docker compose up -d` (recreating the container when config.yaml changed, since it is read at
 #      start), then removes .env from the host again, also when the run fails.
+#      The registry login for the CI image (docker-config.json.sops, can only pull images) is decrypted
+#      the same way and stays on the VM, root only.
 #   4. Health gate: the container is running on two checks in a row, and the runner is registered
 #      (data/.runner exists: it registers itself on first start, then only reads that file).
 #
@@ -45,6 +47,15 @@
       check_mode: false
       no_log: true
 
+    - name: The read-only registry login (SOPS, on the controller)
+      ansible.builtin.command: sops -d --input-type json --output-type json {{ (stack_src ~ '/docker-config.json.sops') | quote }}
+      delegate_to: localhost
+      become: false
+      register: registry_login
+      changed_when: false
+      check_mode: false
+      no_log: true
+
     - name: Folders
       ansible.builtin.file:
         path: "{{ item }}"
@@ -73,6 +84,24 @@
         group: root
         mode: "0644"
       register: config_file
+
+    - name: The registry login's folder, root only
+      ansible.builtin.file:
+        path: "{{ stack_dir }}/docker-config"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    # Stays on the VM (the runner pulls the CI image before every job); it can only pull images.
+    - name: The registry login
+      ansible.builtin.copy:
+        content: "{{ registry_login.stdout }}\n"
+        dest: "{{ stack_dir }}/docker-config/config.json"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
 
     - name: Start the runner (the token is on the host only for this)
       block:

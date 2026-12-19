@@ -25,6 +25,11 @@ http:
       serverName: traefik.hughboi.cc
 
   middlewares:
+    # On the https entrypoint (traefik.yaml), so on every route. Only the name itself, not
+    # includeSubDomains: hughboi.cc names that are not behind the edge stay as they are.
+    hsts:
+      headers:
+        stsSeconds: 31536000
     # Traefik sees the client's real address: the ports are published, not NATed. Tailscale
     # clients arrive as the gateway (10.10.80.10).
     lan-and-tailscale:
@@ -59,12 +64,17 @@ http:
 
   # No http (port 80) routers: that entrypoint redirects everything to https.
   routers:
+    # TrueNAS, Synology and Semaphore have their own password login; Pocket ID comes first (#798, H3),
+    # so nobody gets to try passwords. If Pocket ID is down: https://10.10.10.5 (TrueNAS) and
+    # https://10.10.10.87:5001 (Synology) directly.
     truenas:
       rule: "Host(`truenas.hughboi.cc`)"
       entryPoints: [https]
+      middlewares: [lan-and-tailscale, pocket-login]
       service: truenas
     # UniFi OS Server on the unifi VM: the web UI and the API the scripts/unifi-*.sh use. Devices
-    # do not come through here: they inform 10.10.10.13:8080.
+    # do not come through here: they inform 10.10.10.13:8080. No pocket-login: those scripts sign in
+    # with a UniFi user and a session cookie, which can't be told apart from a browser (#798, H3).
     unifi:
       rule: "Host(`unifi.hughboi.cc`)"
       entryPoints: [https]
@@ -83,6 +93,7 @@ http:
     synology:
       rule: "Host(`synology.hughboi.cc`)"
       entryPoints: [https]
+      middlewares: [lan-and-tailscale, pocket-login]
       service: synology
     gitea:
       rule: "Host(`gitea.hughboi.cc`)"
@@ -91,6 +102,16 @@ http:
     semaphore:
       rule: "Host(`semaphore.hughboi.cc`)"
       entryPoints: [https]
+      middlewares: [lan-and-tailscale, pocket-login]
+      service: semaphore
+    # The scripts (scripts/semaphore-*.sh) can't sign in to Pocket ID: a call to the project API that
+    # carries an API token goes straight to Semaphore, which refuses a wrong one. Only
+    # /api/project/<number>/... in plain segments: the password login (/api/auth/login) stays behind
+    # Pocket ID, also when asked for as /api/project/..%2Fauth/login.
+    semaphore-api:
+      rule: "Host(`semaphore.hughboi.cc`) && PathRegexp(`^/api/project/[0-9]+(/[A-Za-z0-9_-]+)*/?$`) && HeaderRegexp(`Authorization`, `^Bearer .+`)"
+      entryPoints: [https]
+      middlewares: [lan-and-tailscale]
       service: semaphore
     grafana:
       rule: "Host(`grafana.hughboi.cc`)"

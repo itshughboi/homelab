@@ -15,9 +15,9 @@ CI used to start the deploys itself, with `SEMAPHORE_API_TOKEN` as a Gitea secre
 
 A systemd timer runs `scripts/merge-watch.sh` every minute as `hughboi`. The script:
 
-1. Fetches main into its own clone (`~/.local/state/merge-watch/repo`).
+1. Fetches main into its own clone (`~/.local/state/merge-watch/repo`), over SSH with Athena's read-only deploy key (the remote of `~/homelab`, set by `ansible/playbooks/docker/repo-checkout`).
 2. Compares it with the last commit it handled (`~/.local/state/merge-watch/last`). The first run only records where main is.
-3. Reads CI's status for the new commit from Gitea (no login needed). It goes on only when "CI / All checks passed (push)" is `success`. Pending: it tries again next minute. Red: nothing happens, and the range waits for the next green main, which then deploys it all.
+3. Reads CI's status for the new commit from Gitea, with the read-only token in `ansible/semaphore/gitea-read.sops.yaml` (`scripts/gitea-read-token.sh`; without that file it asks without a login). It goes on only when "CI / All checks passed (push)" is `success`. Pending: it tries again next minute. Red: nothing happens, and the range waits for the next green main, which then deploys it all.
 4. Runs `scripts/deploy-on-merge.sh` and `scripts/apply-on-merge.sh` for the range, from the clone at the new commit. In live mode they start the Semaphore tasks as before, and ntfy topic `ci` says when something is live or failed. A failed deploy is not retried (as from CI); the next merge carries on.
 
 Its own failures (Gitea or git unreachable) go to ntfy at most once an hour.

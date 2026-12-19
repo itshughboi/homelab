@@ -14,7 +14,7 @@ The lab's log store, part of the monitoring stack on the monitor VM (`apps/docke
 - **The Talos cluster:** its Alloy pushes through the edge Traefik (`loki.hughboi.cc`, which admits only the Talos nodes).
 - **BIND's query log** comes in with Athena's container logs; the Telemetry watch dashboard searches it ([Telemetry](../../../../docs/5-security/Telemetry.md)).
 
-Every sender outside the stack goes through `loki-gate` on port 3101 and shows its own lab CA certificate (mutual TLS, [Lab CA](../../../../docs/5-security/Lab-CA.md)); the plain port 3100 stays open until the access log shows nobody on it ([monitoring README](../README.md#lokis-front-door)).
+Every sender outside the stack goes through `loki-gate` on port 3101 and shows its own lab CA certificate (mutual TLS, [Lab CA](../../../../docs/5-security/Lab-CA.md)); there is no plain port ([monitoring README](../README.md#lokis-front-door)).
 
 ## Keeping and querying
 
@@ -26,8 +26,8 @@ Every sender outside the stack goes through `loki-gate` on port 3101 and shows i
 
 Loki's ruler (`ruler` in `loki/config.yaml`, since 2026-12-18) evaluates the rules in `loki/rules/fake/` every minute and sends to the central Alertmanager, like Prometheus's alerts: same routing, same runbooks (`docs/runbooks/alerts.md`, generated from these files too). `fake` is the tenant Loki uses without authentication; the ruler reads every file in that folder. A new rule: a file or a group there, with `summary`, `description` and the comment above it, then `scripts/alerts-doc.py --add-urls` and `--write`.
 
-The first rules: anonymous ntfy publishes and use of the plain monitoring ports (the data for the last steps of audit S-23 and S-03, #214), SSH login failures on the VMs that ship their journal, and the kernel's OOM killer. `LogShipperSilent` (a Prometheus rule) still watches the shippers themselves.
+The first rules: anonymous ntfy publishes (the data for the last step of audit S-23, #214), SSH login failures on the VMs that ship their journal, and the kernel's OOM killer. `LogShipperSilent` (a Prometheus rule) still watches the shippers themselves.
 
-Check after a deploy: `curl -s http://10.10.10.12:3100/prometheus/api/v1/rules | jq '.data.groups[].rules[] | {name, health}'` from the monitor VM; every rule `ok`.
+Check after a deploy: `sudo docker exec grafana curl -s http://loki:3100/prometheus/api/v1/rules | jq '.data.groups[].rules[] | {name, health}'` from the monitor VM; every rule `ok`.
 
 `ruler.storage` is the setting, not the newer top-level `ruler_storage`: Loki 3.7 ignores that one unless the Thanos object store is on.

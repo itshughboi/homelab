@@ -8,7 +8,7 @@ dock-prod's monitoring agents: they collect and push to the central monitoring o
 
 | Container | Does |
 |---|---|
-| `alloy` | Logs → Loki (`10.10.10.12:3100`): dock-prod `/var/log/*log`, every container's json-file log, the UniFi gateway's syslog (UDP `1542` → `1515`). Metrics → Prometheus (`10.10.10.12:9090`, remote write): scrapes the exporters below and its own metrics |
+| `alloy` | Logs → Loki (`10.10.10.12:3101`): dock-prod `/var/log/*log`, every container's json-file log, the UniFi gateway's syslog (UDP `1542` → `1515`). Metrics → Prometheus (`10.10.10.12:9091`, remote write): scrapes the exporters below and its own metrics |
 | `cadvisor` | Per-container CPU, memory, network and disk of dock-prod (job `cadvisor`, `host="dock-prod"`) |
 | `intel-gpu-exporter` | Intel Arc A380 usage (job `intel_gpu`), built from `./intel-gpu-exporter` |
 

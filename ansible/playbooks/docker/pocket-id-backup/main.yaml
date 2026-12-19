@@ -14,11 +14,12 @@
 # What it installs:
 #   auth:      /usr/local/sbin/pocket-id-snapshot + pocket-id-snapshot.timer (every 15 min, runs as
 #              hughboi, who owns the data), ~hughboi/.ssh/pocket-id-backup (a key that can only write
-#              into Athena's backup folder)
+#              into Athena's backup folder). Encrypts each snapshot with age and test-restores it
+#              before it ships it; needs ~hughboi/.config/age/keys.txt (Vaultwarden's backup key)
 #   athena:    /home/hughboi/backups/pocket-id (0700), the key in hughboi's authorized_keys as
 #              rrsync -wo (write-only, that folder only, no shell, no forwarding),
 #              /usr/local/sbin/pocket-id-snapshot-check + pocket-id-snapshot-check.timer (daily:
-#              prune to 2 days of every snapshot + 30 dailies, test-restore the newest, fail if stale)
+#              prune to 2 days of every snapshot + 30 dailies, check the newest, fail if stale)
 # Then it takes and ships a snapshot and runs the check once, and fails if either fails.
 
 - name: Pocket ID snapshot target (Athena)
@@ -61,7 +62,7 @@
         modification_time: preserve
         access_time: preserve
 
-    - name: Daily check script (prune, test-restore, freshness)
+    - name: Daily check script (prune, checksum, encrypted, freshness)
       ansible.builtin.copy:
         src: files/pocket-id-snapshot-check
         dest: /usr/local/sbin/pocket-id-snapshot-check
@@ -77,7 +78,7 @@
           content: |
             # Managed by ansible/playbooks/docker/pocket-id-backup
             [Unit]
-            Description=Prune and test-restore Pocket ID snapshots
+            Description=Prune and check Pocket ID snapshots
             [Service]
             Type=oneshot
             User=hughboi
@@ -126,6 +127,17 @@
     key: /home/hughboi/.ssh/pocket-id-backup
     pocket_id_snapshot_ping_url: ""
   tasks:
+    - name: Tools (age encrypts the snapshots)
+      ansible.builtin.apt:
+        name: [age, rsync]
+        state: present
+
+    - name: The VM's backup key is there (its public half is the first recipient)
+      ansible.builtin.stat:
+        path: /home/hughboi/.config/age/keys.txt
+      register: age_key
+      failed_when: not age_key.stat.exists
+
     - name: SSH key for the snapshot upload (auth hughboi -> Athena, write-only)
       ansible.builtin.command:
         cmd: ssh-keygen -q -t ed25519 -N "" -C pocket-id-backup@auth -f {{ key }}
@@ -256,7 +268,7 @@
       register: snap_result
       changed_when: false
 
-    - name: Check it on Athena (prune + test-restore)
+    - name: Check it on Athena (prune, checksum, encrypted)
       ansible.builtin.command: /usr/local/sbin/pocket-id-snapshot-check
       become: true
       become_user: hughboi

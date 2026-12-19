@@ -12,6 +12,7 @@ Runs every CI job for `hughboi/homelab`: the checks on each pull request, deploy
 |---|---|
 | The stack | `compose.yaml` and `config.yaml` here, copied to `/srv/gitea-runner` on the VM by [`ansible/playbooks/docker/gitea-runner`](../../../ansible/playbooks/docker/gitea-runner/main.yaml) |
 | Registration token | `.env.sops` here (`REGISTRATION_TOKEN`), decrypted on Athena at deploy time; on the VM only for the length of the run |
+| Login for the CI image | `docker-config.json.sops` here, a Gitea token that can only pull images (`scripts/gitea-registry-logins.sh`); on the VM in `/srv/gitea-runner/docker-config`, root only |
 | Registration | `/srv/gitea-runner/data/.runner` on the VM (written on first start; after that the token is not used) |
 | Gitea | `http://10.10.10.8:3000` (Athena on the LAN) |
 

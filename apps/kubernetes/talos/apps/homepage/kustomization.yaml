@@ -10,6 +10,7 @@ resources:
   - namespace.yaml
   - pvc.yaml
   - service.yaml
+  - sso-middleware.yaml
 # Newer of production (Docker) and the k3s manifest - never older than Docker
 images:
   - name: ghcr.io/gethomepage/homepage

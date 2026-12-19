@@ -18,6 +18,8 @@ services:
         labels: "com.docker.compose.project,com.docker.compose.service"
     environment:
       - CONFIG_FILE=/config.yml
+      # The read-only login for the CI image in Gitea's registry (config.json, from docker-config.json.sops)
+      - DOCKER_CONFIG=/docker-config
       # Gitea on Athena's LAN address, plain HTTP on the Management network: the same way CI reaches
       # Semaphore (:3001) and Argo CD reads Gitea. The public name would go through Traefik on dock-prod,
       # and CI (which deploys dock-prod) would stop whenever dock-prod does.
@@ -28,6 +30,7 @@ services:
       - GITEA_RUNNER_NAME=hermes
     volumes:
       - ./config.yaml:/config.yml:ro
+      - ./docker-config:/docker-config:ro
       - ./data:/data
       # Used by the runner itself to start job containers. Jobs do not get it (config.yaml docker_host "-").
       - /var/run/docker.sock:/var/run/docker.sock

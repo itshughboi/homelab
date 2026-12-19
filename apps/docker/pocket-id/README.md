@@ -15,7 +15,7 @@ Single sign-on with passkeys: `https://pocket.hughboi.cc`, on the auth VM (`10.1
 
 ## Backups
 
-Every 15 minutes the database (users, passkeys, OIDC clients, keys) is snapshotted to Athena and test-restored daily: [ansible/playbooks/docker/pocket-id-backup](../../../ansible/playbooks/docker/pocket-id-backup/README.md).
+Every 15 minutes the database (users, passkeys, OIDC clients, keys) is snapshotted, encrypted, test-restored and copied to Athena: [ansible/playbooks/docker/pocket-id-backup](../../../ansible/playbooks/docker/pocket-id-backup/README.md).
 
 ## Gotchas
 

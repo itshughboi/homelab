@@ -14,7 +14,9 @@
 set -uo pipefail
 KIND=${1:-Deploy}
 api="${GITHUB_SERVER_URL%/}/api/v1/repos/${GITHUB_REPOSITORY}"
-if pr=$(curl -fsS -m 15 -H "Authorization: token ${GITHUB_TOKEN:-}" "$api/commits/${GITHUB_SHA}/pull" 2>/dev/null); then
+# The token on stdin, not an argument; none: ask without a login.
+auth=""; [[ -z ${GITHUB_TOKEN:-} ]] || auth="Authorization: token ${GITHUB_TOKEN}"
+if pr=$(printf '%s\n' "$auth" | curl -fsS -m 15 -H @- "$api/commits/${GITHUB_SHA}/pull" 2>/dev/null); then
   by=$(jq -r '.merged_by.login // "?"' <<<"$pr")
   num=$(jq -r '.number' <<<"$pr"); title=$(jq -r '.title' <<<"$pr"); url=$(jq -r '.html_url' <<<"$pr")
   head="${KIND} done: #${num} ${title}"

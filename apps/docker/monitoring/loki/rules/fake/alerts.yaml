@@ -18,19 +18,6 @@ groups:
           runbook_url: https://docs.hughboi.cc/runbooks/alerts/#ntfyanonymouspublish
           summary: 'Something published to ntfy without a sender token ({{ $value }} in the last hour)'
           description: 'Find it in Grafana, Explore, Loki: {container_name="ntfy"} |= `"tag":"publish"` | json | user_name = `` (the topic and client address show who). Give it its token (apps/docker/ntfy/senders.tsv, scripts/ntfy-senders.sh). When this stays quiet for a week, set auth-default-access: deny-all in apps/docker/ntfy/server.yaml (#214, S-23).'
-      # The last step of audit S-03: the monitoring ports without a client certificate (Loki 3100,
-      # Prometheus 9090, Alertmanager 9093 on the loki-gate) close once nothing uses them. The
-      # stack's own services talk to Loki directly, so a request through these entrypoints is a
-      # client outside it still on the old way in.
-      - alert: MonitoringPlainPortUsed
-        expr: |
-          sum by (ClientHost, entryPointName) (count_over_time({container_name="loki-gate"} | json | entryPointName =~ "loki|prom|am" [1h])) > 0
-        labels:
-          severity: info
-        annotations:
-          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#monitoringplainportused
-          summary: '{{ $labels.ClientHost }} still uses the plain {{ $labels.entryPointName }} port on the monitor VM'
-          description: 'Move that client to the mutual-TLS port (Loki 3101, Prometheus 9091, Alertmanager 9095) with its lab CA certificate (ansible/playbooks/ubuntu/lab-tls). When this stays quiet for a week, set LOKI_PLAIN=off and METRICS_PLAIN=off in apps/docker/monitoring/compose.yaml (#214, S-03).'
       # Keys only everywhere, so failures are scanners or a misconfigured client, never a person
       # guessing. A burst from inside the lab is worth a look. Only the hosts that ship their
       # journal (the log-shipper VMs) are covered.

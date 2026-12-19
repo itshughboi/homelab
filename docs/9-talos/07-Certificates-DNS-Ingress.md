@@ -170,7 +170,7 @@ kubectl -n external-dns logs deploy/external-dns | tail -3   # "All records are 
 | https://longhorn.hughboi.cc | Longhorn UI (Pocket ID login through oauth2-proxy) |
 | https://hubble.hughboi.cc | Hubble UI (Pocket ID login through oauth2-proxy) |
 | https://headlamp.hughboi.cc | Headlamp, cluster UI (Pocket ID login through oauth2-proxy) |
-| https://home.hughboi.cc | Homepage dashboard (its route is in `apps/kubernetes/talos/apps/homepage/ingressroute.yaml`) |
+| https://home.hughboi.cc | Homepage dashboard, behind the Pocket ID login (its route is in `apps/kubernetes/talos/apps/homepage/ingressroute.yaml`) |
 | https://adguard.hughboi.cc | AdGuard web UI (Pocket ID login through oauth2-proxy; its route is in `apps/kubernetes/talos/apps/adguard/ingressroute.yaml`) |
 
 Names (2026-12-16): the cluster's own tools and every app have one plain name, `<name>.hughboi.cc`, with a record in `network/dns/hughboi.cc.tsv` pointing at 10.10.30.71. `*.talos.hughboi.cc` is only for what also runs outside the cluster: its Prometheus (the central one is on the monitor VM) and its oauth2-proxy (`auth.talos`; the auth VM has `auth.hughboi.cc`). The default certificate covers both `*.hughboi.cc` and `*.talos.hughboi.cc`.

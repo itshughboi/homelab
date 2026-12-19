@@ -25,7 +25,8 @@
 # the top folder only; what is created below inherits the entries. Only reown touches existing files,
 # and only their owner and access list: nothing is moved, renamed or deleted.
 # Access entries need NFSv4 ACLs: a dataset made here with entries gets them; one that exists with
-# POSIX ACLs is reported and its entries are left alone. Entries not in the file are kept.
+# POSIX ACLs is reported and its entries are left alone. Entries not in the file are kept, unless
+# the access list starts with = (exact: the owner and the listed users, nobody else; datasets.tsv).
 # The owners must exist first: scripts/truenas-users.sh.
 # Exit code without --apply: 0 nothing to change, 1 TrueNAS differs from the file, 2 an error.
 # SSH: TRUENAS_HOST (10.10.10.5), TRUENAS_USER (hughboi), SSH_KEY (~/.ssh/homelab-mac_id_ed25519).
@@ -93,8 +94,9 @@ ids() {
 wanted() {
   local out='[]' e u
   [[ $1 == - ]] && { echo '[]'; return; }
-  for e in ${1//,/ }; do
-    [[ $e =~ ^[a-z][a-z0-9_-]*:(read|modify|full_control)$ ]] || { echo "$FILE: an access entry is user:read, user:modify or user:full_control: $e" >&2; return 1; }
+  local list=${1#=}
+  for e in ${list//,/ }; do
+    [[ $e =~ ^[a-z][a-z0-9_-]*:(traverse|read|modify|full_control)$ ]] || { echo "$FILE: an access entry is user:traverse, user:read, user:modify or user:full_control: $e" >&2; return 1; }
     u=$(call user.query "$(q username "${e%%:*}")" | jq -r '.[0].uid // empty')
     [[ -n $u ]] || { echo "no user ${e%%:*} on TrueNAS" >&2; return 1; }
     out=$(jq -c --argjson u "$u" --arg p "${e#*:}" '. + [{id: $u, perm: ($p | ascii_upcase)}]' <<<"$out")
@@ -104,17 +106,33 @@ wanted() {
 # dacl <dataset> <access>: prints "posix" when the dataset has no NFSv4 ACL, nothing when every
 # entry of the file is there (allow, inherited by files and folders), otherwise the whole access
 # list as it should be: the live one with the file's entries put in place.
+# An access list that starts with = is exact: the list is the owner (full control, this folder only)
+# plus the file's entries, and nothing else: other users, group@ and everyone@ are removed.
 dacl() {
   local acl w
   w=$(wanted "$2") || return 1
   acl=$(call filesystem.getacl "/mnt/$1" true)
   [[ $(jq -r .acltype <<<"$acl") == NFS4 ]] || { echo posix; return; }
+  if [[ $2 == =* ]]; then
+    jq -c --argjson w "$w" '
+      def fl(e): if e.perm == "TRAVERSE" then "NOINHERIT" else "INHERIT" end;
+      def has(e): any(.[]; .tag == "USER" and .id == e.id and .type == "ALLOW" and .perms.BASIC == e.perm and .flags.BASIC == fl(e));
+      (.acl | map(del(.who))) as $live
+      | if ($live | length) == ($w | length) + 1
+           and any($live[]; .tag == "owner@" and .type == "ALLOW" and .perms.BASIC == "FULL_CONTROL" and .flags.BASIC == "NOINHERIT")
+           and all($w[]; . as $e | $live | has($e))
+        then empty
+        else [{tag: "owner@", id: -1, type: "ALLOW", perms: {BASIC: "FULL_CONTROL"}, flags: {BASIC: "NOINHERIT"}}]
+             + [$w[] | {tag: "USER", id: .id, type: "ALLOW", perms: {BASIC: .perm}, flags: {BASIC: fl(.)}}] end' <<<"$acl"
+    return
+  fi
   jq -c --argjson w "$w" '
-    def has(e): any(.[]; .tag == "USER" and .id == e.id and .type == "ALLOW" and .perms.BASIC == e.perm and .flags.BASIC == "INHERIT");
+    def fl(e): if e.perm == "TRAVERSE" then "NOINHERIT" else "INHERIT" end;
+    def has(e): any(.[]; .tag == "USER" and .id == e.id and .type == "ALLOW" and .perms.BASIC == e.perm and .flags.BASIC == fl(e));
     (.acl | map(del(.who))) as $live
     | if all($w[]; . as $e | $live | has($e)) then empty
       else reduce $w[] as $e ($live; map(select((.tag == "USER" and .id == $e.id) | not))
-             + [{tag: "USER", id: $e.id, type: "ALLOW", perms: {BASIC: $e.perm}, flags: {BASIC: "INHERIT"}}]) end' <<<"$acl"
+             + [{tag: "USER", id: $e.id, type: "ALLOW", perms: {BASIC: $e.perm}, flags: {BASIC: fl($e)}}]) end' <<<"$acl"
 }
 # setacl <dataset> <dacl> <recursive: true|false>
 setacl() {
@@ -169,7 +187,8 @@ if [[ $MODE == reown ]]; then
   if [[ $d == posix ]]; then d=""; note="its access list is left alone (POSIX ACLs)"
   else
     [[ -n $d ]] || d=$(call filesystem.getacl "/mnt/$ds" true | jq -c '.acl | map(del(.who))')
-    note="and the top folder's access list ($(jq -r '[.[] | select(.tag == "USER") | "user \(.id) \(.perms.BASIC // "custom")"] | join(", ")' <<<"$d"), plus owner, group and everyone as they are)"
+    rest="plus owner, group and everyone as they are"; [[ $access == =* ]] && rest="plus the owner, and nobody else"
+    note="and the top folder's access list ($(jq -r '[.[] | select(.tag == "USER") | "user \(.id) \(.perms.BASIC // "custom")"] | join(", ")' <<<"$d"), $rest)"
   fi
   echo "Every file and folder under /mnt/$ds gets the owner $owner, $note."
   echo "Stop what writes there first. Nothing is moved, renamed or deleted. A large dataset takes a while."

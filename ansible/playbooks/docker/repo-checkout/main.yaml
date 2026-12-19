@@ -1,8 +1,9 @@
 ---
 # This repo checked out at ~hughboi/homelab (where sops-deploy and repo-sync expect it), with a
-# READ-ONLY deploy key: the host can fetch, never push, and holds no token. Only on hosts that opted in
-# (host_vars repo_checkout_managed: true; the monitoring VM first). dock-prod and Athena still fetch
-# with a stored token and push over SSH; moving them to this is a follow-up.
+# READ-ONLY deploy key: the host can fetch, never push, and needs no token. Only on hosts that opted in
+# (host_vars repo_checkout_managed: true): every Docker host. sops-deploy, repo-sync, bind9-deploy,
+# merge-watch and the image builds all fetch through the remote this sets, so Gitea needs no
+# anonymous reading (security scan 2026-12-18, #798, H1).
 #
 # What it does:
 #   1. Makes an SSH key on the host (~hughboi/.ssh/homelab-deploy). The private half never leaves it.
@@ -163,6 +164,12 @@
       ansible.builtin.command: runuser -u {{ repo_user }} -- git -C {{ repo_dir }} remote set-url origin gitea-deploy:{{ gitea_repo }}.git
       changed_when: true
       when: origin.stdout != 'gitea-deploy:' ~ gitea_repo ~ '.git'
+
+    - name: No separate push address (dock-prod had one, with a key that could push)
+      ansible.builtin.command: runuser -u {{ repo_user }} -- git -C {{ repo_dir }} config --unset-all remote.origin.pushurl
+      register: pushurl
+      changed_when: pushurl.rc == 0
+      failed_when: pushurl.rc not in [0, 5]   # 5: there was none
 
     - name: It can fetch (and only fetch)
       ansible.builtin.command: runuser -u {{ repo_user }} -- git -C {{ repo_dir }} ls-remote --heads origin main

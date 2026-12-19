@@ -27,6 +27,15 @@ services:
       # Webhooks may go to the internet (Gitea's default) and to the Talos cluster (VLAN 30): Argo CD's
       # push webhook (argo.hughboi.cc -> 10.10.30.71). Gitea blocks private addresses otherwise.
       - GITEA__webhook__ALLOWED_HOST_LIST=external,10.10.30.0/24
+      # Nobody signs up: accounts are made by the owner only (security scan 2026-12-18, #798, H1).
+      # The image writes GITEA__section__KEY into app.ini at every start, so git wins over the file.
+      - GITEA__service__DISABLE_REGISTRATION=true
+      - GITEA__service__SHOW_REGISTRATION_BUTTON=false
+      - GITEA__openid__ENABLE_OPENID_SIGNUP=false
+      - GITEA__repository__DEFAULT_PRIVATE=private
+      # Nothing is readable without a login: pages, API, git, the image registry. Machines have one each:
+      # the Docker hosts' deploy keys, merge-watch, Argo CD, Renovate, the runner, setbook (README).
+      - GITEA__service__REQUIRE_SIGNIN_VIEW=true
     volumes:
       - /home/hughboi/data/gitea:/data
       - /etc/timezone:/etc/timezone:ro

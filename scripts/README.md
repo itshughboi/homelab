@@ -68,7 +68,7 @@ The third column says what a script can change. "with `--apply`" means: without 
 | `pve-backup-jobs.sh` | Proxmox backup jobs vs `proxmox/backup-jobs.json`: diff, apply, export. Applied on merge by `ansible/playbooks/proxmox/jobs-apply` (runs it on the host with `LOCAL=1`) | Proxmox, with `--apply` |
 | `pbs-jobs.sh` | PBS's own schedule (how long backups are kept, verify, garbage collection) vs `proxmox/pbs-jobs.json`: diff, apply, export. Applied on merge by `ansible/playbooks/proxmox/jobs-apply` | PBS, with `--apply` |
 | `truenas-apps.sh` | TrueNAS custom apps vs `storage/truenas/apps/<app>/compose.yaml` (secrets filled from SOPS): diff, apply, and `copy-in` to move an app's data from another host into its dataset (over SSH, TrueNAS's own API) | TrueNAS, with `--apply` / `copy-in` |
-| `truenas-users.sh` | TrueNAS service users vs `storage/truenas/users.tsv`: creates a missing user with its group (fixed number, no password, no SMB, no shell), never deletes or changes one (over SSH, TrueNAS's own API) | TrueNAS, with `--apply` |
+| `truenas-users.sh` | TrueNAS service users vs `storage/truenas/users.tsv`: creates a missing user with its group (fixed number, no password, no SMB, no shell), never deletes one; for one that exists, `--apply` only turns off a password and SMB (over SSH, TrueNAS's own API) | TrueNAS, with `--apply` |
 | `truenas-datasets.sh` | TrueNAS datasets vs `storage/truenas/datasets.tsv`: creates missing ones (encryption, owner and access entries of the top folder), never deletes; `reown` gives the files already in one dataset the file's owner; `export` prints the live datasets in the file's format; `keys` saves the key of every encryption root (the pool's top dataset too) with SOPS (over SSH, TrueNAS's own API; 64-character hex keys only); `encryption` lists every dataset with what encrypts it, or NOT ENCRYPTED | TrueNAS, with `--apply` |
 | `truenas-snapshots.sh` | TrueNAS periodic snapshot tasks vs `storage/truenas/snapshots.tsv`: diff, apply (creates and updates, never deletes), export (adopt a task made by hand) | TrueNAS, with `--apply` |
 | `truenas-settings.sh` | TrueNAS system settings vs `storage/truenas/settings.tsv` (usage statistics and crash reports off): diff, apply; a key the running version lacks is reported and skipped (over SSH, TrueNAS's own API) | TrueNAS, with `--apply` |
@@ -88,6 +88,8 @@ The third column says what a script can change. "with `--apply`" means: without 
 | `apply-on-merge.sh` | Run by CI after a merge: apply a changed Tailscale policy or DNS file, or changed DNS records (`network/dns/hughboi.cc.tsv`), through Semaphore | starts Semaphore tasks |
 | `merge-watch.sh` | Every minute on Athena: when main moved and CI passed, run `deploy-on-merge.sh` and `apply-on-merge.sh` for the new commits (plan only until switched to live); replaces CI's deploy jobs so CI holds no Semaphore token | starts Semaphore tasks (live) |
 | `merge-watch-token.sh` | Store the Semaphore token `merge-watch.sh` uses in `ansible/semaphore/merge-watch.sops.yaml` (hidden prompt) | a file in git |
+| `gitea-read-token.sh` | Make the read-only Gitea token `merge-watch.sh` reads CI's result with (on Athena, straight into `ansible/semaphore/gitea-read.sops.yaml`) | a token in Gitea, a file in git |
+| `gitea-registry-logins.sh` | Make the read-only registry logins of the CI runner and setbook (on Athena, straight into their SOPS files) | two tokens in Gitea, two files in git |
 | `config-drift.sh` | Hourly on Athena: does live configuration still match git | nothing |
 | `ansible-drift.sh` | Nightly on Athena: do the hosts still match their playbooks? Runs the Semaphore template `ansible-drift` (`--check --diff`, never applied) and writes each host's result as `homelab_config_drift{check="ansible-<host>"}` for the ConfigDrift alerts | nothing (`--metrics FILE` writes the metrics) |
 | `root-tfa.sh` | Does `root@pam` still have TOTP and recovery keys on Proxmox and PBS (read-only; part of the hourly drift check) | nothing |
@@ -429,6 +431,14 @@ See "Deploying from Semaphore" in [docs/8-gitops/sops-secrets.md](../docs/8-gito
 ### `merge-watch.sh` — deploy on merge, pulled by Athena
 
 `scripts/merge-watch.sh` runs every minute on Athena (`ansible/playbooks/ubuntu/merge-watch`). When main has moved and CI's "All checks passed" is green for the new commit, it runs `deploy-on-merge.sh` and `apply-on-merge.sh` for the range since the last commit it handled. `MERGE_WATCH_MODE=plan` (the default) only writes what it would do to `~/.local/state/merge-watch/plan.log`; `live` starts the Semaphore tasks with a token from `ansible/semaphore/merge-watch.sops.yaml` (`scripts/merge-watch-token.sh`). It replaces CI's deploy jobs, so CI no longer needs `SEMAPHORE_API_TOKEN` (Audit-2026-12 S-41). Details: `ansible/playbooks/ubuntu/merge-watch/README.md`.
+
+### `gitea-read-token.sh` — merge-watch's read-only Gitea token
+
+`scripts/gitea-read-token.sh` (on the Mac) has Gitea's own command line on Athena make a token with the scope `read:repository` and pipes it into `ansible/semaphore/gitea-read.sops.yaml`; it is never printed. `merge-watch.sh` uses it to read CI's result for a commit, which needs a login once Gitea stops answering strangers (#798, H1). Commit the file afterwards. Rotate: run it again, merge, delete the older `merge-watch-<date>` token in Gitea.
+
+### `gitea-registry-logins.sh` — who may pull images from Gitea
+
+`scripts/gitea-registry-logins.sh [runner|setbook]` (on the Mac) makes one Gitea token per client with the scope `read:package` and pipes it into that client's SOPS file: `apps/docker/gitea-runner/docker-config.json.sops` (CI job images) and `apps/kubernetes/talos/apps/setbook/gitea-registry.sops.yaml` (the pod's `imagePullSecrets`). Nothing is printed. Commit the files, merge, and run the Semaphore template `gitea-runner`.
 
 ### `config-drift.sh` — does the live configuration still match git?
 

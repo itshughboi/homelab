@@ -25,7 +25,7 @@ critical alert (repeated every 6 h until fixed) if it fails, goes stale or stops
 | tailscale-gateway (1000) | **PBS** weekly job | `zfs-backups` | Sun 05:30 | `pbs-freshness` (≤ 8 days) | pbs |
 | dock-prod `/home/hughboi` (bind mounts **and** everything below that lands in `backups/`; minus media and caches, see `apps/docker/restic/excludes.txt`) | **restic** (`apps/docker/restic`) | TrueNAS NFS `The Archive/Restic` | every 12 h; check 10 %/day | restic check | restic |
 | Vaultwarden | `vaultwarden-backup.timer` (`ansible/playbooks/vaultwarden/backup.yaml`) | dock-prod `data/vaultwarden/backups` → restic | daily 08:00 | **test-restore every run** | vaultwarden |
-| Pocket ID | `pocket-id-snapshot` (15 min) + daily check (`docker/pocket-id-backup`) | Athena `backups/pocket-id` (+ Athena PBS) | 15 min | **test-restore daily** | pocket-id |
+| Pocket ID | `pocket-id-snapshot` (15 min, age-encrypted) + daily check (`docker/pocket-id-backup`) | Athena `backups/pocket-id` (+ Athena PBS) | 15 min | **test-restore every run** | pocket-id |
 | Postgres: both Immich databases (Paperless, Grimmory and ezBookkeeping moved to Talos on 2026-12-14, where Longhorn backs up their volumes) | `dock-prod-dumps.timer` (`docker/db-dumps`): real dumps, not live files | `backups/dumps/<date>` → restic, 7 days | daily 23:30 | each dump read back (`pg_restore --list`, "Dump completed", archive listed) | the app's name |
 | Paperless documents | same job: `document_exporter` + data/media volumes | same | daily 23:30 | manifest present | paperless |
 | Named volumes (outside restic): mealie, hoarder | same job: tar of the volume | same | daily 23:30 | archive listed | the app's name |

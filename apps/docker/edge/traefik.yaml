@@ -25,6 +25,8 @@ entryPoints:
     # Every HTTP router on this entrypoint is served over TLS with the one wildcard certificate,
     # so the routes in dynamic/routes.yaml carry no tls section of their own.
     http:
+      # On every route (dynamic/routes.yaml): browsers never try plain http for a name they have seen
+      middlewares: [hsts@file]
       # Gitea names branches with a slash (renovate/cilium-1.x) and its API and web pages put them in
       # the path as %2F, which Traefik v3 refuses by default (400). Only slashes: the other encoded
       # characters stay refused. The one route matched by path (alertmanager-talos) only gets

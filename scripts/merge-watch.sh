@@ -17,7 +17,8 @@
 # Its own errors (no Gitea, no git) go to ntfy at most once an hour.
 #
 # Needs: git, curl, jq, flock; for live also sops and the homelab age key, and the token in
-# ansible/semaphore/merge-watch.sops.yaml (scripts/merge-watch-token.sh).
+# ansible/semaphore/merge-watch.sops.yaml (scripts/merge-watch-token.sh). CI's status is read with the
+# token in ansible/semaphore/gitea-read.sops.yaml (scripts/gitea-read-token.sh).
 # State: ~/.local/state/merge-watch (the clone, the last commit handled, plan.log). To start over
 # from main as it is now: delete the file "last" there.
 set -euo pipefail
@@ -29,6 +30,10 @@ STATE=${MERGE_WATCH_STATE:-$HOME/.local/state/merge-watch}
 CLONE=$STATE/repo
 NTFY=https://ntfy.hughboi.cc/ci
 SECRETS=ansible/semaphore/merge-watch.sops.yaml
+GITEA_SECRET=ansible/semaphore/gitea-read.sops.yaml
+# Fetch the way this host's checkout does: Gitea over SSH with its read-only deploy key
+# (ansible/playbooks/docker/repo-checkout). The API below stays on localhost.
+ORIGIN=${MERGE_WATCH_ORIGIN:-$(git -C "$(dirname "${BASH_SOURCE[0]}")/.." remote get-url origin)}
 
 mkdir -p "$STATE"
 exec 9>"$STATE/lock"
@@ -48,8 +53,9 @@ on_error() {  # this script's own failure, at most one ntfy an hour
 }
 trap 'on_error $LINENO' ERR
 
-[[ -d $CLONE/.git ]] || git clone --quiet "$GITEA/$REPO.git" "$CLONE"
+[[ -d $CLONE/.git ]] || git clone --quiet "$ORIGIN" "$CLONE"
 cd "$CLONE"
+[[ $(git remote get-url origin) == "$ORIGIN" ]] || git remote set-url origin "$ORIGIN"
 # ntfy token of sender "ci" (apps/docker/ntfy/senders.tsv), for its own alerts and notify-deploy.sh
 NTFY_TOKEN=$(sops -d --extract '["senders"]["ci"]["token"]' ansible/ntfy-senders.sops.yaml 2>/dev/null || true)
 export NTFY_TOKEN
@@ -66,7 +72,20 @@ LAST=$(<"$STATE/last")
 [[ $LAST != "$NEW" ]] || exit 0
 
 # CI's verdict on the new main: the "All checks passed" job of the push run.
-if ! st=$(curl -fsS -m 15 "$GITEA/api/v1/repos/$REPO/commits/$NEW/status"); then
+# Read with the read-only Gitea token (scripts/gitea-read-token.sh); without that file, anonymously,
+# which works only while Gitea lets anyone read.
+GITEA_READ_TOKEN=""
+if [[ -f $GITEA_SECRET ]]; then
+  GITEA_READ_TOKEN=$(sops -d --extract '["gitea_read_token"]' "$GITEA_SECRET")
+fi
+gitea_get() {  # the token goes in on stdin, never as an argument
+  if [[ -n $GITEA_READ_TOKEN ]]; then
+    printf 'Authorization: token %s\n' "$GITEA_READ_TOKEN" | curl -fsS -m 15 -H @- "$1"
+  else
+    curl -fsS -m 15 "$1"
+  fi
+}
+if ! st=$(gitea_get "$GITEA/api/v1/repos/$REPO/commits/$NEW/status"); then
   echo "could not read the CI status of ${NEW:0:8}; the next run tries again"; exit 0
 fi
 ci=$(jq -r '[.statuses[]? | select((.context | startswith("CI / All checks passed")) and (.context | endswith("(push)")))]
@@ -105,7 +124,7 @@ for step in deploy apply; do
   if [[ $step == deploy ]]; then kind="Docker deploy"; else kind="Config apply"; fi
   if bash "scripts/$step-on-merge.sh" "$LAST" "$NEW" 2>&1 | tee "$log"; then
     if grep -qE ': deployed in |^To apply \(' "$log"; then
-      GITHUB_SERVER_URL=https://gitea.hughboi.cc GITHUB_REPOSITORY=$REPO GITHUB_SHA=$NEW GITHUB_TOKEN="" \
+      GITHUB_SERVER_URL=https://gitea.hughboi.cc GITHUB_REPOSITORY=$REPO GITHUB_SHA=$NEW GITHUB_TOKEN="$GITEA_READ_TOKEN" \
         bash scripts/ci/notify-deploy.sh "$kind" || true
     fi
   else
@@ -113,4 +132,4 @@ for step in deploy apply; do
       "$kind of ${NEW:0:8} failed on Athena: $(grep -m1 '::error::' "$log" | sed 's/::error:://' || true). Details: journalctl -u merge-watch on Athena." "$click"
   fi
 done
-unset SEMAPHORE_API_TOKEN
+unset SEMAPHORE_API_TOKEN GITEA_READ_TOKEN

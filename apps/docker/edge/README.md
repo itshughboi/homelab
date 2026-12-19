@@ -7,7 +7,7 @@ tags: [area/docker, type/readme]
 Traefik and nothing else, on the edge VM (`10.10.10.14`, VM 114, `opentofu/vms`). It has no Docker socket: every route is in [`dynamic/routes.yaml`](dynamic/routes.yaml). Why it exists and where it is going: [docs/Roadmap.md](../../../docs/Roadmap.md), Phase 4.
 
 > [!NOTE] In use since 2026-12-15
-> `*.hughboi.cc` points here (`network/dns/hughboi.cc.tsv`). To go back to dock-prod's Traefik, revert that file's change: every device follows within five minutes, and dock-prod's Traefik still serves every name until it is retired.
+> `*.hughboi.cc` points here (`network/dns/hughboi.cc.tsv`). To go back to dock-prod's Traefik, revert that file's change: every device follows within five minutes, but dock-prod's Traefik only serves its own apps and the torrent VM's: its old routes to Gitea, Semaphore, TrueNAS, UniFi and Synology were removed on 2026-12-18, because they skipped the login here (#798, H3). With the edge down, use those by address.
 
 ## Day to day
 

@@ -32,8 +32,6 @@
     src_dir: "{{ repo_dir }}/apps/docker/bind9"
     cfg_dir: /home/hughboi/bind9/config
     state_file: /home/hughboi/bind9/DEPLOYED_REV
-    # Gitea on this host directly: a DNS (or dock-prod Traefik) outage must not block a DNS fix.
-    git_url: http://10.10.10.8:3000/hughboi/homelab.git
     conf_files: [named.conf, named.conf.local, named.conf.options]
     dns_ip: 10.10.10.8
     zone: hughboi.cc
@@ -51,8 +49,9 @@
       ansible.builtin.shell: |
         set -euo pipefail
         before=$(git rev-parse HEAD)
-        git pull -q --ff-only {{ git_url }} main
-        git fetch -q origin 2>/dev/null || true   # keep origin/main current when DNS is up
+        # origin is Gitea on this host by address (docker/repo-checkout): a DNS or Traefik outage
+        # must not block a DNS fix.
+        git pull -q --ff-only origin main
         echo "$before $(git rev-parse HEAD)"
       args:
         chdir: "{{ repo_dir }}"

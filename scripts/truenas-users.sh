@@ -7,8 +7,9 @@
 #
 # A service user owns an app's dataset and never signs in: password disabled, no SMB, shell nologin,
 # home /var/empty, no role. Its group has the same name and number.
-# Create-only: never deletes or changes a user or group. One that exists but differs (another
-# number, a password, SMB, a shell) is reported with "!" and left alone.
+# Creates missing users and groups; never deletes one. One change to a user that exists: --apply
+# turns off its password and SMB (a service user never signs in). Anything else that differs
+# (another number, its group's number, a shell, a role) is reported with "!" and left alone.
 # Run it before scripts/truenas-datasets.sh, which needs the owners to exist.
 # Exit code without --apply: 0 nothing to change, 1 TrueNAS differs from the file, 2 an error.
 # SSH: TRUENAS_HOST (10.10.10.5), TRUENAS_USER (hughboi), SSH_KEY (~/.ssh/homelab-mac_id_ed25519).
@@ -38,19 +39,25 @@ changes=0; todo=()
 while IFS=$'\t' read -r name num purpose || [[ -n ${name:-} ]]; do
   [[ -z $name || $name == \#* ]] && continue
   [[ $name =~ ^[a-z][a-z0-9_-]{0,30}$ ]] || { echo "$FILE: not a username: $name"; exit 2; }
-  [[ $num =~ ^[0-9]+$ ]] && ((num >= 3000 && num < 60000)) || { echo "$FILE: $name: the number must be 3000-59999"; exit 2; }
+  [[ $num =~ ^[0-9]+$ ]] || { echo "$FILE: $name: the number is not a number"; exit 2; }
   u=$(call user.query "$(qs username "$name")" | jq -c '.[0] // empty')
+  # A new user gets a number from 3000 up; an older one keeps the number its files carry.
+  [[ -n $u ]] || ((num >= 3000 && num < 60000)) || { echo "$FILE: $name: a new user's number must be 3000-59999"; exit 2; }
   g=$(call group.query "$(qs group "$name")" | jq -c '.[0] // empty')
   if [[ -n $u ]]; then
     note=$(jq -r --argjson n "$num" '[
         (if .uid != $n then "has number \(.uid), the file says \($n)" else empty end),
         (if .group.bsdgrp_group != null and .group.bsdgrp_group != .username then "its group is \(.group.bsdgrp_group)" else empty end),
-        (if .password_disabled != true then "has a password" else empty end),
-        (if .smb == true then "is an SMB user" else empty end),
+        (if .group.bsdgrp_gid != null and .group.bsdgrp_gid != $n then "its group has number \(.group.bsdgrp_gid)" else empty end),
         (if (.shell // "" | test("nologin$")) | not then "has a shell (\(.shell))" else empty end),
         (if ((.roles // []) | length) > 0 then "has a role" else empty end)
       ] | if length > 0 then " ! " + join(", ") + " (not changed)" else "" end' <<<"$u")
-    echo "  ok       $name$note"
+    if [[ $(jq -r '.password_disabled != true or .smb == true' <<<"$u") == true ]]; then
+      echo "~ change   $name  $(jq -r '[(if .password_disabled != true then "has a password" else empty end), (if .smb == true then "is an SMB user" else empty end)] | join(", ")' <<<"$u") -> no password, no SMB$note"
+      todo+=("fix"$'\t'"$(jq -r .id <<<"$u")"$'\t'"$name"); ((++changes))
+    else
+      echo "  ok       $name$note"
+    fi
     continue
   fi
   other=$(call user.query "$(qn uid "$num")" | jq -r '.[0].username // empty')
@@ -62,13 +69,18 @@ while IFS=$'\t' read -r name num purpose || [[ -n ${name:-} ]]; do
     [[ -z $other ]] || { echo "$name: number $num belongs to group $other on TrueNAS"; exit 2; }
   fi
   echo "+ create   $name  (user and group $num; no password, no SMB, no shell)"
-  todo+=("$name"$'\t'"$num"$'\t'"$purpose"); ((++changes))
+  todo+=("create"$'\t'"$name"$'\t'"$num"$'\t'"$purpose"); ((++changes))
 done < "$FILE"
 
 if ((changes == 0)); then echo "TrueNAS service users match $FILE."; exit 0; fi
 if [[ $MODE != --apply ]]; then echo "$changes to change. To do it: scripts/truenas-users.sh --apply"; exit 1; fi
 for t in "${todo[@]}"; do
-  IFS=$'\t' read -r name num purpose <<<"$t"
+  if [[ $t == fix$'\t'* ]]; then
+    IFS=$'\t' read -r _ id name <<<"$t"
+    call user.update "$id" '{"password_disabled": true, "smb": false}' >/dev/null
+    continue
+  fi
+  IFS=$'\t' read -r _ name num purpose <<<"$t"
   gid=$(call group.query "$(qs group "$name")" | jq -r '.[0].id // empty')
   if [[ -z $gid ]]; then
     call group.create "$(jq -cn --arg n "$name" --argjson g "$num" '{name: $n, gid: $g, smb: false}')" >/dev/null

@@ -22,7 +22,7 @@ In Semaphore: template `log-shipper`. It installs or updates Alloy, writes the c
 
 Keep in mind:
 
-- **A new host:** add it to `log_shipper` in `hosts.ini` and its address to the Loki (3100) and Prometheus (9090) lines of `published_ports_allow` in `host_vars/monitor.yaml`, run the `published-ports-firewall` playbook on `monitor`, then this one. Without the firewall step the check at the end fails (nothing sent).
+- **A new host:** add it to `log_shipper` in `hosts.ini` and its address to the Loki (3101) and Prometheus (9091) lines of `published_ports_allow` in `host_vars/monitor.yaml`, run the `published-ports-firewall` playbook on `monitor`, then this one. Without the firewall step the check at the end fails (nothing sent).
 - **The journal only.** On Ubuntu everything in `/var/log/syslog` is in the journal too, so there is no second file source. On `unifi` that covers unpoller, the OS and the UniFi OS Server service; what Ubiquiti's Podman container keeps in its own files inside the container is not shipped.
 - **From Grafana's apt repository, held at the pinned version.** `apt upgrade` leaves it alone; a new version is a change to `alloy_version` and a run of this playbook.
 - **Listens on localhost only** (12345, the UI and metrics). Nothing is opened on the VM.

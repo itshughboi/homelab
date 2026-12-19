@@ -12,6 +12,8 @@ spec:
   routes:
     - match: Host(`home.hughboi.cc`)
       kind: Rule
+      middlewares:
+        - name: sso
       services:
         - name: homepage
           port: 3000

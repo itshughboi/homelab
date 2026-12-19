@@ -7,7 +7,7 @@ reviewed: 2026-12-18
 
 **URL:** https://semaphore.hughboi.cc **Docs:** https://docs.semaphoreui.com/
 
-Web UI for running Ansible playbooks. Used to trigger automation tasks across the homelab without SSH-ing into machines manually — backups, updates, provisioning, maintenance, and the Docker deploys on merge (`sops-deploy`). Semaphore itself holds no schedules: scheduled jobs are started by the scheduled-jobs timers on Athena (`ansible/semaphore/scheduled-jobs.tsv`), which call the templates in `ansible/semaphore/templates.json`. Sign-in is Pocket ID.
+Web UI for running Ansible playbooks. Used to trigger automation tasks across the homelab without SSH-ing into machines manually — backups, updates, provisioning, maintenance, and the Docker deploys on merge (`sops-deploy`). Semaphore itself holds no schedules: scheduled jobs are started by the scheduled-jobs timers on Athena (`ansible/semaphore/scheduled-jobs.tsv`), which call the templates in `ansible/semaphore/templates.json`. Pocket ID comes first (the edge's `pocket-login`, group `admin`), then Semaphore's own login; API tokens skip Pocket ID for `/api/project/` only.
 
 By hand (first run, a fresh install): [MANUAL.md](MANUAL.md).
 

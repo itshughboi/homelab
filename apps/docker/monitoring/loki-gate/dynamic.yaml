@@ -1,11 +1,10 @@
-# The gate in front of Loki, Prometheus and Alertmanager (compose.yaml, loki-gate). A Go template:
-# LOKI_PLAIN=off / METRICS_PLAIN=off close the old plain ports. The server certificate (loki.crt, SAN
-# 10.10.10.12) serves every TLS port.
+# The gate in front of Loki, Prometheus and Alertmanager (compose.yaml, loki-gate). Every port is TLS
+# and asks the client for a certificate from the lab CA (mutual TLS): each host has its own
+# (ansible/playbooks/ubuntu/lab-tls). The server certificate (loki.crt, SAN 10.10.10.12) serves all three.
 #
-#   3101 (loki-tls)  TLS, and the client must show a certificate from the lab CA (mutual TLS):
-#                    every sender has its own (ansible/playbooks/ubuntu/lab-tls)
-#   3100 (loki)      plain HTTP, no login: only while senders move to 3101. Its access log shows
-#                    who still uses it (README, "Who still uses the plain port").
+#   3101 (loki-tls)  Loki
+#   9091 (prom-tls)  Prometheus: UI, API, remote write
+#   9095 (am-tls)    Alertmanager's API
 http:
   routers:
     loki-tls:
@@ -13,12 +12,6 @@ http:
       rule: "PathPrefix(`/`)"
       service: loki
       tls: {}
-{{ if ne (env "LOKI_PLAIN") "off" }}    loki-plain:
-      entryPoints: [loki]
-      rule: "PathPrefix(`/`)"
-      service: loki
-{{ end }}    # Prometheus 9091 and Alertmanager 9095: mutual TLS like Loki's 3101. Plain 9090 / 9093 while
-    # clients move (METRICS_PLAIN=off closes them).
     prom-tls:
       entryPoints: [prom-tls]
       rule: "PathPrefix(`/`)"
@@ -29,15 +22,6 @@ http:
       rule: "PathPrefix(`/`)"
       service: alertmanager
       tls: {}
-{{ if ne (env "METRICS_PLAIN") "off" }}    prom-plain:
-      entryPoints: [prom]
-      rule: "PathPrefix(`/`)"
-      service: prometheus
-    am-plain:
-      entryPoints: [am]
-      rule: "PathPrefix(`/`)"
-      service: alertmanager
-{{ end }}
   services:
     loki:
       loadBalancer:

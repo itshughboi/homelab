@@ -8,4 +8,5 @@ metadata:
       exec:
         path: ksops
 files:
+  - ./gitea-registry.sops.yaml
   - ./setbook-env.sops.yaml
