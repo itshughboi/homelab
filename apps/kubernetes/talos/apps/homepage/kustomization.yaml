@@ -30,6 +30,56 @@ configMapGenerator:
       - config/proxmox.yaml
       - config/custom.css
       - config/custom.js
+  # The tiles' logos (made by icons.sh)
+  - name: homepage-icons
+    namespace: homepage
+    files:
+      - config/icons/adguard-home.png
+      - config/icons/anonaddy.png
+      - config/icons/argo-cd.png
+      - config/icons/cilium.png
+      - config/icons/ezbookkeeping.png
+      - config/icons/fasten-health.svg
+      - config/icons/filebrowser.png
+      - config/icons/freshrss.png
+      - config/icons/gitea.png
+      - config/icons/github-light.png
+      - config/icons/grafana.png
+      - config/icons/headlamp.png
+      - config/icons/hoarder.png
+      - config/icons/immich.png
+      - config/icons/it-tools-light.png
+      - config/icons/jellyfin.png
+      - config/icons/navidrome.png
+      - config/icons/longhorn.svg
+      - config/icons/mdi-backup-restore.svg
+      - config/icons/mdi-bell-alert-outline.svg
+      - config/icons/mdi-bell-outline.svg
+      - config/icons/mdi-book-open-page-variant.svg
+      - config/icons/mdi-bookshelf.svg
+      - config/icons/mdi-broadcast.svg
+      - config/icons/mdi-bullseye-arrow.svg
+      - config/icons/mdi-calendar.svg
+      - config/icons/mdi-music-box-multiple.svg
+      - config/icons/mdi-ticket-confirmation-outline.svg
+      - config/icons/mealie.png
+      - config/icons/ntfy.png
+      - config/icons/paperless.png
+      - config/icons/pastebin.png
+      - config/icons/pocket-id-light.png
+      - config/icons/prometheus.png
+      - config/icons/proxmox.png
+      - config/icons/reddit.png
+      - config/icons/romm.png
+      - config/icons/searxng.png
+      - config/icons/semaphore.png
+      - config/icons/syncthing.svg
+      - config/icons/synology-dsm.png
+      - config/icons/traefik.png
+      - config/icons/truenas.png
+      - config/icons/unifi.png
+      - config/icons/vaultwarden-light.png
+      - config/icons/youtube.png
 patches:
   # Homepage refuses requests for hosts not in HOMEPAGE_ALLOWED_HOSTS. The secret holds the first
   # name only; env beats envFrom, so both names are set here.
@@ -85,7 +135,12 @@ patches:
                   - name: homepage-config
                     mountPath: /app/config/custom.js
                     subPath: custom.js
+                  - name: homepage-icons
+                    mountPath: /app/public/icons
             volumes:
+              - name: homepage-icons
+                configMap:
+                  name: homepage-icons
               - name: homepage-config
                 configMap:
                   name: homepage-config

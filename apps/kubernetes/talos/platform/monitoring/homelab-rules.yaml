@@ -97,7 +97,9 @@ spec:
             description: "Longhorn volume {{ $labels.volume }} is faulted - data may be at risk."
 
         - alert: LonghornNodeStorageFull
-          expr: (1 - longhorn_node_storage_reservable_bytes / longhorn_node_storage_capacity_bytes) * 100 > 85
+          # Not longhorn_node_storage_reservable_bytes: Longhorn has no such metric, so until
+          # 2026-12-19 this alert could never fire.
+          expr: longhorn_node_storage_usage_bytes / longhorn_node_storage_capacity_bytes * 100 > 85
           for: 5m
           labels:
             severity: warning

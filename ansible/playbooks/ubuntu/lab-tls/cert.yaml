@@ -9,7 +9,7 @@
   ansible.builtin.file:
     path: "{{ tls_dir }}/{{ cert.name }}.key"
     owner: root
-    group: "{{ key_group }}"
+    group: "{{ cert.key_gid | default(key_group) }}"
     mode: "0640"
 
 - name: "Good past the renewal window, from this CA, for this name and key: {{ cert.name }}"
@@ -43,7 +43,7 @@
         set -o pipefail
         sops -d --extract '["ca_key"]' {{ ca_key_src | quote }} \
           | {{ ansible_playbook_python }} {{ (playbook_dir ~ '/files/sign.py') | quote }} {{ ca_crt_src | quote }} \
-              {{ csr.stdout | b64encode }} {{ inventory_hostname }} {{ cert.kind }} {{ valid_days }} {{ cert.sans | map('quote') | join(' ') }}
+              {{ csr.stdout | b64encode }} {{ inventory_hostname }} {{ cert.kind | default('server') }} {{ valid_days }} {{ cert.sans | map('quote') | join(' ') }}
       args:
         executable: /bin/bash
       delegate_to: localhost

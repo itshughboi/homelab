@@ -113,6 +113,8 @@ for f in md:
 for s in status:
     if s[0][0] in 'DR' and not s[1].endswith('.md'):
         old = s[1]
+        # a file from the repo root is only a name: the same name elsewhere is another file
+        if '/' not in old and subprocess.run(['git', 'ls-files', '--', f'*/{old}'], capture_output=True, text=True).stdout.strip(): continue
         hits = subprocess.run(['git', 'grep', '-n', '-F', old, '--', '*.md', ':!**/_sunset/**', ':!docs/audits/**', ':!docs/history/**'], capture_output=True, text=True).stdout.strip()
         for h in hits.split('\n') if hits else []:
             errors.append(f'{h.split(":")[0]}:{h.split(":")[1]}: names {old}, which this branch {"renamed to " + s[2] if s[0][0] == "R" else "deleted"}')

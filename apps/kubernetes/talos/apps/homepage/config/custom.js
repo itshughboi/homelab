@@ -81,7 +81,8 @@
   // every HEAD request (what siteMonitor sends) with 400, so that check always reads down.
   const PBS_BY_API = ["PBS"];
   const VM_APPS = {
-    "dock-prod": ["Immich", "Jellyfin"],
+    "dock-prod": ["Immich", "Jellyfin", "Music",
+    ],
     athena: ["Gitea", "Semaphore", "Docs"],
     monitor: ["Grafana", "Prometheus", "Ntfy"],   // Grafana dashboards (Uptime, Nodes) are in the links row at the bottom, not tiles
     edge: ["Traefik"],
@@ -143,10 +144,25 @@
   const ABBR = { Vaultwarden: "VW", "Paperless-ngx": "PL", Jellyfin: "JF", "YT Archive": "YT", "File Quantum": "FQ", "Pocket ID": "PI", Unifi: "UF", Gitea: "GT", "Argo CD": "AR", Headlamp: "HL", Grafana: "GF", Hubble: "HB", Adguard: "AG", "cert-manager": "CM", ExternalDNS: "ED", Romm: "RM", SearXNG: "SX", Syncthing: "ST", ezBookKeeping: "EZ", Nodes: "NE", Hoarder: "HO" };
   const abbr = (n) => { if (ABBR[n]) return ABBR[n]; const w = n.replace(/[^A-Za-z0-9 ]/g, " ").trim().split(/\s+/); return (w.length > 1 ? w[0][0] + w[1][0] : n.replace(/[^A-Za-z]/g, "").slice(0, 2)).toUpperCase(); };
   const proxy = (t, endpoint) => "/api/services/proxy?group=" + encodeURIComponent(t[0]) + "&service=" + encodeURIComponent(t[1]) + "&index=" + t[2] + "&endpoint=" + endpoint;
-  const getJSON = (u) => fetch(u).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  // Homepage's own tiles, hidden once this has drawn, repeat every status check (40 of them) every few
+  // seconds. From then on they get a ready answer here instead; `ask` is this script's real fetch.
+  const ask = window.fetch.bind(window);
+  window.fetch = (u, o) => (document.body.classList.contains("mix-on") && /^\/api\/siteMonitor\?/.test(String(u && u.url ? u.url : u))
+    ? Promise.resolve(new Response('{"status":200,"latency":0}', { headers: { "Content-Type": "application/json" } })) : ask(u, o));
+  const getJSON = (u) => ask(u).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   // One PromQL query -> [{m: labels, v: number}], or null when nothing answered.
   const prom = (t, q) => getJSON(proxy(t, "query") + "&query=" + encodeURIComponent(JSON.stringify({ query: q })))
     .then((j) => (j && j.data && Array.isArray(j.data.result) ? j.data.result.map((s) => ({ m: s.metric || {}, v: parseFloat(s.value[1]) })) : null));
+  // Many PromQL queries in one request (a page load used to make 36, which is slow on a poor
+  // connection): each gets a label q with its number, and the answer is taken apart by it. If the one
+  // big query does not answer (one bad query spoils it), they are asked one by one as before.
+  async function promAll(t, qs) {
+    const rows = await prom(t, qs.map((q, i) => 'label_replace(' + q + ', "q", "' + i + '", "", "")').join(" or "));
+    if (!rows) return Promise.all(qs.map((q) => prom(t, q)));
+    const out = qs.map(() => []);
+    rows.forEach((x) => { const i = x.m.q; delete x.m.q; if (out[i]) out[i].push(x); });
+    return out;
+  }
   const by = (rows, key) => { const o = {}; (rows || []).forEach((r) => { o[r.m[key] || "_"] = r.v; }); return o; };
   const one = (rows) => (rows && rows.length ? rows[0].v : null);
 
@@ -167,11 +183,12 @@
     const pod = m.pod ? (m.namespace ? m.namespace + "/" : "") + m.pod.replace(/-[a-z0-9]{8,10}-[a-z0-9]{5}$/, "") : "";
     return [m.host, m.name, m.backup, m.datastore, pod || (m.namespace && !inst ? m.namespace : ""), m.node || inst, !m.host && !inst ? m.job : ""].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).slice(0, 2).join(" · ");
   }
-  async function loadMetrics() {
-    const C = (q) => prom(CENTRAL, q), T = (q) => prom(TALOS, q);
+  async function loadMetrics(onFirst) {
+    const C = (q) => q, T = C;   // both are the central Prometheus now (CENTRAL, TALOS)
     const hw = 'max by (instance, chip_name) (node_hwmon_temp_celsius * on (instance, chip) group_left (chip_name) node_hwmon_chip_names)';
     const firing = 'ALERTS{alertstate="firing", alertname!~"Watchdog|InfoInhibitor"}';
-    const r = await Promise.all([
+    const rest = Promise.all([getJSON(proxy(TRUENAS, "pools")), getJSON(proxy(TRUENAS, "dataset")), getJSON(proxy(PBS, "status/datastore-usage")), getJSON("/api/widgets/kubernetes")]);
+    const r = await promAll(CENTRAL, [
       C('up{job="node"}'),
       C('100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job="node", mode="idle"}[2m])))'),
       C('100 * (1 - node_memory_MemAvailable_bytes{job="node"} / node_memory_MemTotal_bytes{job="node"})'),
@@ -209,6 +226,7 @@
     ]);
     const [nUp, nCpu, nMem, nDisk, nUpt, nLoad, nHw, gInfo, gUp, gCpu, gMem, gUpt, gRx, gTx, cAl, cFor, bAge, bMax, uniUp, wanRx, wanTx,
       tAl, tFor, synP, synF, lhP, lhF, kReady, argoN, argoS, argoSick, argoOff, cron, certD, nsCpu, nsMem] = r;
+    if (r.every((x) => x == null) && D.at) return false;   // nothing answered: keep what is drawn, with its age
     D.ns = { cpu: by(nsCpu, "namespace"), mem: by(nsMem, "namespace") };
     D.central = nUp != null; D.talos = Array.isArray(kReady) && kReady.length > 0;   // the cluster's node metrics reach the central Prometheus
     D.node = { up: by(nUp, "instance"), cpu: by(nCpu, "instance"), mem: by(nMem, "instance"), disk: by(nDisk, "instance"), upt: by(nUpt, "instance"), load: by(nLoad, "instance") };
@@ -231,7 +249,9 @@
       // name, sync and health per app that isn't Synced + Healthy; manual = an app that only syncs when you press Sync (cilium)
       off: (argoOff || []).map((s) => ({ name: s.m.name, sync: s.m.sync_status, health: s.m.health_status, manual: s.m.autosync_enabled === "false" }))
         .sort((a, b) => a.manual - b.manual || a.name.localeCompare(b.name)) }; D.certDays = one(certD);
-    const [pools, ds, pbs, k8s] = await Promise.all([getJSON(proxy(TRUENAS, "pools")), getJSON(proxy(TRUENAS, "dataset")), getJSON(proxy(PBS, "status/datastore-usage")), getJSON("/api/widgets/kubernetes")]);
+    D.at = Date.now();
+    onFirst();   // draw now; the storage numbers (TrueNAS takes the longest) follow
+    const [pools, ds, pbs, k8s] = await rest;
     D.pools = Array.isArray(pools) && Array.isArray(ds) ? pools.filter((p) => p.name !== "boot-pool").map((p) => { const d = ds.find((x) => x.pool === p.name && x.name === p.name);
       const u = d && d.used ? d.used.parsed : null, f = d && d.available ? d.available.parsed : null; return { name: p.name, healthy: p.healthy, used: u, free: f, p: u != null && f != null ? (100 * u) / (u + f) : null }; }) : null;
     const pd = pbs && Array.isArray(pbs.data) ? pbs.data : Array.isArray(pbs) ? pbs : null;
@@ -239,6 +259,7 @@
     // PBS's status dot: its API answered with datastores (see PBS_BY_API).
     PBS_BY_API.forEach((n) => { D.mon[n] = D.pbs ? "ok" : "bad"; D.code[n] = null; });
     D.k8s = k8s && Array.isArray(k8s.nodes) ? k8s : null;
+    return true;
   }
   async function loadServices() {
     const g = await getJSON("/api/services"); if (!Array.isArray(g)) return;
@@ -250,7 +271,7 @@
     // check is done.
     await Promise.all(Object.values(D.svc).filter((s) => !PBS_BY_API.includes(s.name)).map((s) => {
       const ac = new AbortController(); const t = setTimeout(() => ac.abort(), 10000);
-      return fetch("/api/siteMonitor?groupName=" + encodeURIComponent(s.group) + "&serviceName=" + encodeURIComponent(s.name), { signal: ac.signal })
+      return ask("/api/siteMonitor?groupName=" + encodeURIComponent(s.group) + "&serviceName=" + encodeURIComponent(s.name), { signal: ac.signal })
         .then((r) => (r.status === 400 ? { none: true } : r.ok ? r.json() : null)).catch(() => null)
         .then((j) => { clearTimeout(t); D.mon[s.name] = j && j.none ? null : j && typeof j.status === "number" ? (j.status < 400 ? "ok" : "bad") : "bad";
           D.code[s.name] = j && typeof j.status === "number" && j.status >= 400 ? j.status : null; drawSoon(); });
@@ -440,6 +461,8 @@
     const left = add(el("div", "mx-brand"), el("span", "mx-title", "homelab"),
       el("span", "mx-date", new Date().toLocaleString("en-US", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).replace(/,/g, " ·")));
     const right = el("div", "mx-tools");
+    const old = D.at ? Date.now() - D.at : 0;
+    if (old > 90000) left.appendChild(el("span", "mx-date mx-old", "numbers from " + ago(old / 1000) + " ago, updating\u2026"));
     // The weather sits right after the date and time, wide or condensed
     if (D.weather) { const w = D.weather, wet = WET(w.code); const box = el("div", "mx-weather" + (wet ? " wet" : "")); box.title = WEATHER.where + ", now";
       if (wet) { const ic = el("span", "mx-wet"); ic.innerHTML = WET_ICON[wet]; box.appendChild(ic); }
@@ -564,17 +587,15 @@
     } else grid.appendChild(el("span", "mx-dim", "no answer from the cluster"));
     return add(p, grid);
   }
-  // The tile's icon, from the same places Homepage takes it (services.yaml "icon"): a file name is a
-  // dashboard-icons image, mdi-<name> a Material Design icon. No icon, or one that doesn't load: the
-  // two-letter chip.
+  // The tile's icon (services.yaml "icon"), from our own small copies: config/icons, made by icons.sh. No
+  // icon, or one that doesn't load: the two-letter chip.
   function tileIcon(s, name) {
     const chip = el("span", "mx-abbr", abbr(name)), ic = s.icon || "";
     if (!ic || /^(si|sh)-/.test(ic)) return chip;
-    if (ic.startsWith("mdi-")) { const m = el("span", "mx-ico mdi"), u = "url(https://cdn.jsdelivr.net/npm/@mdi/svg@7.4.47/svg/" + ic.slice(4).replace(/-#.*$/, "") + ".svg)";
+    if (ic.startsWith("mdi-")) { const m = el("span", "mx-ico mdi"), u = "url(/icons/" + ic.replace(/-#.*$/, "") + ".svg)";
       m.style.webkitMaskImage = u; m.style.maskImage = u; return m; }
-    const ext = (/\.(svg|webp|png)$/.exec(ic) || [0, "png"])[1];
     const im = el("img", "mx-ico"); im.alt = ""; im.loading = "lazy"; im.onerror = () => im.replaceWith(chip);
-    im.src = /^(https?:)?\//.test(ic) ? ic : "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/" + ext + "/" + ic.replace(/\.(svg|webp|png)$/, "") + "." + ext;
+    im.src = /^(https?:)?\//.test(ic) ? ic : "/icons/" + (/\.(svg|webp|png)$/.test(ic) ? ic : ic + ".png");
     return im;
   }
   function appTile(name) {
@@ -676,29 +697,51 @@
     drawPending = true;
     setTimeout(() => { drawPending = false; draw(); }, 250);
   }
-  async function refresh() {
-    try { await loadMetrics(); ready = true; draw(); } catch (e) { console.error("[mix] not drawn:", e); }
+  // ---- the last numbers, kept in this browser ------------------------------------------------
+  // Opening the page draws them at once and fresh ones replace them a moment later. The header says how
+  // old they are while that lasts (and when the lab does not answer). The calendar is not kept: private.
+  const LAST = "mx-last", KEEP = 7 * 86400000;
+  function remember() {
+    const o = Object.assign({}, D); delete o.cal;
+    store.set(LAST, JSON.stringify(o));
   }
-  // The numbers first (about a second), then the tiles' status dots and the weather fill in.
+  function recall() {
+    try { const o = JSON.parse(store.get(LAST) || "null");
+      if (!o || !o.at || Date.now() - o.at > KEEP) return;
+      Object.assign(D, o); ready = true; draw();
+    } catch (e) { ready = false; console.warn("[mix] last numbers not usable:", e); store.set(LAST, "null"); }
+  }
+  let refreshing = false;
+  async function refresh() {
+    if (refreshing) return;
+    refreshing = true;
+    try { if (await loadMetrics(() => { if (!ready) { ready = true; draw(); } })) { ready = true; remember(); } if (ready) draw(); }
+    catch (e) { console.error("[mix] not drawn:", e); }
+    refreshing = false;
+  }
+  const visible = (f) => () => { if (!document.hidden) f(); };   // a tab nobody looks at asks for nothing
   async function start() {
     console.info("[mix] starting");
     // The script is running: keep Homepage's own tiles hidden (custom.css) however long the first
     // numbers take on a slow connection, and retry quickly until they arrive.
     document.body.classList.add("mix-loading");
-    for (let wait = 2000; !ready; wait = Math.min(wait * 2, 30000)) {
+    recall();
+    for (let wait = 2000, first = true; first || !ready; wait = Math.min(wait * 2, 30000), first = false) {
       await refresh();
       if (!ready) await new Promise((r) => setTimeout(r, wait));
     }
-    loadServices().then(() => ready && draw()).catch((e) => console.warn("[mix] services:", e));
-    loadWeather().then(() => ready && draw()).catch(() => {});
+    loadServices().then(() => { remember(); draw(); }).catch((e) => console.warn("[mix] services:", e));
+    loadWeather().then(() => { remember(); draw(); }).catch(() => {});
     loadAlertmanager().then(() => ready && draw()).catch(() => {});
     loadCalendar().then(() => ready && draw()).catch(() => {});
-    setInterval(() => loadCalendar().then(() => ready && draw()).catch(() => {}), 600000);
-    setInterval(refresh, 30000);
-    setInterval(() => loadAlertmanager().then(() => ready && draw()).catch(() => {}), 60000);
-    setInterval(() => loadServices().then(() => ready && draw()).catch(() => {}), 120000);
-    setInterval(() => loadWeather().then(() => ready && draw()).catch(() => {}), 1800000);
-    setInterval(() => { if (ready && flipAuto) { flipTab = (flipTab + 1) % 2; draw(); } }, 20000);   // the Proxmox / Talos flipper
+    setInterval(visible(() => loadCalendar().then(() => ready && draw()).catch(() => {})), 600000);
+    setInterval(visible(refresh), 30000);
+    // Back to the tab: what is drawn stays, and fresh numbers come if it is older than half a minute.
+    document.addEventListener("visibilitychange", visible(() => { if (Date.now() - (D.at || 0) > 30000) { draw(); refresh(); } }));
+    setInterval(visible(() => loadAlertmanager().then(() => ready && draw()).catch(() => {})), 60000);
+    setInterval(visible(() => loadServices().then(() => ready && draw()).catch(() => {})), 120000);
+    setInterval(visible(() => loadWeather().then(() => ready && draw()).catch(() => {})), 1800000);
+    setInterval(() => { if (ready && flipAuto && !document.hidden) { flipTab = (flipTab + 1) % 2; draw(); } }, 20000);   // the Proxmox / Talos flipper
   }
   document.addEventListener("click", () => { if (themeOpen) { themeOpen = false; draw(); } });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && themeOpen) { themeOpen = false; draw(); } });

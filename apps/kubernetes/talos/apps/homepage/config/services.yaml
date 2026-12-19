@@ -122,7 +122,7 @@
       description: NAS · 10.10.10.87
       icon: synology-dsm.png
       # Through the edge: the firewall lets Talos reach the edge on 443, not DSM's own ports.
-      siteMonitor: https://synology.hughboi.cc
+      siteMonitor: https://synology.hughboi.cc/robots.txt   # login-free for the cluster (edge: synology-health)
       # The Synology's numbers come from the cluster's snmp exporter, forwarded to the central
       # Prometheus (cluster="talos"); custom.js reads everything through the Unifi tile now.
       widget:
@@ -200,6 +200,11 @@
       icon: jellyfin.png
       # Jellyfin's own health path ("Healthy"): / redirects, and Homepage's check got a 431.
       siteMonitor: https://jellyfin.hughboi.cc/health
+  - Music:
+      href: https://music.hughboi.cc
+      description: Live shows · player
+      icon: navidrome.png
+      siteMonitor: https://music.hughboi.cc/manifest.webmanifest   # a static file, no login (apps/docker/music)
   # The central Grafana and Prometheus on the monitor VM. Prometheus's check asks its query path
   # (metrics.hughboi.cc, open to the Talos nodes), so a green dot means it answers queries.
   - Grafana:
@@ -246,7 +251,7 @@
       href: https://semaphore.hughboi.cc
       description: Ansible runs · Athena
       icon: semaphore.png
-      siteMonitor: https://semaphore.hughboi.cc
+      siteMonitor: https://semaphore.hughboi.cc/api/ping   # login-free for the cluster (edge: semaphore-health)
   # The repo's docs as a website (apps/docker/docs on Athena, built from docs/ on every merge)
   - Docs:
       href: https://docs.hughboi.cc

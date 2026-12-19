@@ -109,7 +109,7 @@ Policy for where alerts go: [docs/Notifications.md](../../../docs/Notifications.
 
 ## Alertmanager
 
-Every alert in the lab ends up here and in its HA peer in the Talos cluster (`10.10.30.74`). The two gossip on 9094 (TCP and UDP; UniFi allows Talos → `10.10.10.12:9094`) and must share `--cluster.label=monitoring/kube-prometheus-stack-alertmanager`. Check the pair: UI → Status → Cluster shows 2 peers. ntfy runs on this VM too (`apps/docker/ntfy`): with this VM down, the Talos Alertmanager still reaches Discord, and healthchecks.io notices the missing Watchdog.
+Every alert in the lab ends up here and in its HA peer in the Talos cluster (`10.10.30.74`). The two gossip on 9094 over mutual TLS (TCP only; certificates from the lab CA, `alertmanager/cluster-tls.yaml` here and `clusterTLS` on the Talos side, changed together; UniFi allows Talos → `10.10.10.12:9094`) and must share `--cluster.label=monitoring/kube-prometheus-stack-alertmanager`. Check the pair: UI → Status → Cluster shows 2 peers. ntfy runs on this VM too (`apps/docker/ntfy`): with this VM down, the Talos Alertmanager still reaches Discord, and healthchecks.io notices the missing Watchdog.
 
 ## Who can reach the ports
 
@@ -122,13 +122,12 @@ Grafana, Loki, Prometheus and Alertmanager have no login of their own (Grafana's
 | 9091 Prometheus (mutual TLS) | dock-prod, runner, unifi, edge, auth | The Alloys (remote write), Traefik (prometheus.hughboi.cc, metrics.hughboi.cc) |
 | 9095 Alertmanager (mutual TLS) | edge | Traefik (alertmanager.hughboi.cc) |
 | 2586 ntfy | edge | Traefik (ntfy.hughboi.cc) |
-| 9094 gossip, TCP and UDP | the six Talos nodes | The Talos Alertmanager |
+| 9094 gossip (mutual TLS, TCP) | the six Talos nodes | The Talos Alertmanager |
 
 The list is `published_ports_allow` in [`ansible/inventories/host_vars/monitor.yaml`](../../../ansible/inventories/host_vars/monitor.yaml), applied by [`playbooks/docker/published-ports-firewall`](../../../ansible/playbooks/docker/published-ports-firewall/main.yaml) (also part of `ubuntu/setup-monitor`). A new client is a line there and a run of that playbook. Anything dropped is logged: `sudo journalctl -k --grep published-ports-drop` on this VM shows who tried.
 
 ## Known gaps
 
-- The Alertmanager gossip with the Talos cluster (9094) is not encrypted yet (#798, H5).
 - Your Mac arrives through the Tailscale gateway with its address replaced by the gateway's (`10.10.80.10`), so every tailnet device the Tailscale policy lets into Management passes too.
 - The Talos cluster reaches Prometheus and Loki through the edge Traefik, so with the edge down the cluster's metrics stop arriving (its own Prometheus keeps two days).
 

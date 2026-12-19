@@ -112,6 +112,7 @@ The third column says what a script can change. "with `--apply`" means: without 
 | `semaphore-templates.sh` | Semaphore's task templates vs `ansible/semaphore/templates.json`: compare, apply, export | Semaphore, with `--apply` |
 | `known-hosts.sh` | The SSH host keys Semaphore's Ansible trusts: scans every inventory host into `ansible/known_hosts` (after a host is rebuilt or added; read the diff) | the file, you commit it |
 | `lab-ca.sh` | Makes the lab CA once: the certificate (ansible/files/lab-ca.crt) and its key, encrypted (ansible/lab-ca.sops.yaml) | the two files, you commit them |
+| `alertmanager-peer-cert.sh` | Makes or renews the Talos Alertmanager's certificate for the gossip with the central one (lab CA, one year), as an encrypted Secret | `apps/kubernetes/talos/platform/alertmanager-gossip-tls.sops.yaml`, you commit it |
 | `semaphore-run.sh` | Start one Semaphore template by name, wait, fail if it fails (used by `scheduled-jobs.sh`) | whatever that template does |
 | `scheduled-jobs.sh` | Start the templates of one cadence (weekly, monthly, quarterly) from `ansible/semaphore/scheduled-jobs.tsv`, or one by name; run by the timers on Athena (`ansible/playbooks/ubuntu/scheduled-jobs`), ntfy on a failure | whatever those templates do |
 

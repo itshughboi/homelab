@@ -96,6 +96,7 @@ hubble:
           regex: 'hubble_flows_to_world_total;(10|192\.168|172\.(1[6-9]|2[0-9]|3[01]))\..*'
           targetLabel: __tmp_private
           replacement: "true"
+          action: replace    # the default, written out: the API server adds it, and Argo CD then shows a diff
         - sourceLabels: [__name__, __tmp_private]
           regex: 'hubble_flows_to_world_total;'
           action: drop

@@ -16,6 +16,7 @@ Why things changed: overhauls, incidents, migrations, retirements. The decisions
 | 2026-10-25 | [Vaultwarden backups through n8n, retired](2026-10-25-vaultwarden-n8n-backups-retired.md) |
 | 2026-11-27 | [The UniFi firewall cleaned up](2026-11-27-unifi-firewall-cleanup.md) |
 | 2026-10-22 | [Ansible overhaul](2026-10-22-ansible-overhaul.md) |
+| 2026-10-20 | [Every app on the first Talos lab](2026-10-20-first-talos-lab.md) |
 | 2026-10-21 | [Pocket ID login for Vaultwarden, tried and removed](2026-10-21-vaultwarden-sso-tried.md) |
 | 2026-10-21 | [Hoarder became Karakeep](2026-10-21-hoarder-to-karakeep.md) |
 | 2026-07-18 | [RomM reconciled with what was running](2026-07-18-romm-reconciled.md) |

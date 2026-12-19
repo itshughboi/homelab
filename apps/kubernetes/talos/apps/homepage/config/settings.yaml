@@ -35,26 +35,40 @@ providers:
 #                 dock-prod | Athena · monitor · unifi, then Talos · platform | Talos · apps
 #   narrower:     the same groups, full or half width, rail first.
 # The group names must match services.yaml. style/columns only matter if that CSS is removed.
+#
+# Tabs: the tiles are on the second one. custom.js draws the page from the same services.yaml, and tiles
+# on a tab that is not open are not there at all; before (2026-12-19) they sat behind the panel and
+# every visit paid for them: about 110 status checks and widget calls and 900 KB of logos. If the
+# script ever fails, the tabs show and "Tiles" has everything.
 layout:
+  Bookmarks:
+    tab: Home
   Status:
     style: column
+    tab: Tiles
     icon: mdi-pulse
   Storage:
     style: column
+    tab: Tiles
     icon: mdi-database-outline
   Proxmox:
     style: row
+    tab: Tiles
     columns: 4
     icon: mdi-server
   dock-prod:
     style: column
+    tab: Tiles
     icon: mdi-docker
   Athena · monitor · unifi:
     style: column
+    tab: Tiles
     icon: mdi-lan
   Talos · platform:
     style: column
+    tab: Tiles
     icon: mdi-kubernetes
   Talos · apps:
     style: column
+    tab: Tiles
     icon: mdi-apps

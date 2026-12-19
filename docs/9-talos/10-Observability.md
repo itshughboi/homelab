@@ -52,7 +52,7 @@ Needs the `grafana-admin` Secret (chapter 8) to exist first, and for the in-clus
 | `grafana.additionalDataSources: Loki` | Logs next to metrics |
 | `additionalScrapeConfigs: bind9 → 10.10.10.8:9119` | BIND9 metrics from the `bind-exporter` container on Athena |
 | `prometheusSpec.additionalAlertManagerConfigs` → `alertmanager.hughboi.cc` (HTTPS) | Sends this cluster's alerts to the central Alertmanager (monitor VM, through Traefik) |
-| `alertmanager.enabled: true`, `configSecret: alertmanager-config`, `clusterAdvertiseAddress: 10.10.30.74:9094`, `additionalPeers: [10.10.10.12:9094]` | HA pair with the central Alertmanager (monitor VM; dock-prod until 2026-12-07) since 2026-11-07 (it was off from 2026-10-22 until then). Same config file as the central one; credentials from `alertmanagerSpec.secrets: [alertmanager-receivers]` |
+| `alertmanager.enabled: true`, `configSecret: alertmanager-config`, `clusterAdvertiseAddress: 10.10.30.74:9094`, `additionalPeers: [10.10.10.12:9094]`, `clusterTLS` | HA pair with the central Alertmanager (monitor VM; dock-prod until 2026-12-07) since 2026-11-07 (it was off from 2026-10-22 until then). The gossip is mutual TLS (lab CA, Secret `alertmanager-gossip-tls`). Same config file as the central one; credentials from `alertmanagerSpec.secrets: [alertmanager-receivers]` |
 
 ### Why not agent mode
 

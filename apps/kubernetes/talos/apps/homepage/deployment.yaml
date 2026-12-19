@@ -39,6 +39,11 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: {drop: ["ALL"]}
+          # An open page compares a hash of the config whenever its tab gets the focus and reloads itself
+          # when it changed. The image puts its own start time in that hash, so with two copies it
+          # differed every time the other one answered. The build's id instead: the same in both, and
+          # new with every version.
+          args: ["sh", "-c", "export HOMEPAGE_BUILDTIME=$(cat .next/BUILD_ID); exec node server.js"]
           ports:
             - containerPort: 3000
               name: http
@@ -54,6 +59,16 @@ spec:
           volumeMounts:
             - name: config
               mountPath: /app/config
+          # The image serves a page made at build time, with no settings in it, until this is called
+          # once (a browser used to do it, on the reload above).
+          startupProbe:
+            httpGet:
+              path: /api/revalidate
+              port: 3000
+              httpHeaders: [{name: Host, value: home.hughboi.cc}]
+            periodSeconds: 3
+            timeoutSeconds: 10
+            failureThreshold: 40
           readinessProbe:
             httpGet:
               path: /

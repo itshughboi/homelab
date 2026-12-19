@@ -20,6 +20,29 @@ spec:
         runAsUser: 1000
         runAsGroup: 1000
         fsGroup: 1000
+      # These settings live only in config.xml, so they are set there at every start: nothing is sent
+      # to Syncthing's project (usage, crash reports), and devices find each other on the LAN or over
+      # Tailscale, never through public relays, discovery servers or an opened port on the router.
+      initContainers:
+        - name: settings
+          image: syncthing/syncthing:2.0.8
+          command:
+            - sh
+            - -ec
+            - |
+              c=/var/syncthing/config/config.xml
+              [ -f "$c" ] || syncthing generate --home=/var/syncthing/config
+              for s in relaysEnabled globalAnnounceEnabled natEnabled crashReportingEnabled; do
+                sed -i "s#<$s>true</$s>#<$s>false</$s>#" "$c"
+                grep -q "<$s>false</$s>" "$c"
+              done
+              sed -i 's#<urAccepted>.*</urAccepted>#<urAccepted>-1</urAccepted>#' "$c"
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - name: data
+              mountPath: /var/syncthing
       containers:
         - name: syncthing
           image: syncthing/syncthing:2.0.8

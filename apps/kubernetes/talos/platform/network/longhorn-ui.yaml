@@ -1,0 +1,20 @@
+# Longhorn's web UI has no login of its own, and through it anyone can delete a volume or a backup.
+# The Pocket ID sign-in sits in Traefik, so it only protects the way through Traefik: without this,
+# any pod in the cluster could call the UI directly. The chart ships policies for Longhorn's other
+# parts, none for this one. Homepage reads the storage numbers from it (settings.yaml, services.yaml).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: longhorn-ui
+  namespace: longhorn-system
+spec:
+  podSelector:
+    matchLabels: {app: longhorn-ui}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: traefik}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: homepage}}
+      ports:
+        - {protocol: TCP, port: 8000}

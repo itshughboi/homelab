@@ -2,27 +2,32 @@
 tags: [area/gitops, type/reference]
 ---
 
-> **This is a public snapshot of my private homelab repository** (last taken 2026-12-19 from commit `f5d58acd`). It holds what runs (Compose files, Kubernetes manifests, Ansible, OpenTofu, CI, scripts) and how it is built, with every secret, the security audits and the firewall layout left out. Some links point to files that stay private, and a few names are replaced: `immich-2` is a second, standalone Immich used to test the passed-through GPU. It is published automatically by `scripts/public-export.sh`; nothing is changed here directly, and issues and pull requests are not watched.
+> **This is a public snapshot of my private homelab repository** (last taken 2026-12-19 from commit `ebff30e4`). It holds what runs (Compose files, Kubernetes manifests, Ansible, OpenTofu, CI, scripts) and how it is built, with every secret, the security audits and the firewall layout left out. Some links point to files that stay private, and a few names are replaced: `immich-2` is a second, standalone Immich used to test the passed-through GPU. It is published automatically by `scripts/public-export.sh`; nothing is changed here directly, and issues and pull requests are not watched.
 
 # Homelab
 
 A self-hosted platform on Proxmox, run the way a small company would run its own: everything is defined in this repo, changes go through pull requests and CI, a merge to `main` is the deployment, and scheduled checks report when the live systems stop matching git. One person runs it, so the aim is that it rebuilds from code and tells me when something breaks.
 
-## What runs where (2026-12-08)
+## What runs where (2026-12-19)
 
 | Host / VM | Address | What it runs |
 |---|---|---|
 | **pve-srv-1** (Proxmox, standalone) | `10.10.10.1` | The VMs below |
-| ├ Athena (VM 108) | `10.10.10.8` | Docker, the management plane: **Gitea**, **Semaphore**, **BIND9** (internal DNS) |
-| ├ dock-prod (VM 110) | `10.10.10.10` | Docker: **Traefik**, ntfy, Vaultwarden, Pocket ID, AdGuard, UniFi controller, and the apps with real data (Jellyfin, Immich, Paperless, Home Assistant, …) |
+| ├ Athena (VM 108) | `10.10.10.8` | Docker, the management plane: **Gitea**, **Semaphore**, **BIND9** (internal DNS), the OpenTofu state, the docs site |
+| ├ dock-prod (VM 110) | `10.10.10.10` | Docker, with the GPU: Jellyfin, both Immich, restic. Being emptied ([Roadmap Phase 4](docs/Roadmap.md)) |
 | ├ runner (VM 111) | `10.10.10.11` | Docker: the Gitea Actions runner `hermes` (every CI job) |
 | ├ monitor (VM 112) | `10.10.10.12` | Docker: the central monitoring (`apps/docker/monitoring`): **Prometheus**, **Alertmanager**, **Grafana**, **Loki**, uptime checks |
+| ├ unifi (VM 113) | `10.10.10.13` | The UniFi controller |
+| ├ edge (VM 114) | `10.10.10.14` | Docker: **Traefik**, the front door of every `*.hughboi.cc` name outside the cluster |
+| ├ auth (VM 116) | `10.10.10.16` | Docker: **Pocket ID**, oauth2-proxy, **Vaultwarden** |
+| ├ torrent (VM 910) | `10.10.90.10` | Docker: downloads, on a network of its own that reaches nothing inside |
 | ├ TrueNAS (VM 105) | `10.10.10.5` / `10.10.40.5` | NFS: media, documents, restic, the Talos backups. The pool is at about 86% after the December clean-up; a 40 TB pool is on its way |
 | ├ PBS (VM 106) | `10.10.10.6` / `10.10.40.6` | Proxmox Backup Server: backups of every VM, on two 8 TB disks |
 | └ Tailscale gateway (VM 1000) | `10.10.80.10` | Subnet router: remote access to the management, Talos and server networks |
 | **pve-srv-2/3/4** (mini PCs) | `10.10.10.2-4` | A separate Proxmox cluster of three ([bootstrap](bootstrap/README.md)) |
 | └ **Talos cluster** (VMs 901-906, VLAN 30) | `10.10.30.51-53` control planes, `.61-63` workers, API VIP `.50`, LoadBalancer pool `.70-79`; a second card per node on the Storage VLAN 40 (`10.10.40.51-63`, Longhorn's backups only) | Kubernetes, built with OpenTofu ([opentofu/talos](opentofu/talos/README.md)), one control plane and one worker per mini PC: Argo CD, Cilium, Longhorn, cert-manager, ExternalDNS, Traefik on `10.10.30.71` (`*.talos.hughboi.cc`), kube-prometheus-stack, and about 15 apps. A rebuild is planned for December 2026 (VM IDs become 351-363) |
 
+- **Where is what:** [apps](apps/README.md), [network](network/README.md), [storage](storage/README.md), [ansible](ansible/README.md), [opentofu](opentofu/README.md), [talos](talos/README.md), [proxmox](proxmox/README.md), [scripts](scripts/README.md); every page about them: [docs](docs/README.md).
 - **Rebuild everything:** [docs/BUILD.md](docs/BUILD.md) (one-screen version: [docs/QUICKSTART.md](docs/QUICKSTART.md)).
 - **Where this is going:** [docs/Roadmap.md](docs/Roadmap.md).
 - **Everything that runs on a timer:** [docs/Schedules.md](docs/Schedules.md).

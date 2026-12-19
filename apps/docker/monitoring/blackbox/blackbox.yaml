@@ -32,6 +32,19 @@ modules:
     timeout: 5s
     tcp:
       preferred_ip_protocol: ip4
+  # The Alertmanagers' gossip port: a full mutual TLS handshake with this host's lab-CA certificate, so
+  # it also records when the Alertmanager's own certificate expires.
+  tls_gossip:
+    prober: tcp
+    timeout: 5s
+    tcp:
+      preferred_ip_protocol: ip4
+      tls: true
+      tls_config:
+        ca_file: /etc/lab-tls/ca.crt
+        cert_file: /etc/lab-tls/host.crt
+        key_file: /etc/lab-tls/host.key
+        server_name: alertmanager-gossip
   icmp:
     prober: icmp
     timeout: 5s

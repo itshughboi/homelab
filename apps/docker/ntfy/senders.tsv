@@ -9,3 +9,4 @@ ansible	*	Ansible playbooks (Semaphore on Athena, or the Mac) and the scripts th
 proxmox	*	Proxmox and PBS notification targets (ansible/playbooks/proxmox/notifications)
 ci	ci	Gitea Actions workflows (secret NTFY_TOKEN) and merge-watch / scheduled-jobs on Athena
 mac	*	Scripts run from the Mac (talos/lab/scripts)
+nugs	nugs	nugs-downloader on dock-prod (ansible/playbooks/docker/nugs-ntfy)

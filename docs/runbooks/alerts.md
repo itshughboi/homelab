@@ -579,7 +579,7 @@ node_systemd_unit_state{state="failed"} == 1
 
 ## HostTimerOverdue
 
-One alert, 6 rules (the same condition for different sources or timings):
+One alert, 7 rules (the same condition for different sources or timings):
 
 **warning** after 15m · `apps/docker/monitoring/prometheus/rules/hosts.yaml`, group `hosts` · evaluated by the central Prometheus (monitor VM)
 
@@ -588,8 +588,8 @@ One alert, 6 rules (the same condition for different sources or timings):
 **What to do:** The timer should have run by now. On the host: systemctl status `name`; systemctl list-timers.
 
 ```promql
-time() - node_systemd_timer_last_trigger_seconds{name=~"(homelab-repo-sync|pocket-id-snapshot|nfs-mount-check|merge-watch)\\.timer"} > 3600
-and node_systemd_timer_last_trigger_seconds{name=~"(homelab-repo-sync|pocket-id-snapshot|nfs-mount-check|merge-watch)\\.timer"} > 0
+time() - node_systemd_timer_last_trigger_seconds{name=~"(homelab-repo-sync|pocket-id-snapshot|nfs-mount-check|merge-watch|nugs-replays)\\.timer"} > 4200
+and node_systemd_timer_last_trigger_seconds{name=~"(homelab-repo-sync|pocket-id-snapshot|nfs-mount-check|merge-watch|nugs-replays)\\.timer"} > 0
 ```
 
 **warning** after 15m · `apps/docker/monitoring/prometheus/rules/hosts.yaml`, group `hosts` · evaluated by the central Prometheus (monitor VM)
@@ -610,8 +610,8 @@ and node_systemd_timer_last_trigger_seconds{name=~"(config-drift|pbs-freshness|d
 **What to do:** The timer should have run by now. On the host: systemctl status `name`; systemctl list-timers.
 
 ```promql
-time() - node_systemd_timer_last_trigger_seconds{name=~"(dock-prod-dumps|athena-dumps|vaultwarden-backup|pocket-id-snapshot-check|pve-config-backup|repo-mirror-check|ansible-drift|vaultwarden-offsite-check)\\.timer"} > 26 * 3600
-and node_systemd_timer_last_trigger_seconds{name=~"(dock-prod-dumps|athena-dumps|vaultwarden-backup|pocket-id-snapshot-check|pve-config-backup|repo-mirror-check|ansible-drift|vaultwarden-offsite-check)\\.timer"} > 0
+time() - node_systemd_timer_last_trigger_seconds{name=~"(dock-prod-dumps|athena-dumps|vaultwarden-backup|pocket-id-snapshot-check|pve-config-backup|repo-mirror-check|ansible-drift|vaultwarden-offsite-check|nugs-nightly)\\.timer"} > 26 * 3600
+and node_systemd_timer_last_trigger_seconds{name=~"(dock-prod-dumps|athena-dumps|vaultwarden-backup|pocket-id-snapshot-check|pve-config-backup|repo-mirror-check|ansible-drift|vaultwarden-offsite-check|nugs-nightly)\\.timer"} > 0
 ```
 
 **warning** after 30m · `apps/docker/monitoring/prometheus/rules/hosts.yaml`, group `hosts` · evaluated by the central Prometheus (monitor VM)
@@ -621,8 +621,19 @@ and node_systemd_timer_last_trigger_seconds{name=~"(dock-prod-dumps|athena-dumps
 **What to do:** The timer should have run by now. On the host: systemctl status `name`; systemctl list-timers.
 
 ```promql
-time() - node_systemd_timer_last_trigger_seconds{name=~"(docker-ci-cleanup|pbs-restore-drill|scheduled-jobs-weekly|restore-canary)\\.timer"} > 8 * 86400
-and node_systemd_timer_last_trigger_seconds{name=~"(docker-ci-cleanup|pbs-restore-drill|scheduled-jobs-weekly|restore-canary)\\.timer"} > 0
+time() - node_systemd_timer_last_trigger_seconds{name="nugs-watch.timer"} > 40 * 3600
+and node_systemd_timer_last_trigger_seconds{name="nugs-watch.timer"} > 0
+```
+
+**warning** after 30m · `apps/docker/monitoring/prometheus/rules/hosts.yaml`, group `hosts` · evaluated by the central Prometheus (monitor VM)
+
+**What it means:** `instance`: `name` has not fired for `value`
+
+**What to do:** The timer should have run by now. On the host: systemctl status `name`; systemctl list-timers.
+
+```promql
+time() - node_systemd_timer_last_trigger_seconds{name=~"(docker-ci-cleanup|pbs-restore-drill|scheduled-jobs-weekly|restore-canary|nugs-weekly)\\.timer"} > 8 * 86400
+and node_systemd_timer_last_trigger_seconds{name=~"(docker-ci-cleanup|pbs-restore-drill|scheduled-jobs-weekly|restore-canary|nugs-weekly)\\.timer"} > 0
 ```
 
 **warning** after 1h · `apps/docker/monitoring/prometheus/rules/hosts.yaml`, group `hosts` · evaluated by the central Prometheus (monitor VM)
@@ -762,7 +773,7 @@ absent_over_time(up{job="alloy", host="dock-prod"}[5m])
 **What to do:** Longhorn storage node `node` is running low on available space.
 
 ```promql
-(1 - longhorn_node_storage_reservable_bytes / longhorn_node_storage_capacity_bytes) * 100 > 85
+longhorn_node_storage_usage_bytes / longhorn_node_storage_capacity_bytes * 100 > 85
 ```
 
 ## LonghornVolumeDegraded
@@ -1261,7 +1272,7 @@ absent_over_time(up{cluster="talos"}[10m])
 
 **What it means:** `name`: TLS certificate expires in `value`
 
-**What to do:** The certificate served by `instance` expires within 21 days: it should have been renewed nine days ago, so renewal is failing. Traefik: docker logs edge-traefik on the edge VM (apps/docker/edge); the Talos ones: kubectl get certificate -A.
+**What to do:** The certificate served by `instance` expires within 21 days: it should have been renewed nine days ago, so renewal is failing. Traefik: docker logs edge-traefik on the edge VM (apps/docker/edge); the Talos ones: kubectl get certificate -A. Alertmanager gossip: the central one, the lab-tls template; the Talos one, scripts/alertmanager-peer-cert.sh on the Mac, then merge.
 
 ```promql
 probe_ssl_earliest_cert_expiry{job="uptime"} - time() < 21 * 86400

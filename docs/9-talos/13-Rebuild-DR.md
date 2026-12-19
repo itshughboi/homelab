@@ -43,6 +43,8 @@ talosctl -n 10.10.30.51 etcd members                    # 3 again
 
 ### etcd quorum lost (two or three control planes gone)
 
+Drilled on 2026-12-19: that morning's snapshot, checked against its SHA-256, decrypted on the Mac into a container's memory and restored with `etcdutl`. etcd came up healthy with the same deployments (64), namespaces (33), secrets (77) and volumes (27) as the running cluster; the secrets inside are stored encrypted. Not drilled: putting it back into Talos.
+
 The API is down; running pods keep running but nothing can change. Recover from the latest snapshot (the `etcd/` folder of the TrueNAS share `talos`, copy it to your laptop; [12.9](12-Operations.md#129-etcd-backups)):
 
 1. Get all control planes into maintenance mode or freshly installed with their configs (to recreate a VM from OpenTofu, [4.3](04-Changing-The-Cluster.md#43-add-move-or-replace-a-node)), **without** running `bootstrap`: read the plan and make sure it doesn't include `talos_machine_bootstrap.this`.

@@ -1,0 +1,14 @@
+# Mutual TLS for the gossip with the Talos Alertmanager (port 9094): both sides show a certificate from
+# the lab CA and check the other's. The Talos half is clusterTLS in
+# apps/kubernetes/talos/platform/monitoring/values.yaml: change both together, or the pair splits (each
+# then notifies on its own, so every alert arrives twice). Certificates: docs/5-security/Lab-CA.md.
+tls_server_config:
+  cert_file: /etc/lab-tls/alertmanager.crt
+  key_file: /etc/lab-tls/alertmanager.key
+  client_ca_file: /etc/lab-tls/ca.crt
+  client_auth_type: RequireAndVerifyClientCert
+tls_client_config:
+  ca_file: /etc/lab-tls/ca.crt
+  cert_file: /etc/lab-tls/alertmanager.crt
+  key_file: /etc/lab-tls/alertmanager.key
+  server_name: alertmanager-gossip   # the name in both certificates, whatever address is dialed

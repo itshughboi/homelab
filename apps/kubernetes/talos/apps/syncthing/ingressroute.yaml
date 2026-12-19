@@ -9,6 +9,8 @@ spec:
   routes:
     - match: Host(`syncthing.hughboi.cc`)
       kind: Rule
+      middlewares:
+        - name: sso      # the UI can share any folder and has no login of its own (sso-middleware.yaml)
       services:
         - name: syncthing-ui
           port: 8384

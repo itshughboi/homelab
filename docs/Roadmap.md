@@ -157,7 +157,7 @@ What should stay on Docker even with a cluster (it must work when the cluster do
 
 ### Order
 
-1. Tetragon and the egress audit (5d, 5b): both only observe at first, nothing can break. Tetragon is in (2026-12-18); the egress metric waits on a sync of `cilium`.
+1. Tetragon and the egress audit (5d, 5b): both only observe at first, nothing can break. Tetragon is in (2026-12-18); the egress metric is collected since 2026-12-18 (23:05 Denver), so the allows can be read from a full week on 2026-12-26.
 2. OS updates on a timer (5a): done 2026-12-18.
 3. With the Talos rebuild (#363): tuppr's machine-config patch and Cilium WireGuard, so the cluster restarts once for all three.
 4. Host drift check (5b): done 2026-12-18; more playbooks join it one at a time.
@@ -180,5 +180,8 @@ What should stay on Docker even with a cluster (it must work when the cluster do
 | 2026-12-15 | Phase 4 added: dock-prod is emptied into single-purpose VMs (`edge`, `auth`), Talos and pve-nas, then retired; Athena is the bastion for the cluster. Phase 3's "dock-prod as cattle" is superseded |
 | 2026-12-17 | Phase 5 added: the remaining gaps (upgrades and patching still started by hand, policies and host config only reported, pod traffic and git access not encrypted, no off-site copy, no runtime or tracing view), each with what closes it and what it waits on. Trivy Operator (#742) and Reloader (#743) done the same day |
 | 2026-12-18 | Done: OS updates on the VMs monthly (#772), host drift check running nightly, Hubble egress metrics merged (#771, waits on a `cilium` sync), the restore canary passing (#773). Found: pve-srv-3's NVMe is slow at small synced writes, behind cp2's etcd alert (note on #397); Alertmanager without a login (#776) |
-| 2026-12-18 | Security scan #798, first round: Gitea needs a login for everything, each machine with its own read-only one (H1); Pocket ID in front of Semaphore, TrueNAS and Synology, and dock-prod's old admin routes gone (H3); the monitor VM's plain Loki, Prometheus and Alertmanager ports closed (H5, the gossip on 9094 is still plain); Pocket ID snapshots encrypted before they leave the auth VM (H6, part); HSTS at the edge |
+| 2026-12-18 | Security scan #798, first round: Gitea needs a login for everything, each machine with its own read-only one (H1); Pocket ID in front of Semaphore, TrueNAS and Synology, and dock-prod's old admin routes gone (H3); the monitor VM's plain Loki, Prometheus and Alertmanager ports closed (H5), and the Alertmanager gossip on mutual TLS; Pocket ID snapshots encrypted before they leave the auth VM (H6, part); HSTS at the edge |
+| 2026-12-19 | Every app and every folder has a README; `apps/docker`, `apps`, `docs`, `network`, `storage`, `proxmox` and the cluster's platform got an index; the cluster's README says how it works now, the first lab's results went to history. Two restores drilled that never had been: Athena from its dumps, and an etcd snapshot |
+| 2026-12-19 | Music player: Navidrome with our own front end (Encore) at music.hughboi.cc (`apps/docker/music`): the concert library, gapless, lossless or smaller copies, phone and TV |
 | 2026-11-30 | Documentation check against the repo: a *State (2026-11-30)* line added under each item that is done, half done or decided differently. The table "Where things stand (2026-10-22)" is left as the record of that day |
+| 2026-12-19 | setbook: a Posters tab: the posters made for single shows, gathered daily from four sources, matched to the shows attended, with the owner's collection (variant, number, price, photo). |

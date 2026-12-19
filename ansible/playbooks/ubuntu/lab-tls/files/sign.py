@@ -6,7 +6,7 @@ Only the request's public key is used: the name, the addresses and what the cert
 come from the arguments (the inventory), not from the request.
 
   sops -d --extract '["ca_key"]' lab-ca.sops.yaml | python3 sign.py CA_CRT CSR_B64 NAME KIND DAYS [SAN ...]
-  KIND: client or server. SAN: dns:<name> or ip:<address>.
+  KIND: client, server, or peer (both: each side dials the other). SAN: dns:<name> or ip:<address>.
 """
 import base64
 import datetime
@@ -29,7 +29,8 @@ for s in sans:
     k, v = s.split(":", 1)
     alt.append(x509.IPAddress(ipaddress.ip_address(v)) if k == "ip" else x509.DNSName(v))
 now = datetime.datetime.now(datetime.timezone.utc)
-eku = ExtendedKeyUsageOID.SERVER_AUTH if kind == "server" else ExtendedKeyUsageOID.CLIENT_AUTH
+server, client = ExtendedKeyUsageOID.SERVER_AUTH, ExtendedKeyUsageOID.CLIENT_AUTH
+eku = {"client": [client], "server": [server], "peer": [server, client]}[kind]
 cert = (
     x509.CertificateBuilder()
     .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)]))
@@ -42,7 +43,7 @@ cert = (
     .add_extension(x509.KeyUsage(digital_signature=True, key_encipherment=False, content_commitment=False,
                                  data_encipherment=False, key_agreement=True, key_cert_sign=False,
                                  crl_sign=False, encipher_only=False, decipher_only=False), critical=True)
-    .add_extension(x509.ExtendedKeyUsage([eku]), critical=False)
+    .add_extension(x509.ExtendedKeyUsage(eku), critical=False)
     .add_extension(x509.SubjectAlternativeName(alt), critical=False)
     .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca.public_key()), critical=False)
     .add_extension(x509.SubjectKeyIdentifier.from_public_key(csr.public_key()), critical=False)

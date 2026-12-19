@@ -27,21 +27,27 @@
     valid_days: 365
     renew_days: 60
     force: false
-    # Server certificates, by host: file name, and the addresses clients use (dns:, ip:)
+    # Server certificates, by host: file name, and the addresses clients use (dns:, ip:).
+    # kind: peer = server and client in one, for a pair that dials each other. key_gid: the group that
+    # may read the key, when the container that uses it does not run as root.
     lab_tls_servers:
       monitor:
         - {name: loki, sans: ["ip:10.10.10.12", "dns:loki.hughboi.cc"]}
+        # Gossip with the Talos Alertmanager, whose half is made by scripts/alertmanager-peer-cert.sh.
+        # Both sides check the shared name alertmanager-gossip, not an address: the Talos one also
+        # dials itself, by a pod address that changes. 65534 = nobody, the image's user.
+        - {name: alertmanager, kind: peer, key_gid: "65534", sans: ["dns:alertmanager-gossip", "ip:10.10.10.12"]}
     # Containers that read the certificates, restarted after a renewal. Hosts with the log-shipper
     # Alloy (group log_shipper) also restart that service.
     lab_tls_restart:
-      monitor: [loki-gate]
+      monitor: [loki-gate, alertmanager]
       athena: [alloy]
       dock-prod: [alloy]
       edge: [edge-traefik]
     # The Alloy package's service user reads the key on log-shipper hosts; containers read as root.
     key_group: "{{ 'alloy' if inventory_hostname in groups['log_shipper'] else 'root' }}"
     # This host's: its client certificate, then any server certificates
-    server_certs: "{{ lab_tls_servers[inventory_hostname] | default([]) | map('combine', {'kind': 'server'}) | list }}"
+    server_certs: "{{ lab_tls_servers[inventory_hostname] | default([]) }}"
     certs: "{{ [{'name': 'host', 'kind': 'client', 'sans': []}] + server_certs }}"
   tasks:
     - name: The lab CA exists in the repo

@@ -5,7 +5,7 @@
 #   - targets: [https://example.hughboi.cc]
 #     labels: {name: Example, group: Applications, module: http_2xx}
 # Modules: blackbox/blackbox.yaml (http_2xx, http_2xx_insecure, tcp_connect, icmp, dns_authoritative,
-# dns_resolve, dns_encrypted). Prometheus re-reads this file every 5 minutes; no restart needed.
+# dns_resolve, dns_encrypted, tls_gossip). Prometheus re-reads this file every 5 minutes; no restart needed.
 # Ported from the Talos ScrapeConfig (platform/monitoring/uptime.yaml) on 2026-10-22. The "Talos apps"
 # group checks the cluster's apps from outside it: that's what you'd see as a user.
 # The Proxmox web UIs, by name and over HTTPS (not just "is the port open"): the check fails if
@@ -96,3 +96,9 @@
   labels: {name: RomM, group: Talos apps, module: http_2xx}
 - targets: ['https://syncthing.talos.hughboi.cc']
   labels: {name: Syncthing, group: Talos apps, module: http_2xx_insecure}
+# The two Alertmanagers' gossip (mutual TLS, lab CA). Mostly for the expiry date: lab-tls renews the
+# central one's certificate, but the Talos one's only changes when scripts/alertmanager-peer-cert.sh runs.
+- targets: ['alertmanager:9094']
+  labels: {name: Alertmanager gossip (central), group: Monitoring, module: tls_gossip}
+- targets: ['10.10.30.74:9094']
+  labels: {name: Alertmanager gossip (Talos), group: Monitoring, module: tls_gossip}

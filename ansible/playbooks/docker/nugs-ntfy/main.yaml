@@ -1,0 +1,52 @@
+---
+# nugs-downloader's own ntfy token, on the host it runs on. The app lives in its own repo
+# (hughboi/nugs_downloader); only the token comes from here, so there is one place that makes and
+# rotates them (scripts/ntfy-senders.sh, sender "nugs", which may only publish to the topic nugs).
+#
+#   /etc/nugs/ntfy.env   NTFY_TOKEN=..., read by nugs-api, nugs-watch and nugs-replays (EnvironmentFile)
+#
+# Run after the merge that adds or rotates the sender, once ntfy has deployed. nugs-api is restarted
+# when the token changed; its downloads carry on (KillMode=process in its unit, checked first).
+#
+#   ansible-playbook playbooks/docker/nugs-ntfy/main.yaml
+- name: The ntfy token of nugs-downloader
+  hosts: dock-prod
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Folder
+      ansible.builtin.file:
+        path: /etc/nugs
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Token
+      ansible.builtin.copy:
+        content: |
+          # Managed by Ansible (homelab repo, playbooks/docker/nugs-ntfy)
+          NTFY_TOKEN={{ lookup('ansible.builtin.pipe', 'sops -d --extract ' ~ ('["senders"]["nugs"]["token"]' | quote) ~ ' ' ~ (ntfy_senders_file | quote)) }}
+        dest: /etc/nugs/ntfy.env
+        owner: root
+        group: root
+        mode: "0600"   # systemd reads it as root before it starts the service as hughboi
+      no_log: true
+      register: token
+
+    - name: How a restart treats running downloads
+      ansible.builtin.command: systemctl show nugs-api -p KillMode --value
+      register: killmode
+      changed_when: false
+      check_mode: false
+
+    - name: The API picks it up
+      ansible.builtin.systemd:
+        name: nugs-api
+        state: restarted
+      when: token is changed and killmode.stdout == 'process'
+
+    - name: Not restarted
+      ansible.builtin.debug:
+        msg: "nugs-api would kill running downloads on a restart (old unit file): restart it by hand when nothing is downloading"
+      when: token is changed and killmode.stdout != 'process'

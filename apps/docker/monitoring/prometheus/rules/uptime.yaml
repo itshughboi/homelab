@@ -23,7 +23,7 @@ groups:
         annotations:
           runbook_url: https://docs.hughboi.cc/runbooks/alerts/#tlscertificateexpiring
           summary: '{{ $labels.name }}: TLS certificate expires in {{ $value | humanizeDuration }}'
-          description: 'The certificate served by {{ $labels.instance }} expires within 21 days: it should have been renewed nine days ago, so renewal is failing. Traefik: docker logs edge-traefik on the edge VM (apps/docker/edge); the Talos ones: kubectl get certificate -A.'
+          description: 'The certificate served by {{ $labels.instance }} expires within 21 days: it should have been renewed nine days ago, so renewal is failing. Traefik: docker logs edge-traefik on the edge VM (apps/docker/edge); the Talos ones: kubectl get certificate -A. Alertmanager gossip: the central one, the lab-tls template; the Talos one, scripts/alertmanager-peer-cert.sh on the Mac, then merge.'
       - alert: TLSCertificateExpiryCritical
         expr: probe_ssl_earliest_cert_expiry{job="uptime"} - time() < 2 * 86400
         for: 10m

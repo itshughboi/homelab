@@ -9,6 +9,7 @@ resources:
   - namespace.yaml
   - pvc.yaml
   - services.yaml
+  - sso-middleware.yaml
   - networkpolicy-lan.yaml
 patches:
   # Live Docker hostname under .talos.hughboi.cc; Traefik's default (lab CA) cert

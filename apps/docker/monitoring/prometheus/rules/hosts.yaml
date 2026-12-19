@@ -93,8 +93,8 @@ groups:
       # stale alert).
       - alert: HostTimerOverdue
         expr: |
-          time() - node_systemd_timer_last_trigger_seconds{name=~"(homelab-repo-sync|pocket-id-snapshot|nfs-mount-check|merge-watch)\\.timer"} > 3600
-          and node_systemd_timer_last_trigger_seconds{name=~"(homelab-repo-sync|pocket-id-snapshot|nfs-mount-check|merge-watch)\\.timer"} > 0
+          time() - node_systemd_timer_last_trigger_seconds{name=~"(homelab-repo-sync|pocket-id-snapshot|nfs-mount-check|merge-watch|nugs-replays)\\.timer"} > 4200
+          and node_systemd_timer_last_trigger_seconds{name=~"(homelab-repo-sync|pocket-id-snapshot|nfs-mount-check|merge-watch|nugs-replays)\\.timer"} > 0
         for: 15m
         labels:
           severity: warning
@@ -115,8 +115,20 @@ groups:
           description: 'The timer should have run by now. On the host: systemctl status {{ $labels.name }}; systemctl list-timers.'
       - alert: HostTimerOverdue
         expr: |
-          time() - node_systemd_timer_last_trigger_seconds{name=~"(dock-prod-dumps|athena-dumps|vaultwarden-backup|pocket-id-snapshot-check|pve-config-backup|repo-mirror-check|ansible-drift|vaultwarden-offsite-check)\\.timer"} > 26 * 3600
-          and node_systemd_timer_last_trigger_seconds{name=~"(dock-prod-dumps|athena-dumps|vaultwarden-backup|pocket-id-snapshot-check|pve-config-backup|repo-mirror-check|ansible-drift|vaultwarden-offsite-check)\\.timer"} > 0
+          time() - node_systemd_timer_last_trigger_seconds{name=~"(dock-prod-dumps|athena-dumps|vaultwarden-backup|pocket-id-snapshot-check|pve-config-backup|repo-mirror-check|ansible-drift|vaultwarden-offsite-check|nugs-nightly)\\.timer"} > 26 * 3600
+          and node_systemd_timer_last_trigger_seconds{name=~"(dock-prod-dumps|athena-dumps|vaultwarden-backup|pocket-id-snapshot-check|pve-config-backup|repo-mirror-check|ansible-drift|vaultwarden-offsite-check|nugs-nightly)\\.timer"} > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#hosttimeroverdue
+          summary: '{{ $labels.instance }}: {{ $labels.name }} has not fired for {{ $value | humanizeDuration }}'
+          description: 'The timer should have run by now. On the host: systemctl status {{ $labels.name }}; systemctl list-timers.'
+      # Once a day at a random moment between 8:00 and 22:00: two runs can be 38 hours apart.
+      - alert: HostTimerOverdue
+        expr: |
+          time() - node_systemd_timer_last_trigger_seconds{name="nugs-watch.timer"} > 40 * 3600
+          and node_systemd_timer_last_trigger_seconds{name="nugs-watch.timer"} > 0
         for: 30m
         labels:
           severity: warning
@@ -126,8 +138,8 @@ groups:
           description: 'The timer should have run by now. On the host: systemctl status {{ $labels.name }}; systemctl list-timers.'
       - alert: HostTimerOverdue
         expr: |
-          time() - node_systemd_timer_last_trigger_seconds{name=~"(docker-ci-cleanup|pbs-restore-drill|scheduled-jobs-weekly|restore-canary)\\.timer"} > 8 * 86400
-          and node_systemd_timer_last_trigger_seconds{name=~"(docker-ci-cleanup|pbs-restore-drill|scheduled-jobs-weekly|restore-canary)\\.timer"} > 0
+          time() - node_systemd_timer_last_trigger_seconds{name=~"(docker-ci-cleanup|pbs-restore-drill|scheduled-jobs-weekly|restore-canary|nugs-weekly)\\.timer"} > 8 * 86400
+          and node_systemd_timer_last_trigger_seconds{name=~"(docker-ci-cleanup|pbs-restore-drill|scheduled-jobs-weekly|restore-canary|nugs-weekly)\\.timer"} > 0
         for: 30m
         labels:
           severity: warning

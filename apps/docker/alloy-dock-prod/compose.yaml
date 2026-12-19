@@ -59,8 +59,9 @@ services:
       - "traefik.http.routers.alloy-secure.entrypoints=https"
       - "traefik.http.routers.alloy-secure.rule=Host(`alloy.hughboi.cc`)"
       - "traefik.http.routers.alloy-secure.tls=true"
-      # LAN + Tailscale only (audit S-03). Defined in Traefik's file config (traefik/data/config.yaml).
-      - "traefik.http.routers.alloy-secure.middlewares=lan-and-tailscale@file"
+      # LAN + Tailscale only (audit S-03), and a Pocket ID login: Alloy's UI shows its whole
+      # configuration and has no login. Both in Traefik's file config (traefik/data/config.yaml).
+      - "traefik.http.routers.alloy-secure.middlewares=lan-and-tailscale@file,pocket-login@file"
       - "traefik.http.routers.alloy-secure.service=alloy"
       - "traefik.http.services.alloy.loadbalancer.server.port=12345"
       - "traefik.docker.network=proxy"

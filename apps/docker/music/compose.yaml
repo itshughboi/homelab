@@ -1,0 +1,114 @@
+# Music: Navidrome does the library and the streaming, web/ is our own player in front of it.
+# Both see the music read-only. Only the player is reachable, behind the Pocket ID sign-in; it tells
+# Navidrome who is listening (nginx.conf), so there is no second password.
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3", tag: "{{.Name}}", labels: "com.docker.compose.project,com.docker.compose.service"}
+
+services:
+  # Docker makes a missing data folder as root, and Navidrome runs as 1000: this gives the folder to
+  # it before every start, so a first deploy needs no step on the host.
+  navidrome-data:
+    image: nginxinc/nginx-unprivileged:1.30.6-alpine
+    user: "0:0"
+    command: [chown, "1000:1000", /data]
+    entrypoint: []
+    network_mode: none
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    logging: *logging
+    volumes:
+      - /home/hughboi/data/navidrome:/data
+
+  navidrome:
+    container_name: navidrome
+    depends_on:
+      navidrome-data: {condition: service_completed_successfully}
+    image: deluan/navidrome:0.65.0
+    restart: unless-stopped
+    user: "1000:1000"
+    mem_limit: 2g
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
+    logging: *logging
+    environment:
+      TZ: America/Denver
+      ND_MUSICFOLDER: /music
+      ND_DATAFOLDER: /data
+      # Looks for new shows every night after the downloads; a folder watcher does not work over NFS.
+      ND_SCANNER_SCHEDULE: "0 7 * * *"
+      ND_SCANNER_WATCHERWAIT: "0"
+      ND_SCANNER_PURGEMISSING: never          # a share that is away for a night must not empty the playlists
+      # One album per folder: two shows on one day, or the same show on both disks, stay apart.
+      ND_PID_ALBUM: folder
+      ND_COVERARTPRIORITY: "cover.*, folder.*, embedded"
+      # Who is listening comes from the player's nginx, and from nowhere else.
+      ND_EXTAUTH_TRUSTEDSOURCES: 172.16.77.2/32
+      ND_EXTAUTH_USERHEADER: Remote-User
+      ND_TRANSCODINGCACHESIZE: 10GB
+      ND_IMAGECACHESIZE: 1GB
+      # Nothing leaves the house: no usage reports, no artist lookups, no scrobbling, no sharing.
+      ND_ENABLEINSIGHTSCOLLECTOR: "false"
+      ND_ENABLEEXTERNALSERVICES: "false"
+      ND_ENABLESHARING: "false"
+      ND_ENABLEDOWNLOADS: "false"
+      ND_LOGLEVEL: info
+    volumes:
+      - /home/hughboi/data/navidrome:/data
+      # create_host_path: false = with a share not mounted the container does not start, instead of
+      # finding an empty folder and forgetting the library.
+      - {type: bind, source: /mnt/truenas/jellyfin/Concerts, target: /music/TrueNAS, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: /mnt/jellyfin/Concerts, target: /music/Synology, read_only: true, bind: {create_host_path: false}}
+    networks: {inside: {ipv4_address: 172.16.77.3}}
+
+  music:
+    container_name: music
+    image: nginxinc/nginx-unprivileged:1.30.6-alpine
+    restart: unless-stopped
+    mem_limit: 128m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
+    logging: *logging
+    depends_on: [navidrome]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./web:/usr/share/nginx/html:ro
+    healthcheck:
+      test: [CMD-SHELL, "wget -qO /dev/null http://127.0.0.1:8080/ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=proxy"
+      - "traefik.http.routers.music.entrypoints=https"
+      - "traefik.http.routers.music.rule=Host(`music.hughboi.cc`)"
+      - "traefik.http.routers.music.tls=true"
+      - "traefik.http.routers.music.middlewares=pocket-login@file"
+      - "traefik.http.services.music.loadbalancer.server.port=8080"
+      # One harmless file without the login, for the Homepage tile's status check (a check through
+      # the login collects cookies until other apps show as down).
+      - "traefik.http.routers.music-health.entrypoints=https"
+      - "traefik.http.routers.music-health.rule=Host(`music.hughboi.cc`) && Path(`/manifest.webmanifest`)"
+      - "traefik.http.routers.music-health.tls=true"
+      - "traefik.http.routers.music-health.service=music"
+      - "traefik.http.routers.music.service=music"
+    networks:
+      proxy:
+      inside: {ipv4_address: 172.16.77.2}
+
+networks:
+  proxy:
+    external: true
+  # Navidrome has no way out and nobody but the player can talk to it.
+  inside:
+    internal: true
+    ipam: {config: [{subnet: 172.16.77.0/29}]}

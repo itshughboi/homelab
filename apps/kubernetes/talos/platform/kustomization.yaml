@@ -16,6 +16,7 @@ resources:
   - longhorn/recurring-jobs.yaml
   - etcd-backup/etcd-backup.yaml
   - network/storage-vlan-egress.yaml
+  - network/longhorn-ui.yaml
 generators:
   - ksops.yaml
 configMapGenerator:

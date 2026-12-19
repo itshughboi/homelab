@@ -202,8 +202,12 @@ services:
       # Must match the label the Prometheus Operator gives the Talos side (namespace/name), or each
       # Alertmanager drops the other's gossip (EOF / connection reset on join, 2026-11-07).
       - --cluster.label=monitoring/kube-prometheus-stack-alertmanager
+      # The gossip runs over mutual TLS (lab CA), TCP only; the Talos side has the same (clusterTLS).
+      - --cluster.tls-config=/etc/alertmanager/cluster-tls.yaml
     volumes:
       - ./alertmanager/alertmanager.yaml:/etc/alertmanager/alertmanager.yaml:ro
+      - ./alertmanager/cluster-tls.yaml:/etc/alertmanager/cluster-tls.yaml:ro
+      - /etc/lab-tls:/etc/lab-tls:ro   # the lab CA, alertmanager.crt and .key (lab-tls playbook)
       # Same path as in the cluster (alertmanagerSpec.secrets), so both use one alertmanager.yaml.
       - ./alertmanager/discord-webhook-url:/etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url:ro
       - ./alertmanager/healthchecks-url:/etc/alertmanager/secrets/alertmanager-receivers/healthchecks-url:ro
@@ -212,8 +216,7 @@ services:
       - /home/hughboi/data/alertmanager:/alertmanager
     ports:
       # 9093 (the API) is not published: loki-gate publishes 9095 (mutual TLS, lab CA).
-      - "10.10.10.12:9094:9094/tcp"   # gossip with the Talos Alertmanager
-      - "10.10.10.12:9094:9094/udp"
+      - "10.10.10.12:9094:9094/tcp"   # gossip with the Talos Alertmanager (mutual TLS, no UDP)
     deploy:
       resources:
         limits:
@@ -234,6 +237,7 @@ services:
       net.ipv4.ping_group_range: "0 2147483647"   # ping without NET_RAW (icmp module)
     volumes:
       - ./blackbox/blackbox.yaml:/etc/blackbox/blackbox.yaml:ro
+      - /etc/lab-tls:/etc/lab-tls:ro   # the lab CA and this host's certificate (module tls_gossip)
     deploy:
       resources:
         limits:

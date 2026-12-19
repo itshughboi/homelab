@@ -8,7 +8,7 @@ spec:
   storageClassName: longhorn
   resources:
     requests:
-      storage: 2Gi
+      storage: 5Gi   # the poster pictures live in the database, about 1 GiB of them
 ---
 apiVersion: apps/v1
 kind: Deployment

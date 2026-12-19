@@ -1,6 +1,6 @@
 # Proxmox Backup Server -> Prometheus (datastore usage, backups per VM, last backup / verify).
 # Read-only API token (role Audit) in the pbs-exporter-env Secret (pbs-exporter-env.sops.yaml, made
-# with apps/kubernetes/talos/storage-secrets.sh pbs). Optional so the app deploys before it exists.
+# with apps/kubernetes/talos/pbs-token.sh). Optional so the app deploys before it exists.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

@@ -8,6 +8,7 @@ metadata:
       exec:
         path: ksops
 files:
+  - ./alertmanager-gossip-tls.sops.yaml
   - ./alertmanager-receivers.sops.yaml
   - ./argocd-oidc.sops.yaml
   - ./bind9-tsig.sops.yaml

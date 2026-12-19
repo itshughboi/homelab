@@ -44,8 +44,8 @@ tfplan.txt
 # protection). Only the .terraform/ plugin cache dir is ignored.
 
 # Packer (sunset) — rendered HCL (generated from .j2) and variable files
-packer/_sunset/proxmox-iso-ubuntu/proxmox-iso-ubuntu.pkr.hcl
-packer/_sunset/proxmox-iso-ubuntu/proxmox.pkrvars.sh
+opentofu/_sunset/packer-proxmox-iso-ubuntu/proxmox-iso-ubuntu.pkr.hcl
+opentofu/_sunset/packer-proxmox-iso-ubuntu/proxmox.pkrvars.sh
 
 # SOPS-encrypted secrets ARE safe to commit — un-ignore them.
 # .env.sops files have age/AES256-GCM-encrypted values, as does any other

@@ -117,6 +117,17 @@ http:
       rule: "Host(`grafana.hughboi.cc`)"
       entryPoints: [https]
       service: grafana
+    # One harmless address each for the Talos Homepage's status checks: through the login, every check
+    # got a new login cookie for .hughboi.cc, and with a pile of them the other apps refuse Homepage's
+    # checks (431) and show as down.
+    synology-health:
+      rule: "Host(`synology.hughboi.cc`) && Path(`/robots.txt`) && (ClientIP(`10.10.30.51`) || ClientIP(`10.10.30.52`) || ClientIP(`10.10.30.53`) || ClientIP(`10.10.30.61`) || ClientIP(`10.10.30.62`) || ClientIP(`10.10.30.63`))"
+      entryPoints: [https]
+      service: synology
+    semaphore-health:
+      rule: "Host(`semaphore.hughboi.cc`) && Path(`/api/ping`) && (ClientIP(`10.10.30.51`) || ClientIP(`10.10.30.52`) || ClientIP(`10.10.30.53`) || ClientIP(`10.10.30.61`) || ClientIP(`10.10.30.62`) || ClientIP(`10.10.30.63`))"
+      entryPoints: [https]
+      service: semaphore
     # Alertmanager has no login of its own: its UI and API (silences too) are behind Pocket ID.
     # The one exception is /api/v2/alerts for the six Talos nodes: the cluster's Prometheus sends its
     # alerts there (monitoring values.yaml, additionalAlertManagerConfigs) and the Talos Homepage reads

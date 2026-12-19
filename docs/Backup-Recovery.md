@@ -214,7 +214,7 @@ For an Athena built fresh (BUILD Phase 5) when no PBS backup of VM 108 is left. 
    - **BIND:** stop `bind9`, `sudo tar -xzf bind9.tar.gz -C /home/hughboi`, start it again.
 4. **Check:** Gitea shows its issues and PRs; a Semaphore template runs; `dig @10.10.10.8 athena.hughboi.cc` answers; `scripts/tofu.sh vms` from the Mac says no changes.
 
-Never done for real yet: the commands follow what `athena-dumps` writes, but no drill has run them end to end.
+Drilled on 2026-12-19, in throwaway containers without a network, from that morning's set: every database loads without an error, Gitea starts on its restored data and reports healthy, all 7 repositories pass `git fsck`, BIND accepts its configuration and loads its zones. Not drilled: the same on a freshly built Athena.
 
 ### Longhorn: restore a volume
 

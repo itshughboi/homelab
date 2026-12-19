@@ -28,6 +28,8 @@ spec:
                 secretKeyRef: {name: setbook-env, key: POSTGRES_PASSWORD}
             - name: DATABASE_URL     # $(POSTGRES_PASSWORD) is filled in by Kubernetes from the line above
               value: postgres://setbook:$(POSTGRES_PASSWORD)@setbook-postgres:5432/setbook?sslmode=disable
+            - name: SETBOOK_LISTEN_URL   # a poster's "Listen to this night" (Encore searches by date)
+              value: https://music.hughboi.cc/#/search/{date}
           # SETBOOK_OWNER_EMAIL (secret: the owner's email stays out of the public copy); setlist.fm is
           # connected on the app's Settings page (SETLISTFM_API_KEY/_USER here would override it).
           envFrom:

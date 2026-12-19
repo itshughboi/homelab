@@ -10,6 +10,10 @@ cd "$(git rev-parse --show-toplevel)"
 mapfile -t files < <(find apps -name '*.js' -not -path '*/_sunset/*' -not -path '*/candidates/*' -not -path '*/node_modules/*' | sort)
 ((${#files[@]})) || { echo "no JavaScript to check"; exit 0; }
 printf 'checking %s\n' "${files[@]}"
-npx --yes eslint@8.57.1 --no-eslintrc --env browser,es2022 --parser-options ecmaVersion:2022 \
-  --rule 'no-undef: error' "${files[@]}"
+# ES modules (they import or export) parse only as modules; the rest are classic scripts.
+modules=() plain=()
+for f in "${files[@]}"; do if grep -qE '^(import|export) ' "$f"; then modules+=("$f"); else plain+=("$f"); fi; done
+lint() { npx --yes eslint@8.57.1 --no-eslintrc --env browser,es2022 --parser-options ecmaVersion:2022 --rule 'no-undef: error' "$@"; }
+((${#plain[@]} == 0)) || lint "${plain[@]}"
+((${#modules[@]} == 0)) || lint --parser-options sourceType:module "${modules[@]}"
 echo "ok: ${#files[@]} file(s) parse, and every name they use is defined"

@@ -679,6 +679,7 @@ body.mix-loading:not(.mix-on)::before { content: "homelab \00b7 loading\2026"; p
 #mix .mx-brand { display: flex; align-items: center; gap: 12px; }
 #mix .mx-title { font-size: 19px; font-weight: 600; }
 #mix .mx-date { color: var(--mx-dim); font-size: 12px; }
+#mix .mx-old { color: var(--mx-warn, #fbbf24); }
 #mix .mx-tools { display: flex; align-items: stretch; gap: 10px; flex-wrap: wrap; }
 #mix .mx-weather, #mix .mx-search, #mix .mx-bell { display: flex; align-items: center; gap: 10px; padding: 7px 14px; border-radius: 12px; background: var(--mx-glass); box-shadow: var(--mx-edge); }
 #mix .mx-weather b { font-size: 16px; font-weight: 500; }

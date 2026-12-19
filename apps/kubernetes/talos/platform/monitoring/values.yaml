@@ -204,6 +204,20 @@ alertmanager:
     clusterAdvertiseAddress: "10.10.30.74:9094"
     additionalPeers:
     - "10.10.10.12:9094"   # the central Alertmanager on the monitor VM (apps/docker/monitoring)
+    # The gossip runs over mutual TLS (lab CA). The central half is apps/docker/monitoring/alertmanager/
+    # cluster-tls.yaml: change both together. The Secret is made by scripts/alertmanager-peer-cert.sh.
+    # serverName is the name in both certificates: this pod also dials itself, by a changing pod address.
+    clusterTLS:
+      server:
+        cert: {secret: {name: alertmanager-gossip-tls, key: tls.crt}}
+        keySecret: {name: alertmanager-gossip-tls, key: tls.key}
+        client_ca: {secret: {name: alertmanager-gossip-tls, key: ca.crt}}
+        clientAuthType: RequireAndVerifyClientCert
+      client:
+        ca: {secret: {name: alertmanager-gossip-tls, key: ca.crt}}
+        cert: {secret: {name: alertmanager-gossip-tls, key: tls.crt}}
+        keySecret: {name: alertmanager-gossip-tls, key: tls.key}
+        serverName: alertmanager-gossip
     resources:
       requests: {cpu: 10m, memory: 64Mi}
       limits: {memory: 256Mi}

@@ -20,6 +20,7 @@ gitea              athena     sops
 immich/immich-2        dock-prod  sops
 immich/home        dock-prod  sops
 jellyfin           dock-prod  sops
+music              dock-prod  plain
 monitoring         monitor    sops
 ntfy               monitor    sops
 oauth2-proxy       auth       sops

@@ -1369,6 +1369,18 @@
     "survey_vars": []
   },
   {
+    "name": "nugs-ntfy",
+    "description": "nugs-downloader's own ntfy token on dock-prod (/etc/nugs/ntfy.env). Run after adding or rotating the sender nugs (scripts/ntfy-senders.sh) and the ntfy deploy.",
+    "playbook": "ansible/playbooks/docker/nugs-ntfy/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
     "name": "lab-tls",
     "description": "Lab CA certificates on every host that talks mutual TLS (Loki first): makes missing keys on the hosts, signs or renews certificates with under 60 days left, restarts their readers. Monthly from scheduled-jobs.",
     "playbook": "ansible/playbooks/ubuntu/lab-tls/main.yaml",
