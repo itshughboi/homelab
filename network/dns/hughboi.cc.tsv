@@ -7,18 +7,34 @@
 # (ExternalDNS in the cluster owns that). A record of these types that is live but not in this
 # file is REMOVED on apply: the file is the whole truth.
 # Lifetime 300 = a changed record reaches every device within five minutes (it was three days).
-@	300	A	10.10.10.10	the bare domain: Traefik on dock-prod
-*	300	A	10.10.10.10	every name not listed here: Traefik on dock-prod (the Docker services)
+@	300	A	10.10.10.14	the bare domain: Traefik on the edge VM (apps/docker/edge)
+*	300	A	10.10.10.14	every name not listed here: Traefik on the edge VM, which answers it or hands it to dock-prod (apps/docker/edge/dynamic/routes.yaml)
 www	300	CNAME	hughboi.cc.	
 ns1	3600	A	10.10.10.8	the name server itself (BIND on Athena)
 athena	300	A	10.10.10.8	
 bind9	300	A	10.10.10.8	
 dock-prod	300	A	10.10.10.10	
+hoarder	300	A	10.10.30.71	Karakeep on Talos: the cluster's Traefik (apps/kubernetes/talos/apps/hoarder)
+grimmory	300	A	10.10.30.71	Grimmory on Talos: the cluster's Traefik (apps/kubernetes/talos/apps/grimmory)
 romm	300	A	10.10.30.71	RomM on Talos: the cluster's Traefik (apps/kubernetes/talos/apps/romm)
-gitea	300	A	10.10.10.10	on Athena, served through Traefik
-semaphore	300	A	10.10.10.10	on Athena, served through Traefik
-truenas	300	A	10.10.10.10	web UI through Traefik; the box itself is 10.10.10.5
-synology	300	A	10.10.10.10	DSM through Traefik; the box itself is 10.10.10.15
+home	300	A	10.10.30.71	Homepage on Talos: the cluster's Traefik (apps/kubernetes/talos/apps/homepage)
+search	300	A	10.10.30.71	SearXNG on Talos: the cluster's Traefik (apps/kubernetes/talos/apps/searxng)
+argo	300	A	10.10.30.71	Argo CD on Talos: the cluster's Traefik (apps/kubernetes/talos/platform/routes/ui-routes.yaml)
+headlamp	300	A	10.10.30.71	Headlamp on Talos: the cluster's Traefik (apps/kubernetes/talos/platform/routes/ui-routes.yaml)
+longhorn	300	A	10.10.30.71	Longhorn on Talos: the cluster's Traefik (apps/kubernetes/talos/platform/routes/ui-routes.yaml)
+pyrra	300	A	10.10.30.71	Pyrra (SLOs) on Talos: the cluster's Traefik (apps/kubernetes/talos/platform/routes/ui-routes.yaml)
+hubble	300	A	10.10.30.71	Hubble (Cilium) on Talos: the cluster's Traefik (apps/kubernetes/talos/platform/routes/ui-routes.yaml)
+adguard	300	A	10.10.30.71	AdGuard's web UI on Talos: the cluster's Traefik (apps/kubernetes/talos/apps/adguard)
+gitea	300	A	10.10.10.14	on Athena, served through Traefik on the edge VM
+semaphore	300	A	10.10.10.14	on Athena, served through Traefik on the edge VM
+freshrss	300	A	10.10.30.71	FreshRSS on Talos: the cluster's Traefik (apps/kubernetes/talos/apps/freshrss)
+bookkeeping	300	A	10.10.30.71	ezBookkeeping on Talos: the cluster's Traefik (apps/kubernetes/talos/apps/ezbookkeeping)
+mealie	300	A	10.10.30.71	Mealie on Talos: the cluster's Traefik (apps/kubernetes/talos/apps/mealie)
+truenas	300	A	10.10.10.14	web UI through Traefik on the edge VM; the box itself is 10.10.10.5
+fastenhealth	300	A	10.10.30.71	Fasten Health on Talos: the cluster's Traefik (apps/kubernetes/talos/apps/fasten-health)
+synology	300	A	10.10.10.14	DSM through Traefik on the edge VM; the box itself is 10.10.10.87
+setbook	300	A	10.10.30.71	setbook on Talos: the cluster's Traefik (apps/kubernetes/talos/apps/setbook)
+paperless	300	A	10.10.30.71	Paperless-ngx on Talos: the cluster's Traefik (apps/kubernetes/talos/apps/paperless-ngx)
 pbs	300	A	10.10.10.6	PBS itself: own certificate, 443 forwarded to 8007 (docs/5-security/Certificates.md)
 pve-srv-1	300	A	10.10.10.1	the host itself: own certificate, 443 forwarded to 8006
 pve-srv-2	300	A	10.10.10.2	
@@ -26,4 +42,7 @@ pve-srv-3	300	A	10.10.10.3
 pve-srv-4	300	A	10.10.10.4	
 pve-nas	300	A	10.10.10.7	the NAS box (Proxmox: TrueNAS and PBS); not built yet
 runner	300	A	10.10.10.11	Gitea Actions runner VM (opentofu/vms)
+auth-vm	300	A	10.10.10.16	Auth VM: Pocket ID, oauth2-proxy, Vaultwarden (opentofu/vms). auth.hughboi.cc is oauth2-proxy's name, so the VM is auth-vm
+edge	300	A	10.10.10.14	Edge VM: Traefik only, the front door (opentofu/vms)
+ns2	300	A	10.10.10.9	The secondary DNS: BIND on the Le Potato (bootstrap/le-potato, apps/docker/bind9-secondary)
 monitor	300	A	10.10.10.12	Monitoring VM: Prometheus, Alertmanager, Grafana, Loki (opentofu/vms)

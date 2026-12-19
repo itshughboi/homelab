@@ -1,0 +1,56 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: setbook
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: setbook}
+  template:
+    metadata:
+      labels: {app: setbook}
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532           # distroless nonroot
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: setbook
+          image: gitea.hughboi.cc/hughboi/setbook:latest
+          imagePullPolicy: Always
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: setbook-env, key: POSTGRES_PASSWORD}
+            - name: DATABASE_URL     # $(POSTGRES_PASSWORD) is filled in by Kubernetes from the line above
+              value: postgres://setbook:$(POSTGRES_PASSWORD)@setbook-postgres:5432/setbook?sslmode=disable
+          # SETBOOK_OWNER_EMAIL (secret: the owner's email stays out of the public copy); setlist.fm is
+          # connected on the app's Settings page (SETLISTFM_API_KEY/_USER here would override it).
+          envFrom:
+            - secretRef:
+                name: setbook-env
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            initialDelaySeconds: 20
+            periodSeconds: 30
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: setbook
+spec:
+  selector: {app: setbook}
+  ports:
+    - port: 8080
+      targetPort: 8080

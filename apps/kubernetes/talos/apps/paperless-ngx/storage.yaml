@@ -1,18 +1,41 @@
-# NFS consume path — TrueNAS: paperless-ngx's own index/metadata store (search index,
-# thumbnails cache paths, etc.) — the document library itself, not just the drop folder.
+# Where Paperless keeps things (since its move from Docker, 2026-12-14):
+# - the documents and the import folder: TrueNAS, the dataset "The Archive/Paperless" (encrypted,
+#   owned by the service user paperless-ngx; storage/truenas), as the folders media/ and consume/ of one
+#   share. They survive a rebuilt cluster untouched: the new cluster mounts the same share.
+# - the search index and classifier (data), exports, the database and the queue: Longhorn. A
+#   database never goes on NFS.
+# Retain + Prune=false (components/keep-volumes): nothing on the share is ever deleted with these.
 apiVersion: v1
 kind: PersistentVolume
 metadata:
-  name: paperless-data
+  name: paperless-files
 spec:
   capacity:
-    storage: 10Gi
+    storage: 1Ti                 # a label only: NFS does not enforce it
   accessModes:
-    - ReadWriteOnce
+    - ReadWriteMany
   persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:                      # bound to this claim only
+    namespace: paperless-ngx
+    name: paperless-files
   nfs:
-    server: 10.10.40.5           # TrueNAS storage-VLAN NIC (VLAN 40)
-    path: /mnt/truenas/paperless-data
+    server: 10.10.40.5           # TrueNAS on the storage VLAN, through the nodes' net1 (talos/lab/nodes)
+    path: /mnt/The Archive/Paperless
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: paperless-files
+  namespace: paperless-ngx
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: ""
+  volumeName: paperless-files
+  resources:
+    requests:
+      storage: 1Ti
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -22,40 +45,10 @@ metadata:
 spec:
   accessModes:
     - ReadWriteOnce
-  storageClassName: ""
-  volumeName: paperless-data
+  storageClassName: longhorn
   resources:
     requests:
-      storage: 10Gi
----
-# NFS consume path — TrueNAS: original documents + generated archive PDFs, the real library
-apiVersion: v1
-kind: PersistentVolume
-metadata:
-  name: paperless-media
-spec:
-  capacity:
-    storage: 50Gi
-  accessModes:
-    - ReadWriteOnce
-  persistentVolumeReclaimPolicy: Retain
-  nfs:
-    server: 10.10.40.5           # TrueNAS storage-VLAN NIC (VLAN 40)
-    path: /mnt/truenas/paperless-media
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: paperless-media
-  namespace: paperless-ngx
-spec:
-  accessModes:
-    - ReadWriteOnce
-  storageClassName: ""
-  volumeName: paperless-media
-  resources:
-    requests:
-      storage: 50Gi
+      storage: 5Gi
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -97,30 +90,3 @@ spec:
       storage: 2Gi
 ---
 # NFS consume path — TrueNAS drop folder for documents to auto-import
-apiVersion: v1
-kind: PersistentVolume
-metadata:
-  name: paperless-consume
-spec:
-  capacity:
-    storage: 100Gi
-  accessModes:
-    - ReadWriteMany
-  persistentVolumeReclaimPolicy: Retain
-  nfs:
-    server: 10.10.40.5           # TrueNAS storage-VLAN NIC (VLAN 40)
-    path: /mnt/truenas/paperless    # NFS export path
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: paperless-consume
-  namespace: paperless-ngx
-spec:
-  accessModes:
-    - ReadWriteMany
-  storageClassName: ""
-  volumeName: paperless-consume
-  resources:
-    requests:
-      storage: 100Gi

@@ -101,6 +101,7 @@
             url: "{{ ntfy_url }}"
             method: POST
             headers:
+              Authorization: "Bearer {{ ntfy_token }}"
               Title: "Docker Health: issues on {{ inventory_hostname }}"
               Priority: high
               Tags: warning
@@ -118,6 +119,7 @@
             url: "{{ ntfy_url }}"
             method: POST
             headers:
+              Authorization: "Bearer {{ ntfy_token }}"
               Title: "Docker Health: {{ inventory_hostname }} OK"
               Priority: low
               Tags: white_check_mark
@@ -136,6 +138,7 @@
             url: "{{ ntfy_url }}"
             method: POST
             headers:
+              Authorization: "Bearer {{ ntfy_token }}"
               Title: "Docker Health check FAILED: {{ inventory_hostname }}"
               Priority: urgent
               Tags: rotating_light

@@ -4,7 +4,8 @@
 #
 #   Semaphore: template "bind9 deploy" (this playbook, inventory hosts.ini, limit athena)
 #   CLI:       ansible-playbook playbooks/docker/bind9-deploy/main.yaml -l athena
-#     -e preflight_only=true   steps 1-3 only: changes nothing on the live server
+#     -e preflight_only=true   steps 1-3 only: changes nothing on the live server (it may write the
+#                            ns2 zone-transfer key file, which only a named.conf that includes it reads)
 #     -e deployed_rev=<sha>    only if the host has no DEPLOYED_REV yet: the commit its config is from
 #
 # 1. Pull main. Refuse if the live config differs from the commit it was deployed from: someone
@@ -107,6 +108,30 @@
       register: zone_before
       changed_when: false
       failed_when: zone_before.rc != 0 or zone_before.stdout_lines | length == 0
+
+    # The zone-transfer key for ns2 (named.conf includes it). Decrypted where Semaphore runs (the
+    # homelab age key), written next to named.conf.key before the sandbox copies the live config.
+    # Only from the commit being deployed: apps/docker/bind9/named.conf.transfer.sops.
+    - name: Install the zone-transfer key for ns2
+      ansible.builtin.copy:
+        content: "{{ lookup('ansible.builtin.pipe', 'sops -d --input-type binary --output-type binary ' ~ (playbook_dir ~ '/../../../../apps/docker/bind9/named.conf.transfer.sops') | quote) }}\n"
+        dest: "{{ cfg_dir }}/named.conf.transfer"
+        owner: root
+        group: root
+        mode: "0640"
+      no_log: true
+    # ExternalDNS's key (named.conf includes it; scoped to talos.hughboi.cc in named.conf.local), the
+    # same way: apps/docker/bind9/named.conf.externaldns.sops, from the commit being deployed.
+    - name: Install ExternalDNS's key
+      ansible.builtin.copy:
+        content: "{{ lookup('ansible.builtin.pipe', 'sops -d --input-type binary --output-type binary ' ~ edns_key_src | quote) }}\n"
+        dest: "{{ cfg_dir }}/named.conf.externaldns"
+        owner: root
+        group: root
+        mode: "0640"
+      vars:
+        edns_key_src: "{{ playbook_dir }}/../../../../apps/docker/bind9/named.conf.externaldns.sops"
+      no_log: true
 
     # ---------------------------------------------------------------- 3. sandbox
     - name: Read the image and flags compose.yaml asks for
@@ -283,6 +308,9 @@
           ansible.builtin.shell: |
             set -euo pipefail
             before=$(docker ps -aq --no-trunc -f name=^bind9$)
+            # a changed unbound.conf changes the label of the sidecar, so compose recreates it
+            UNBOUND_CONF_HASH=$(sha256sum unbound.conf | cut -c1-16)
+            export UNBOUND_CONF_HASH
             docker compose up -d unbound bind9 bind-exporter
             [ "$before" = "$(docker ps -aq --no-trunc -f name=^bind9$)" ] && echo kept || echo recreated
           args:
@@ -353,6 +381,20 @@
             executable: /bin/bash
           changed_when: false
 
+        - name: ExternalDNS's key changes names under talos.hughboi.cc and nothing else
+          ansible.builtin.shell: |
+            set -euo pipefail
+            nsu() { printf 'server {{ dns_ip }}\nzone {{ zone }}\nupdate %s\nsend\n' "$1" | nsupdate -k {{ cfg_dir }}/named.conf.externaldns 2>&1; }
+            nsu 'add _deploy-check.talos.{{ zone }}. 60 TXT "ok"'
+            test "$(dig +short @{{ dns_ip }} _deploy-check.talos.{{ zone }} TXT)" = '"ok"'
+            nsu 'delete _deploy-check.talos.{{ zone }}. TXT'
+            out=$(nsu 'add _deploy-scope.{{ zone }}. 60 TXT "x"' || true)
+            echo "$out" | grep -qE 'REFUSED|NOTAUTH'
+            test -z "$(dig +short @{{ dns_ip }} _deploy-scope.{{ zone }} TXT)"
+          args:
+            executable: /bin/bash
+          changed_when: false
+
         - name: Unsigned updates are refused
           ansible.builtin.shell: |
             set -o pipefail
@@ -384,6 +426,10 @@
           ansible.builtin.shell: |
             set -o pipefail
             printf 'server {{ dns_ip }}\nzone {{ zone }}\nupdate delete _deploy-check.{{ zone }}. TXT\nsend\n' \
+              | nsupdate -k {{ cfg_dir }}/named.conf.key
+            printf 'server {{ dns_ip }}\nzone {{ zone }}\nupdate delete _deploy-check.talos.{{ zone }}. TXT\nsend\n' \
+              | nsupdate -k {{ cfg_dir }}/named.conf.key
+            printf 'server {{ dns_ip }}\nzone {{ zone }}\nupdate delete _deploy-scope.{{ zone }}. TXT\nsend\n' \
               | nsupdate -k {{ cfg_dir }}/named.conf.key
           args:
             executable: /bin/bash

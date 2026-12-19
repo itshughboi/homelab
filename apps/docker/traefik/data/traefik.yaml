@@ -1,3 +1,9 @@
+# No calls home: the version check asks update.traefik.io (on by default), the usage report is off by
+# default and pinned off here (docs/5-security/Telemetry.md). Renovate tracks new versions.
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+
 api:
   dashboard: true
   # debug: true exposed Go's /debug/pprof profiler through the dashboard router (audit S-02).
@@ -12,6 +18,12 @@ entryPoints:
           scheme: https
   https:
     address: ":443"
+    # The edge VM passes on the names still served here (apps/docker/edge, dynamic/routes.yaml, the
+    # dock-prod route), with the client's address in X-Forwarded-For. Kept from the edge only; from
+    # anyone else those headers are replaced, as before.
+    forwardedHeaders:
+      trustedIPs:
+        - 10.10.10.14
     # (CrowdSec's bouncer middleware used to be attached to both entrypoints here: retired
     # 2026-10-21, see apps/docker/sunset/crowdsec/README.md.)
     # No read/write/idle timeout — needed for long-lived connections (large
@@ -55,7 +67,17 @@ certificatesResolvers:
       #caServer: https://acme-staging-v02.api.letsencrypt.org/directory # staging
       dnsChallenge:
         provider: cloudflare
-        #disablePropagationCheck: true #uncomment this if having issues pulling certs
+        # Traefik normally checks that the record is visible before asking Let's Encrypt. Neither of
+        # its two checks can pass on this network, so it waits a fixed time instead:
+        # - the check at Cloudflare's own nameservers is blocked: the firewall lets no host ask any
+        #   DNS server but Quad9 (network/unifi/firewall.yaml, "DNS only to Quad9");
+        # - the check through the resolvers below (requireAllRNS) asks them a non-recursive
+        #   question, which Quad9 answers with REFUSED (lego v4.30.1, challenge/dns01/precheck.go).
+        # Cloudflare serves a new record within seconds; 90 s is the margin. Tried and failed on
+        # 2026-12-15: the default, disableANSChecks alone (no check and no wait), requireAllRNS.
+        propagation:
+          disableChecks: true
+          delayBeforeChecks: 90s
         resolvers:   # Quad9: the only outside DNS the firewall allows (docs/1-networking/DNS-Design.md)
           - "9.9.9.9:53"
           - "149.112.112.112:53"

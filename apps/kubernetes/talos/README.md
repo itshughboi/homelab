@@ -1,3 +1,8 @@
+---
+tags: [area/talos, type/readme]
+reviewed: 2026-12-18
+---
+
 # Talos lab: platform + every self-hosted app
 
 Every user-facing app from the Docker service list ([docs/6-docker](../../../docs/6-docker/index.md)) running on the Talos lab cluster (runbook: [docs/9-talos](../../../docs/9-talos/index.md)), except UniFi (kept off-cluster by design). **This tree is self-contained**: each app's manifests live in `apps/<app>/` next to its `kustomization.yaml`. They started as copies of the k3s manifests (fixed where they were broken); k3s was never built and its tree is retired (`apps/kubernetes/_sunset/k3s/`). Everything is served on **`*.talos.hughboi.cc`**, so nothing can shadow production `*.hughboi.cc`.
@@ -13,11 +18,12 @@ apps/kubernetes/talos/deploy.sh --direct    # break-glass: platform + all apps w
 apps/kubernetes/talos/apps.sh mealie romm   # just these apps
 apps/kubernetes/talos/secret.sh put …       # add an encrypted secret (runbook 8)
 apps/kubernetes/talos/restore-drill.sh      # prove Longhorn backups restore (runbook 6.5)
-apps/kubernetes/talos/sso-clients.sh        # Pocket ID clients for Argo CD, Grafana, oauth2-proxy (runbook 15)
+apps/kubernetes/talos/move-from-docker.sh searxng   # copy an app's data in from dock-prod (runbook 11.7)
+apps/kubernetes/talos/sso-clients.sh        # Pocket ID clients for Argo CD, oauth2-proxy, Karakeep, Mealie (runbook 15)
 apps/kubernetes/talos/pve-token.sh homepage # read-only Proxmox token for Homepage (pbs-token.sh: the PBS one)
 ```
 
-Dashboard: **https://home.talos.hughboi.cc** (Homepage, same layout as the Docker one, plus live Kubernetes status).
+Dashboard: **https://home.hughboi.cc** (Homepage, same layout as the Docker one, plus live Kubernetes status).
 
 ## Layout
 
@@ -26,13 +32,13 @@ apps/kubernetes/talos/
   argocd/                # root app, AppProject, platform Applications, app ApplicationSet
   bootstrap/             # secrets that exist before Argo CD can decrypt (people-only SOPS)
   platform/<component>/  # Helm values + manifests: longhorn, cert-manager, external-dns, traefik,
-                         # argocd, monitoring (rules, Alertmanager peer), loki, alloy, blackbox,
+                         # argocd, monitoring (rules, Alertmanager peer), alloy, blackbox, kyverno, trivy-operator, reloader,
                          # descheduler, headlamp, oauth2-proxy, etcd-backup; routes; *.sops.yaml platform secrets
-  components/            # Kustomize components shared by the apps (default-deny-ingress, keep-volumes)
+  components/            # Kustomize components shared by the apps (default-deny-ingress, keep-volumes, reload-on-change, fast-failover)
   apps/<app>/            # the app's manifests + kustomization.yaml + encrypted secrets
   apps/homepage/config/  # dashboard config (configMapGenerator)
   _sunset/<app>/         # retired apps, never deployed (see _sunset/README.md)
-  deploy.sh, apps.sh, secret.sh, restore-drill.sh, sso-clients.sh, pve-token.sh, pbs-token.sh
+  deploy.sh, apps.sh, secret.sh, restore-drill.sh, move-from-docker.sh, sso-clients.sh, pve-token.sh, pbs-token.sh
 ```
 
 Each `kustomization.yaml` says *why* every patch exists. The patches fall into a few kinds:
@@ -54,7 +60,7 @@ Memory is the measured working set of a fresh instance (all pods, `kubectl top`)
 | App | URL (`*.talos.hughboi.cc`) | Memory | Notes |
 |---|---|---|---|
 | Homepage | home | 86 Mi | Talos dashboard (below) |
-| oauth2-proxy | Pocket ID login in front of Prometheus, Longhorn, Hubble, Headlamp (`auth.talos.hughboi.cc`); Argo CD and Grafana use Pocket ID directly. [runbook 15](../../../docs/9-talos/15-SSO.md) |
+| oauth2-proxy | Pocket ID login in front of Prometheus, Longhorn, Hubble, Headlamp (`auth.talos.hughboi.cc`); Argo CD uses Pocket ID directly. [runbook 15](../../../docs/9-talos/15-SSO.md) |
 | SearXNG | search | 120 Mi | |
 | ntfy | (sunset) | 10 Mi | Retired 2026-12-02: alerts come from outside what they watch, so the one ntfy is on dock-prod (`ntfy.hughboi.cc`); nothing sent to this copy. Manifests in `_sunset/ntfy` |
 | Vaultwarden | (sunset) | 8 Mi | Retired 2026-10-22: the Docker Vaultwarden on dock-prod is the one vault. Manifests in `_sunset/vaultwarden` |
@@ -78,7 +84,7 @@ Memory is the measured working set of a fresh instance (all pods, `kubectl top`)
 | Hoarder | hoarder | 433 Mi | incl. Meilisearch + Chrome |
 | Paperless-ngx | paperless | 724 Mi | webserver 527, Tika 154 |
 | Tube Archivist | yt | 2144 Mi | Elasticsearch 1.5 Gi |
-| Immich | (sunset) | 1362 Mi | Retired 2026-10-22: the Docker instances (Immich, Eros) have the GPU. Manifests in `_sunset/immich` |
+| Immich | (sunset) | 1362 Mi | Retired 2026-10-22: the Docker instances (Immich, immich-2) have the GPU. Manifests in `_sunset/immich` |
 | **All 26 apps** | | **~8.9 Gi** | |
 
 Platform cost on the workers is about **5 Gi** (Longhorn ~2.0, kube-prometheus-stack ~2.1, Cilium, Argo CD, Traefik, cert-manager, ExternalDNS). Each control plane uses 2.3–2.7 Gi of 4 Gi (kube-apiserver ~1 Gi).
@@ -139,11 +145,17 @@ Every one of these would also have failed on k3s (the base manifests had never a
 | cert-manager | Let's Encrypt **wildcard `*.talos.hughboi.cc`** via Cloudflare DNS-01 → Traefik's default cert. DNS-01 checks use public resolvers (split-horizon) |
 | ExternalDNS | Publishes `*.talos.hughboi.cc → 10.10.30.71` into BIND9 via RFC 2136/TSIG, owns only its own records |
 | Traefik | `10.10.30.71`, 3 replicas (one per worker, `externalTrafficPolicy: Local`) + PDB |
+| Failover | Every app's pods leave an unreachable node after 60 s instead of 300 (`components/fast-failover`); with Longhorn's node-down policy an app is back on another worker in about 2 minutes. Homepage runs two copies on different workers with a PodDisruptionBudget, so it doesn't go down at all; the other apps keep their data on one volume and stay single (#215) |
+| Reloader | Restarts an app's workloads when a Secret or ConfigMap they use changes, for the apps with the `components/reload-on-change` component (every app with SOPS secrets), so a secret changed in git reaches the pods by itself (runbook 8.4) |
 | Descheduler | Every 15 min: rebalances by **real** usage (metrics-server), max 5 moves/node/run, respects PDBs |
 | Argo CD | GitOps layer in `argocd/` (root app → platform + every app folder); **live since 2026-10-21** (`deploy.sh`): every app auto-syncs with prune + self-heal, except `cilium` (manual) |
-| kube-prometheus-stack | Prometheus + Grafana + Alertmanager. Metrics are also pushed to the central Prometheus (monitor VM); the Alertmanager is the HA peer of the central one and uses its config file: every alert → ntfy topic `talos-alerts` (anonymous publish, no token), warning and critical also → Discord; Watchdog → healthchecks.io dead man's switch. Loki + Alloy for logs; the uptime checks run on dock-prod (runbook 10) |
+| kube-prometheus-stack | Prometheus + Alertmanager (its Grafana was retired 2026-12-16). Metrics are also pushed to the central Prometheus (monitor VM); the Alertmanager is the HA peer of the central one and uses its config file: every alert → ntfy topic `talos-alerts` (anonymous publish, no token), warning and critical also → Discord; Watchdog → healthchecks.io dead man's switch. Loki + Alloy for logs; the uptime checks run on dock-prod (runbook 10) |
 | etcd backup | CronJob in `kube-system`: nightly snapshot to the same TrueNAS share, 14 days kept, age-encrypted (`platform/etcd-backup/`) |
 | oauth2-proxy | Pocket ID login in front of Prometheus, Longhorn, Hubble and Headlamp (runbook 15) |
+| Pyrra | SLOs as code (`platform/pyrra/slos/`): targets for Gitea, ntfy, Immich and DNS, measured by the cluster's blackbox probes; burn-rate alerts and the page https://pyrra.hughboi.cc (runbook 19) |
+| Kyverno | Policy as code (`platform/kyverno/policies/`), audit mode: reports what breaks a policy, blocks nothing. Results in Grafana, Talos / Kyverno policies, through Policy Reporter (runbook 18) |
+| Tetragon | Runtime security, watching only: an eBPF agent per node (kube-system) exports every shell or network tool started in an app container to the central Loki, and `ShellInAppContainer` alerts (runbook 21) |
+| Trivy Operator | Scans every running image daily for vulnerabilities that have a fix and for secrets baked in, and every workload and role for misconfigurations; one Trivy server holds the database, scan jobs authenticate with a token. Results: Grafana, Talos / Trivy vulnerabilities; alert when a fixable critical stays a week (runbook 20) |
 | Homepage | Same services as Docker in even four-across groups; colour-coded node tiles; one status dot per card, CPU/memory in a bubble on hover; type anywhere to search |
 
 **Why the descheduler:** Kubernetes decides placement once, when a pod is created, and never moves running pods. After a node drain, every pod lands on the remaining node and stays there. The descheduler evicts pods that policy says belong elsewhere and lets the scheduler place them again. The chart protects pods with PVCs by default (right for node-local disks); Longhorn volumes reattach anywhere, so that protection is lifted here.

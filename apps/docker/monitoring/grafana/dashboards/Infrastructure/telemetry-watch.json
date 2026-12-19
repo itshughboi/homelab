@@ -1,0 +1,419 @@
+{
+  "uid": "telemetry-watch",
+  "title": "Telemetry watch",
+  "tags": [
+    "security",
+    "telemetry",
+    "dns"
+  ],
+  "description": "Lookups of telemetry-looking names in BIND's query log (Loki, 7 days kept): which machine asked for which name. The same check as docs/5-security/Telemetry.md, always on. Empty is the goal; a name here means an app still reports home: close it in git and add it to the doc's table. Covers machines that use BIND (servers, the cluster, TrueNAS), not Home/IoT/Guest on Quad9, and only names that look like telemetry. Added 2026-12-16.",
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "5m",
+  "schemaVersion": 39,
+  "version": 1,
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "links": [],
+  "annotations": {
+    "list": []
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "DS_LOKI",
+        "label": "Loki",
+        "type": "datasource",
+        "query": "loki",
+        "current": {},
+        "hide": 0,
+        "refresh": 1,
+        "regex": "",
+        "includeAll": false,
+        "multi": false,
+        "options": []
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "row",
+      "title": "Now",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "panels": [],
+      "id": 1,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROM}"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Lookups in range",
+      "description": "Telemetry-looking lookups in the selected time range.",
+      "datasource": {
+        "type": "loki",
+        "uid": "${DS_LOKI}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 0,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "${DS_LOKI}"
+          },
+          "expr": "sum(count_over_time({container_name=\"bind9\"} |~ `(?i)(telemetry|analytics|stats[.]grafana|update[.]traefik|sentry|posthog|segment[.]io|scarf[.]sh|check[.]trivy|checkpoint|usage[.])` | regexp `(?P<client>[0-9.]+)#[0-9]+ \\((?P<qname>[^)]+)\\)` [$__range])) or vector(0)",
+          "queryType": "instant"
+        }
+      ],
+      "id": 2
+    },
+    {
+      "type": "stat",
+      "title": "Machines asking",
+      "description": "Different machines that asked.",
+      "datasource": {
+        "type": "loki",
+        "uid": "${DS_LOKI}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 8,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "${DS_LOKI}"
+          },
+          "expr": "count(sum by (client) (count_over_time({container_name=\"bind9\"} |~ `(?i)(telemetry|analytics|stats[.]grafana|update[.]traefik|sentry|posthog|segment[.]io|scarf[.]sh|check[.]trivy|checkpoint|usage[.])` | regexp `(?P<client>[0-9.]+)#[0-9]+ \\((?P<qname>[^)]+)\\)` [$__range])))",
+          "queryType": "instant"
+        }
+      ],
+      "id": 3
+    },
+    {
+      "type": "stat",
+      "title": "Names asked",
+      "description": "Different telemetry names asked for.",
+      "datasource": {
+        "type": "loki",
+        "uid": "${DS_LOKI}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 16,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "${DS_LOKI}"
+          },
+          "expr": "count(sum by (qname) (count_over_time({container_name=\"bind9\"} |~ `(?i)(telemetry|analytics|stats[.]grafana|update[.]traefik|sentry|posthog|segment[.]io|scarf[.]sh|check[.]trivy|checkpoint|usage[.])` | regexp `(?P<client>[0-9.]+)#[0-9]+ \\((?P<qname>[^)]+)\\)` [$__range])))",
+          "queryType": "instant"
+        }
+      ],
+      "id": 4
+    },
+    {
+      "type": "table",
+      "title": "Who asked for what",
+      "description": "Machine (by address) and name, with the number of lookups in the range. 10.10.10.x = Management VMs, 10.10.30.x = Talos nodes, 10.10.10.5 = TrueNAS.",
+      "datasource": {
+        "type": "loki",
+        "uid": "${DS_LOKI}"
+      },
+      "gridPos": {
+        "h": 12,
+        "w": 24,
+        "x": 0,
+        "y": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "${DS_LOKI}"
+          },
+          "expr": "sum by (client, qname) (count_over_time({container_name=\"bind9\"} |~ `(?i)(telemetry|analytics|stats[.]grafana|update[.]traefik|sentry|posthog|segment[.]io|scarf[.]sh|check[.]trivy|checkpoint|usage[.])` | regexp `(?P<client>[0-9.]+)#[0-9]+ \\((?P<qname>[^)]+)\\)` [$__range]))",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "reduce",
+          "options": {
+            "reducers": [
+              "lastNotNull"
+            ],
+            "mode": "seriesToRows"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "client": "Machine",
+              "qname": "Name",
+              "Last *": "Lookups",
+              "Field": "Series"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      },
+      "id": 5
+    },
+    {
+      "type": "row",
+      "title": "History",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 17
+      },
+      "panels": [],
+      "id": 6,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROM}"
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Lookups per hour, by name",
+      "description": "When each name is asked for: a daily spike is usually an update check or a heartbeat.",
+      "datasource": {
+        "type": "loki",
+        "uid": "${DS_LOKI}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 18
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 30,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "${DS_LOKI}"
+          },
+          "expr": "sum by (qname) (count_over_time({container_name=\"bind9\"} |~ `(?i)(telemetry|analytics|stats[.]grafana|update[.]traefik|sentry|posthog|segment[.]io|scarf[.]sh|check[.]trivy|checkpoint|usage[.])` | regexp `(?P<client>[0-9.]+)#[0-9]+ \\((?P<qname>[^)]+)\\)` [1h]))",
+          "queryType": "range",
+          "legendFormat": "{{qname}}"
+        }
+      ],
+      "id": 7
+    },
+    {
+      "type": "logs",
+      "title": "The lookups",
+      "datasource": {
+        "type": "loki",
+        "uid": "${DS_LOKI}"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 26
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "${DS_LOKI}"
+          },
+          "expr": "{container_name=\"bind9\"} |~ `(?i)(telemetry|analytics|stats[.]grafana|update[.]traefik|sentry|posthog|segment[.]io|scarf[.]sh|check[.]trivy|checkpoint|usage[.])` | regexp `(?P<client>[0-9.]+)#[0-9]+ \\((?P<qname>[^)]+)\\)`",
+          "queryType": "range"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none",
+        "enableLogDetails": true
+      },
+      "id": 8
+    }
+  ]
+}

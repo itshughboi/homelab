@@ -1,0 +1,38 @@
+# Tetragon chart values (argocd/apps/tetragon.yaml): Cilium's eBPF runtime security agent, here only
+# watching, never blocking (docs/9-talos/21-Runtime-Security.md). One agent per node in kube-system
+# (Talos exempts it from Pod Security: the agent needs the host's PID namespace and BPF).
+tetragon:
+  # What is exported, as JSON lines on the export-stdout sidecar, which the cluster's Alloy ships to
+  # the central Loki like any pod log: only process starts of shells and network tools inside the
+  # apps. Exporting every exec would flood Loki; these are the ones worth a look in an app container.
+  exportAllowList: |-
+    {"event_set":["PROCESS_EXEC"],"binary_regex":["^/(usr/)?(local/)?s?bin/(ba|da|a|z|k)?sh$","/(nc|ncat|netcat|socat|nmap|curl|wget)$"]}
+  # Not the kubelet's exec probes, and not the platform's own namespaces (they exec shells by design).
+  exportDenyList: |-
+    {"health_check":true}
+    {"namespace":["", "cilium", "kube-system", "longhorn-system", "argocd", "monitoring", "kyverno", "trivy-system", "policy-reporter", "reloader", "cert-manager", "traefik", "external-dns"]}
+  exportRateLimit: 600   # events per minute at most: a runaway loop can't flood Loki
+  clusterName: talos
+  resources:
+    requests: {cpu: 50m, memory: 192Mi}
+    limits: {memory: 768Mi}
+  prometheus:
+    enabled: true
+    serviceMonitor:
+      enabled: true   # kube-prometheus-stack picks up every ServiceMonitor; remote write sends it on
+      # The agent is on the host network: port 2112 has to be open in the Talos host firewall
+      # (talos/lab/patches/common.yaml, tetragon-metrics), or the target is down.
+
+export:
+  mode: stdout
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 128Mi}
+
+tetragonOperator:
+  resources:
+    requests: {cpu: 10m, memory: 64Mi}
+    limits: {memory: 256Mi}
+  prometheus:
+    serviceMonitor:
+      enabled: true

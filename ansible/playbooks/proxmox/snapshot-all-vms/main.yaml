@@ -66,6 +66,7 @@
             url: "{{ ntfy_url }}"
             method: POST
             headers:
+              Authorization: "Bearer {{ ntfy_token }}"
               Title: "PVE Snapshots: {{ inventory_hostname }}"
               Priority: low
               Tags: camera
@@ -84,6 +85,7 @@
             url: "{{ ntfy_url }}"
             method: POST
             headers:
+              Authorization: "Bearer {{ ntfy_token }}"
               Title: "PVE Snapshots FAILED: {{ inventory_hostname }}"
               Priority: urgent
               Tags: rotating_light

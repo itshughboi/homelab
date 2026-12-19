@@ -1,3 +1,8 @@
+---
+tags: [area/ansible, type/readme]
+reviewed: 2026-12-18
+---
+
 # arp-table
 
 Dumps and audits the ARP (Address Resolution Protocol) neighbor table on each host. Checks for duplicate IP-to-MAC mappings (potential ARP spoofing or IP conflicts), stale/failed entries, and verifies that all hosts see the same MAC address for the gateway.
@@ -22,7 +27,7 @@ Key var:
 
 | Var | Default | Description |
 |---|---|---|
-| `gateway_ip` | `10.10.10.1` | Gateway IP to check MAC consistency for |
+| `gateway_ip` | `10.10.10.254` | Gateway IP to check MAC consistency for |
 
 The playbook flushes stale entries and pings the gateway before reading the table to ensure the most relevant entries are current.
 

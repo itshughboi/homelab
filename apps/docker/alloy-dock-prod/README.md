@@ -1,10 +1,14 @@
+---
+tags: [area/docker, type/readme]
+---
+
 # Alloy, cAdvisor and the GPU exporter on dock-prod
 
 dock-prod's monitoring agents: they collect and push to the central monitoring on the monitor VM ([`../monitoring`](../monitoring/README.md)); nothing here stores anything. Same role as [`alloy-athena`](../alloy-athena/README.md) on Athena. Until 2026-12-07 these three containers were part of the `promgraftail` stack.
 
 | Container | Does |
 |---|---|
-| `alloy` | Logs → Loki (`10.10.10.12:3100`): dock-prod `/var/log/*log`, every container's json-file log, the UniFi gateway's syslog (UDP `1542` → `1515`), the AdGuard query log. Metrics → Prometheus (`10.10.10.12:9090`, remote write): scrapes the exporters below and its own metrics |
+| `alloy` | Logs → Loki (`10.10.10.12:3100`): dock-prod `/var/log/*log`, every container's json-file log, the UniFi gateway's syslog (UDP `1542` → `1515`). Metrics → Prometheus (`10.10.10.12:9090`, remote write): scrapes the exporters below and its own metrics |
 | `cadvisor` | Per-container CPU, memory, network and disk of dock-prod (job `cadvisor`, `host="dock-prod"`) |
 | `intel-gpu-exporter` | Intel Arc A380 usage (job `intel_gpu`), built from `./intel-gpu-exporter` |
 
@@ -16,7 +20,6 @@ All in `config.alloy`, with the job names, labels and sample limits the central 
 |---|---|---|
 | `traefik` | `traefik:8082` (`instance="dock-prod"`) | `proxy` |
 | `unifipoller` | `unifi-poller:9130` (unifi stack) | `metrics` |
-| `unbound` | `unbound-exporter:9167` (adguard stack) | `metrics` |
 | `intel_gpu` | `intel-gpu-exporter:8080` | `metrics` |
 | `jellyfin` | `jellyfin-exporter:8080` (jellyfin stack) | `metrics` |
 | `cadvisor` | `cadvisor:8080` (`host="dock-prod"`) | `metrics` |
@@ -24,7 +27,7 @@ All in `config.alloy`, with the job names, labels and sample limits the central 
 
 To add an exporter that runs on dock-prod: put its container on the `metrics` network (external, created by this stack) and add a `prometheus.scrape` block here. Nothing gets a published port.
 
-The `metrics` network belongs to this stack, so it must be up before adguard, unifi and jellyfin start: it sorts first among them in `deploy-targets.txt`, and it is step 1b of the dock-prod rebuild order (`docs/6-docker/index.md`).
+The `metrics` network belongs to this stack, so it must be up before unifi and jellyfin start: it sorts first among them in `deploy-targets.txt`, and it is step 1b of the dock-prod rebuild order (`docs/6-docker/index.md`).
 
 ## Watched
 

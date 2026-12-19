@@ -20,6 +20,7 @@ spec:
           labels:
             severity: critical
           annotations:
+            runbook_url: https://docs.hughboi.cc/runbooks/alerts/#nodedown
             summary: "Node {{ $labels.instance }} is down"
             description: "Node exporter on {{ $labels.instance }} has been unreachable for 2 minutes (KubeNodeNotReady takes 15)."
 
@@ -29,6 +30,7 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: https://docs.hughboi.cc/runbooks/alerts/#nodediskusagehigh
             summary: "Disk usage high on {{ $labels.instance }}"
             description: "Filesystem {{ $labels.mountpoint }} on {{ $labels.instance }} is {{ $value | printf \"%.1f\" }}% full."
 
@@ -42,6 +44,7 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: https://docs.hughboi.cc/runbooks/alerts/#certificateexpiringsoon
             summary: "Certificate {{ $labels.exported_namespace }}/{{ $labels.name }} expiring soon"
             description: "Certificate {{ $labels.exported_namespace }}/{{ $labels.name }} expires in less than 14 days (cert-manager renews at 30, so renewal has been failing)."
 
@@ -51,6 +54,7 @@ spec:
           labels:
             severity: critical
           annotations:
+            runbook_url: https://docs.hughboi.cc/runbooks/alerts/#certificateexpirycritical
             summary: "Certificate {{ $labels.exported_namespace }}/{{ $labels.name }} expiring in 3 days"
             description: "Certificate {{ $labels.exported_namespace }}/{{ $labels.name }} expires in less than 3 days - renewal has failed."
 
@@ -60,6 +64,7 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: https://docs.hughboi.cc/runbooks/alerts/#certificatenotready
             summary: "Certificate {{ $labels.exported_namespace }}/{{ $labels.name }} is not ready"
             description: "cert-manager certificate {{ $labels.exported_namespace }}/{{ $labels.name }} (issuer {{ $labels.issuer_name }}) has been not ready for 10 minutes."
 
@@ -77,6 +82,7 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: https://docs.hughboi.cc/runbooks/alerts/#longhornvolumedegraded
             summary: "Longhorn volume {{ $labels.volume }} is degraded"
             description: "Longhorn volume {{ $labels.volume }} is in a degraded state - one or more replicas may be unavailable."
 
@@ -86,6 +92,7 @@ spec:
           labels:
             severity: critical
           annotations:
+            runbook_url: https://docs.hughboi.cc/runbooks/alerts/#longhornvolumefaulted
             summary: "Longhorn volume {{ $labels.volume }} is faulted"
             description: "Longhorn volume {{ $labels.volume }} is faulted - data may be at risk."
 
@@ -95,6 +102,7 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: https://docs.hughboi.cc/runbooks/alerts/#longhornnodestoragefull
             summary: "Longhorn node {{ $labels.node }} storage is {{ $value | printf \"%.1f\" }}% used"
             description: "Longhorn storage node {{ $labels.node }} is running low on available space."
 
@@ -109,6 +117,7 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: https://docs.hughboi.cc/runbooks/alerts/#backupjobmissing
             summary: "{{ $labels.namespace }}/{{ $labels.cronjob }}: no successful backup for over a day"
             description: "The last successful run of {{ $labels.cronjob }} was {{ $value | humanizeDuration }} ago. Check the job's pods/logs; for Longhorn, the backup target."
         # A CronJob that has never succeeded has no last-success time, so the rule above can't see it.
@@ -120,6 +129,7 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: https://docs.hughboi.cc/runbooks/alerts/#backupjobneversucceeded
             summary: "{{ $labels.namespace }}/{{ $labels.cronjob }}: no successful backup since it was created"
             description: "{{ $labels.cronjob }} has existed for over a day without one successful run. Check the job's pods/logs; for Longhorn, the backup target."
 
@@ -138,6 +148,7 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: https://docs.hughboi.cc/runbooks/alerts/#kubejobfailed
             summary: "Job {{ $labels.namespace }}/{{ $labels.job_name }} failed"
             description: "Job {{ $labels.namespace }}/{{ $labels.job_name }} failed in the last 24 h. kubectl -n {{ $labels.namespace }} logs job/{{ $labels.job_name }}; delete the Job once looked at. The alert resolves by itself a day after the Job was created."
 
@@ -149,8 +160,24 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: https://docs.hughboi.cc/runbooks/alerts/#kubernetespvcpending
             summary: "PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} stuck pending"
             description: "PersistentVolumeClaim {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} has been in Pending state for 10 minutes - check Longhorn or StorageClass."
+
+        # A container killed for its memory limit restarts at once, so it never shows as
+        # CrashLoopBackOff unless it happens again and again: the Trivy Operator was OOMKilled four
+        # times on 2026-12-18 and nothing said so.
+        - alert: ContainerOOMKilled
+          expr: |
+            (increase(kube_pod_container_status_restarts_total[1h]) > 0)
+            and on (namespace, pod, container)
+            (kube_pod_container_status_last_terminated_reason{reason="OOMKilled"} == 1)
+          labels:
+            severity: warning
+          annotations:
+            runbook_url: https://docs.hughboi.cc/runbooks/alerts/#containeroomkilled
+            summary: "{{ $labels.namespace }}/{{ $labels.pod }} ({{ $labels.container }}) was killed for its memory limit"
+            description: "The container used all the memory its limit allows and the kernel killed it; it restarted. Once is a warning, again is a limit that is too small (or a leak). Its memory over the last day: Grafana, Kubernetes / Compute Resources / Pod. Raise limits.memory in the app's manifest or chart values (a PR), with the peak you saw in a comment."
 
     # GitOps health: Argo CD's application-controller metrics (platform/argocd/values.yaml,
     # controller.metrics). A merge that Argo CD can't apply used to show only in the Argo CD UI.
@@ -164,6 +191,7 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: https://docs.hughboi.cc/runbooks/alerts/#argocdappoutofsync
             summary: "Argo CD app {{ $labels.name }} is {{ $labels.sync_status }} for 30 min"
             description: "Auto-sync hasn't brought {{ $labels.name }} in line with git. Argo CD -> {{ $labels.name }} -> Last Sync / App Diff shows why (failed hook, invalid manifest, immutable field...)."
         - alert: ArgoCdAppUnhealthy
@@ -172,6 +200,7 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: https://docs.hughboi.cc/runbooks/alerts/#argocdappunhealthy
             summary: "Argo CD app {{ $labels.name }} is {{ $labels.health_status }}"
             description: "Argo CD reports {{ $labels.name }} as {{ $labels.health_status }} for 15 min. Open the app in Argo CD to see which resource is unhealthy."
         - alert: ArgoCdSyncFailed
@@ -180,5 +209,78 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: https://docs.hughboi.cc/runbooks/alerts/#argocdsyncfailed
             summary: "Argo CD sync of {{ $labels.name }} failed"
             description: "At least one sync of {{ $labels.name }} ended in Error/Failed in the last 30 min. Argo CD -> {{ $labels.name }} -> Sync status shows the message."
+
+    # Kyverno (docs/9-talos/18-Policy.md). Its webhooks fail open (failurePolicy Ignore), so a
+    # Kyverno that is down blocks nothing and nothing else would notice that no policy is checked.
+    # Reloader (platform/reloader): without it a secret changed in git is applied but the pods of
+    # the apps that use components/reload-on-change keep the old value until their next restart.
+    - name: reloader
+      rules:
+        - alert: ReloaderDown
+          expr: sum(up{namespace="reloader"}) == 0 or absent(up{namespace="reloader"})
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            runbook_url: https://docs.hughboi.cc/runbooks/alerts/#reloaderdown
+            summary: "Reloader is down: changed secrets don't restart the apps"
+            description: "Reloader hasn't answered Prometheus for 30 min. A Secret or ConfigMap changed in git is still applied, but the apps keep the old value until they restart. kubectl -n reloader get pods; Argo CD -> reloader. After it's back, restart any app whose secret changed meanwhile (kubectl -n <app> rollout restart deploy)."
+
+    - name: kyverno
+      rules:
+        - alert: KyvernoDown
+          expr: sum(up{namespace="kyverno"}) == 0 or absent(up{namespace="kyverno"})
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            runbook_url: https://docs.hughboi.cc/runbooks/alerts/#kyvernodown
+            summary: "Kyverno is down: no policy is checked"
+            description: "None of Kyverno's controllers has answered Prometheus for 15 min. Deploys still go through (the webhooks fail open), but nothing is checked or reported. kubectl -n kyverno get pods; Argo CD -> kyverno."
+
+    # Trivy Operator (docs/9-talos/20-Vulnerability-Scanning.md). Reports are deleted and rescanned
+    # every day, so a workload's series has short gaps: max_over_time(...[1d]) bridges them and keeps
+    # "for" from starting over. Only fixable vulnerabilities are reported (ignoreUnfixed).
+    - name: trivy
+      rules:
+        - alert: TrivyOperatorDown
+          expr: sum(up{namespace="trivy-system"}) == 0 or absent(up{namespace="trivy-system"})
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            runbook_url: https://docs.hughboi.cc/runbooks/alerts/#trivyoperatordown
+            summary: "Trivy Operator is down: nothing is scanned"
+            description: "Neither the Trivy Operator nor its server has answered Prometheus for 30 min, so no image is scanned and the reports go stale. kubectl -n trivy-system get pods; Argo CD -> trivy-operator."
+
+        # Renovate merges patch updates by itself every week, so a critical vulnerability with a fix
+        # that is still running after 7 days needs a person: a minor or major bump waiting for review,
+        # or an image whose maintainers haven't released the fix.
+        - alert: CriticalVulnerabilityNotFixed
+          expr: |
+            max by (namespace, resource_name, container_name, image_repository, image_tag) (
+              max_over_time(trivy_image_vulnerabilities{severity="Critical"}[1d])
+            ) > 0
+          for: 7d
+          labels:
+            severity: warning
+          annotations:
+            runbook_url: https://docs.hughboi.cc/runbooks/alerts/#criticalvulnerabilitynotfixed
+            summary: "{{ $labels.image_repository }}:{{ $labels.image_tag }} has had a fixable critical vulnerability for a week"
+            description: "{{ $value }} critical vulnerabilities with a fixed version in {{ $labels.namespace }}/{{ $labels.resource_name }} ({{ $labels.container_name }}) for 7 days. Look for its Renovate PR (Dependency Dashboard) or bump the tag in git. kubectl -n {{ $labels.namespace }} get vulnerabilityreports -o wide; Grafana -> Talos / Trivy vulnerabilities."
+
+        - alert: SecretInImage
+          expr: |
+            max by (namespace, resource_name, container_name, image_repository, image_tag) (
+              max_over_time(trivy_image_exposedsecrets{severity=~"Critical|High"}[1d])
+            ) > 0
+          for: 1h
+          labels:
+            severity: info
+          annotations:
+            runbook_url: https://docs.hughboi.cc/runbooks/alerts/#secretinimage
+            summary: "Secret found inside {{ $labels.image_repository }}:{{ $labels.image_tag }}"
+            description: "Trivy found {{ $value }} critical or high secret(s) (private keys, tokens) baked into the image of {{ $labels.namespace }}/{{ $labels.resource_name }} ({{ $labels.container_name }}). Often a vendor's test key; if it is real, anyone who can pull the image has it. kubectl -n {{ $labels.namespace }} get exposedsecretreports -o yaml."

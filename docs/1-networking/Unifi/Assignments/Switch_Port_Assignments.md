@@ -1,3 +1,7 @@
+---
+tags: [area/network, type/reference]
+---
+
 # Switch and gateway ports
 
 What the controller reported on 2026-11-27. The cabling is about to change ([#283](https://gitea.hughboi.cc/hughboi/homelab/issues/283)): update this page and the port names in UniFi after the move.

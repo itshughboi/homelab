@@ -1,0 +1,40 @@
+# Trivy Operator: scans every image running in the cluster for vulnerabilities with a fix and for
+# exposed secrets, and every workload and role for misconfigurations; results as reports in the
+# cluster and metrics in the central Grafana (docs/9-talos/20-Vulnerability-Scanning.md).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: trivy-operator
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"   # after kyverno-policies (wave 2): trivy-no-telemetry must be there before the first scan job
+spec:
+  project: talos
+  sources:
+    - repoURL: https://aquasecurity.github.io/helm-charts
+      chart: trivy-operator
+      targetRevision: 0.39.0
+      helm:
+        releaseName: trivy-operator
+        valueFiles:
+          - $values/apps/kubernetes/talos/platform/trivy-operator/values.yaml
+    - repoURL: http://10.10.10.8:3000/hughboi/homelab.git
+      targetRevision: main
+      ref: values
+    # The server token (SOPS) and the server's env: objects the chart reads but doesn't make
+    - repoURL: http://10.10.10.8:3000/hughboi/homelab.git
+      targetRevision: main
+      path: apps/kubernetes/talos/platform/trivy-operator/manifests
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: trivy-system
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    # ServerSideApply: the report CRDs are too big for the last-applied annotation of a client-side apply
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: restricted   # docs/9-talos/16-Pod-Security.md
+    retry:
+      limit: 5
+      backoff: {duration: 30s, factor: 2, maxDuration: 10m}

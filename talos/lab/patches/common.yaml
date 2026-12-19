@@ -75,3 +75,25 @@ portSelector:
   protocol: tcp
 ingress:
   - subnet: 10.244.0.0/16
+---
+# Tetragon's agent metrics (2112): it runs on the host network, so the cluster's Prometheus scrapes
+# the node itself, from its pod IP. Pods only: nothing outside the cluster reads these.
+apiVersion: v1alpha1
+kind: NetworkRuleConfig
+name: tetragon-metrics
+portSelector:
+  ports: [2112]
+  protocol: tcp
+ingress:
+  - subnet: 10.244.0.0/16
+---
+# Hubble's flow metrics (9965, TLS): the Cilium agent is on the host network too, so the same
+# reasoning as Tetragon's. Pods only.
+apiVersion: v1alpha1
+kind: NetworkRuleConfig
+name: hubble-metrics
+portSelector:
+  ports: [9965]
+  protocol: tcp
+ingress:
+  - subnet: 10.244.0.0/16

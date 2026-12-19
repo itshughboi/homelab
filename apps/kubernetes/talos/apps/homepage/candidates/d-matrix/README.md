@@ -1,3 +1,7 @@
+---
+tags: [area/talos, type/readme]
+---
+
 # d-matrix: the top bar as one matrix panel
 
 The live look (a-bento) with one change: the row of cluster / node / Longhorn tiles at the top becomes a single panel. Nodes are columns, CPU / MEM / DISK are rows, and the Longhorn pool sits on the right as usable space.

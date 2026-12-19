@@ -76,6 +76,7 @@
             url: "{{ vaultwarden_ntfy_url }}"
             method: POST
             headers:
+              Authorization: "Bearer {{ ntfy_token }}"
               Title: Vaultwarden SQLite VACUUM
               Priority: low
               Tags: white_check_mark
@@ -112,6 +113,7 @@
             url: "{{ vaultwarden_ntfy_url }}"
             method: POST
             headers:
+              Authorization: "Bearer {{ ntfy_token }}"
               Title: Vaultwarden SQLite VACUUM FAILED
               Priority: urgent
               Tags: rotating_light
@@ -129,6 +131,10 @@
           ansible.builtin.uri:
             url: "{{ loki_url }}"
             method: POST
+            # Mutual TLS with Loki's gate: this host's lab CA certificate (lab-tls playbook)
+            ca_path: /etc/lab-tls/ca.crt
+            client_cert: /etc/lab-tls/host.crt
+            client_key: /etc/lab-tls/host.key
             body_format: json
             body:
               streams:

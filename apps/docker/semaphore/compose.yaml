@@ -64,7 +64,10 @@ services:
       - SEMAPHORE_ADMIN_EMAIL=${SEMAPHORE_ADMIN_EMAIL}
       - SEMAPHORE_ADMIN=${SEMAPHORE_ADMIN_NAME}
       - SEMAPHORE_ACCESS_KEY_ENCRYPTION=${SEMAPHORE_ACCESS_KEY_ENCRYPTION}
-      - ANSIBLE_HOST_KEY_CHECKING=false
+      # Host keys are checked against ansible/known_hosts (the git checkout on Athena, mounted below as
+      # the system-wide known_hosts): a host that answers with another key is refused (audit S-05).
+      # scripts/known-hosts.sh rebuilds the file after a host is rebuilt.
+      - ANSIBLE_HOST_KEY_CHECKING=true
     volumes:
       - /home/hughboi/data/semaphore/inventory/:/inventory:ro
       - /home/hughboi/data/semaphore/authorized-keys/:/authorized-keys:ro
@@ -84,8 +87,13 @@ services:
       # runs as 1001:0 (COMPOSE_GID=0, see below), so group 0 is what actually needs
       # read access, not a semaphore-specific group.
       - /etc/sops/age/keys.txt:/home/semaphore/.config/sops/age/keys.txt:ro
+      - /home/hughboi/homelab/ansible/known_hosts:/etc/ssh/ssh_known_hosts:ro
     ports:
-      - "3001:3000"   # HTTP — Traefik on dock-prod routes here by static IP (see traefik/data/config.yml). 3001 to avoid clashing with Gitea's 3000 on the same host.
+      # Only on Athena's own addresses (audit S-05): its LAN address for the edge Traefik
+      # (https://semaphore.hughboi.cc, the only way in from elsewhere) and loopback for Athena's own
+      # jobs (merge-watch, scheduled-jobs). 3001: Gitea has 3000 on the same host.
+      - "10.10.10.8:3001:3000"
+      - "127.0.0.1:3001:3000"
     networks:
       - semaphore
 

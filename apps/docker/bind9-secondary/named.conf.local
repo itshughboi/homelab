@@ -1,0 +1,18 @@
+// Copies of Athena's zones (apps/docker/bind9/named.conf.local). Athena sends a NOTIFY on every
+// change; ns2 then pulls the change (IXFR, or the whole zone) with the key "ns2-transfer", and
+// checks the serial on its own every refresh interval in case a NOTIFY was lost. The copies live in
+// /var/cache/bind, so ns2 answers from them right after a restart, even with Athena down (they
+// expire only after the SOA's expire time, weeks).
+// Records are never changed here: scripts/dns-records.sh and ExternalDNS write to Athena only.
+
+zone "hughboi.cc" {
+    type secondary;
+    file "/var/cache/bind/db.hughboi.cc";
+    primaries { 10.10.10.8 key "ns2-transfer"; };
+};
+
+zone "10.10.10.in-addr.arpa" {
+    type secondary;
+    file "/var/cache/bind/db.10.10.10";
+    primaries { 10.10.10.8 key "ns2-transfer"; };
+};

@@ -1,10 +1,12 @@
 # The Ubuntu 26.04 cloud-init template every VM in main.tf is cloned from (VM 9026), built by
 # OpenTofu since 2026-12-07 (before that by the proxmox/vm-template-refresh playbook).
 #
-# The image: Ubuntu's current 26.04 release build. Its checksum comes from Ubuntu's SHA256SUMS at
-# plan time and is part of the file name, so when Ubuntu publishes a new build, the next plan shows
-# the image and the template being replaced. That is the refresh: nothing else to run. VMs already
-# cloned are full copies and don't change (main.tf ignores their clone source).
+# The image: one dated build of Ubuntu 26.04, named in ubuntu_image_base (variables.tf). Its checksum
+# comes from that build's SHA256SUMS at plan time and is part of the file name. To refresh the
+# template, change the date there to a newer build: the next plan shows the image and the template
+# being replaced. Pinned since 2026-12-14: following release/ made the hourly drift check alert every
+# time Ubuntu published a build. VMs already cloned are full copies and don't change (main.tf ignores
+# their clone source).
 #
 # The file goes from the Mac to pve-srv-1 through the Proxmox API (content type "import", on the
 # storage `local`), so the token needs no host-wide rights (Proxmox's download-from-URL would need

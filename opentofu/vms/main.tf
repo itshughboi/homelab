@@ -65,11 +65,22 @@ resource "proxmox_virtual_environment_vm" "vm" {
     }
   }
 
-  # Management (VLAN 10 is untagged on vmbr1, as for Athena and dock-prod).
+  # Management (VLAN 10 is untagged on vmbr1, as for Athena and dock-prod), or the VM's own VLAN.
   network_device {
     bridge      = "vmbr1"
     mac_address = each.value.mac
     mtu         = 1500
+    vlan_id     = each.value.vlan > 0 ? each.value.vlan : null
+  }
+  # Storage (VLAN 40), where a VM has a storage address: NFS to TrueNAS. No gateway on this side.
+  dynamic "network_device" {
+    for_each = each.value.storage_ip != "" ? [1] : []
+    content {
+      bridge      = "vmbr1"
+      mac_address = each.value.storage_mac
+      vlan_id     = 40
+      mtu         = 9000
+    }
   }
 
   initialization {
@@ -77,11 +88,20 @@ resource "proxmox_virtual_environment_vm" "vm" {
     ip_config {
       ipv4 {
         address = "${each.value.ip}/24"
-        gateway = "10.10.10.254"
+        gateway = each.value.gateway
+      }
+    }
+    dynamic "ip_config" {
+      for_each = each.value.storage_ip != "" ? [each.value.storage_ip] : []
+      content {
+        ipv4 {
+          address = "${ip_config.value}/24"
+        }
       }
     }
     dns {
-      servers = ["10.10.10.8"] # BIND on Athena, like every server (docs/1-networking/DNS-Design.md)
+      # BIND on Athena, like every server (docs/1-networking/DNS-Design.md); torrent: Quad9, its network's.
+      servers = each.value.dns
       domain  = "hughboi.cc"
     }
     user_account {

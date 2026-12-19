@@ -1,15 +1,115 @@
 ---
-# Vaultwarden backups on dock-prod: daily at 08:00 Denver, as a systemd timer on dock-prod itself
+# Vaultwarden backups on the auth VM (group vaultwarden_host): daily at 08:00 Denver, as a systemd
+# timer on that host itself
 # (no SSH, no n8n, no Semaphore schedule needed). Each run takes a consistent SQLite copy,
 # encrypts the data folder with age, test-restores it and reports through backup-report:
 # an urgent ntfy on failure, and a critical alert (repeating every 6 h) if it fails or goes
 # stale. Script: files/vaultwarden-backup. Restore: apps/docker/vaultwarden/README.md.
+# Off the VM: each run copies the encrypted archive to Athena (/home/hughboi/backups/vaultwarden)
+# with a key that can only write there (rrsync -wo); Athena checks it daily and reports as
+# vaultwarden-offsite (files/vaultwarden-offsite-check). Athena never gets the age key.
 #
 # Replaces the n8n workflow, which logged in with an SSH password and silently stopped on
 # 2026-10-22 when password SSH was turned off (ssh-baseline).
 #
 #   ansible-playbook playbooks/vaultwarden/backup.yaml          # install/update + one run now
-- name: Vaultwarden backups (dock-prod)
+# Vaultwarden ran on dock-prod until 2026-12 (apps/docker/vaultwarden/MANUAL.md#move-to-the-auth-vm).
+# Its backup timer there stays off: that copy is stopped, and a backup of it would only repeat the
+# last one. Units, script and archives are left in place (sunset, not removed).
+- name: Old backups on dock-prod stay off
+  hosts: dock-prod
+  gather_facts: false
+  become: true
+  tasks:
+    - name: vaultwarden-backup.timer stopped and disabled
+      ansible.builtin.systemd_service:
+        name: vaultwarden-backup.timer
+        enabled: false
+        state: stopped
+      failed_when: false
+    # Its last metrics would go stale and raise BackupStale for a backup that is retired on
+    # purpose. Renamed, not deleted: the node exporter reads only *.prom.
+    - name: Its old backup metrics retired (kept as .prom.retired)
+      ansible.builtin.command:
+        cmd: mv /var/lib/prometheus/node-exporter/backup_vaultwarden.prom /var/lib/prometheus/node-exporter/backup_vaultwarden.prom.retired
+        removes: /var/lib/prometheus/node-exporter/backup_vaultwarden.prom
+
+- name: Vaultwarden's off-VM copy (Athena)
+  hosts: athena
+  gather_facts: false
+  become: true
+  vars:
+    backup_dir: /home/hughboi/backups/vaultwarden
+  tasks:
+    - name: Backup folder, hughboi only
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: hughboi
+        group: hughboi
+        mode: "0700"
+      loop: [/home/hughboi/backups, "{{ backup_dir }}"]
+    - name: backup-report helper (metrics + failure ntfy)
+      ansible.builtin.copy:
+        src: "{{ backup_report_src }}"
+        dest: /usr/local/sbin/backup-report
+        mode: "0755"
+    - name: ntfy server for backup-report
+      ansible.builtin.copy:
+        dest: /etc/backup-report.conf
+        owner: root
+        group: "{{ backup_report_group }}"
+        mode: "0640"   # the ntfy token: root and the jobs' user only
+        content: "{{ backup_report_conf }}"
+    - name: Check's metrics file, writable by hughboi
+      ansible.builtin.file:
+        path: /var/lib/prometheus/node-exporter/backup_vaultwarden-offsite.prom
+        state: touch
+        owner: hughboi
+        group: hughboi
+        mode: "0644"
+        modification_time: preserve
+        access_time: preserve
+    - name: Daily check script (recent, checksum, age file, prune)
+      ansible.builtin.copy:
+        src: files/vaultwarden-offsite-check
+        dest: /usr/local/sbin/vaultwarden-offsite-check
+        mode: "0755"
+    - name: Daily check units
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        mode: "0644"
+        content: "{{ item.content }}"
+      loop:
+        - name: vaultwarden-offsite-check.service
+          content: |
+            # Managed by ansible/playbooks/vaultwarden/backup.yaml
+            [Unit]
+            Description=Check Vaultwarden's off-VM archives
+            [Service]
+            Type=oneshot
+            User=hughboi
+            ExecStart=/usr/local/sbin/vaultwarden-offsite-check
+        - name: vaultwarden-offsite-check.timer
+          content: |
+            # Managed by ansible/playbooks/vaultwarden/backup.yaml
+            [Unit]
+            Description=Daily check of Vaultwarden's off-VM archives
+            [Timer]
+            OnCalendar=*-*-* 09:30:00 America/Denver
+            Persistent=true
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: "{{ item.name }}"
+    - name: Enable the daily check
+      ansible.builtin.systemd:
+        name: vaultwarden-offsite-check.timer
+        enabled: true
+        state: started
+        daemon_reload: true
+
+- name: Vaultwarden backups (auth VM)
   hosts: vaultwarden_host
   gather_facts: false
   become: true
@@ -36,10 +136,10 @@
     - name: ntfy server (each backup posts to its own app's topic, e.g. /vaultwarden)
       ansible.builtin.copy:
         dest: /etc/backup-report.conf
-        mode: "0644"
-        content: |
-          # Managed by Ansible (ubuntu/backup-report, vaultwarden/backup.yaml)
-          NTFY_BASE={{ ntfy_base_url }}
+        owner: root
+        group: "{{ backup_report_group }}"
+        mode: "0640"   # the ntfy token: root and the jobs' user only
+        content: "{{ backup_report_conf }}"
 
     - name: Metrics file, writable by the job's user
       ansible.builtin.file:
@@ -58,6 +158,40 @@
         owner: "{{ backup_user }}"
         group: "{{ backup_user }}"
         mode: "0700"
+
+    - name: SSH key for the upload to Athena (write-only)
+      ansible.builtin.command:
+        cmd: ssh-keygen -q -t ed25519 -N "" -C vaultwarden-backup@{{ inventory_hostname }} -f /home/{{ backup_user }}/.ssh/vaultwarden-backup
+        creates: /home/{{ backup_user }}/.ssh/vaultwarden-backup
+      become: true
+      become_user: "{{ backup_user }}"
+    - name: Read the public key
+      ansible.builtin.slurp:
+        src: /home/{{ backup_user }}/.ssh/vaultwarden-backup.pub
+      register: vw_pub
+    - name: Athena accepts it only as rrsync write-only into the backup folder
+      ansible.posix.authorized_key:
+        user: hughboi
+        key: "{{ vw_pub.content | b64decode | trim }}"
+        key_options: 'command="/usr/bin/rrsync -wo /home/hughboi/backups/vaultwarden",restrict'
+        comment: vaultwarden-backup@{{ inventory_hostname }}
+      delegate_to: athena
+    - name: Read Athena's host key (no trust-on-first-use)
+      ansible.builtin.slurp:
+        src: /etc/ssh/ssh_host_ed25519_key.pub
+      register: athena_hostkey
+      delegate_to: athena
+    - name: Pin Athena's host key for the backup user
+      ansible.builtin.known_hosts:
+        path: /home/{{ backup_user }}/.ssh/known_hosts
+        name: 10.10.10.8
+        key: "10.10.10.8 {{ (athena_hostkey.content | b64decode).split()[0:2] | join(' ') }}"
+    - name: The known_hosts file stays the backup user's
+      ansible.builtin.file:
+        path: /home/{{ backup_user }}/.ssh/known_hosts
+        owner: "{{ backup_user }}"
+        group: "{{ backup_user }}"
+        mode: "0644"
 
     - name: Backup script
       ansible.builtin.copy:
@@ -102,7 +236,7 @@
         state: started
         daemon_reload: true
 
-    - name: Run one backup now (fails the play if it fails)
+    - name: Run one backup now (fails the play if it fails; it also uploads to Athena)
       ansible.builtin.systemd:
         name: vaultwarden-backup.service
         state: started
@@ -117,3 +251,22 @@
     - name: Show it
       ansible.builtin.debug:
         msg: "{{ vw_log.stdout_lines }}"
+
+- name: Check the copy on Athena once now
+  hosts: athena
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Run the off-VM check (fails the play if it fails)
+      ansible.builtin.systemd:
+        name: vaultwarden-offsite-check.service
+        state: started
+      when: not ansible_check_mode
+    - name: Result
+      ansible.builtin.command: journalctl -u vaultwarden-offsite-check.service -n 2 --no-pager -o cat
+      register: vo_log
+      changed_when: false
+      check_mode: false
+    - name: Show it
+      ansible.builtin.debug:
+        msg: "{{ vo_log.stdout_lines }}"

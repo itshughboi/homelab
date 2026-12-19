@@ -1,50 +1,31 @@
-## Accessing the Controller
-
-The UniFi Network Application runs as a Docker container on dock-prod (`10.10.10.10`).
-A Ubiquiti cloud account is linked to it — unifi.ui.com provides remote access to this same self-hosted controller.
-
-| Access | URL | When to use |
-| --- | --- | --- |
-| Local | `https://10.10.10.10:8443` | Normal day-to-day — faster, no cloud dependency |
-| Local, by name | `https://unifi.hughboi.cc` | Through Traefik on dock-prod. What the `scripts/unifi-*.sh` scripts log in to |
-| Remote | `https://unifi.ui.com` | Out-of-band access, or making risky firewall changes (cloud survives a self-inflicted lockout as long as WAN stays up) |
-
-**SSH into UXG Max:**
-```sh
-ssh ubnt@10.10.10.254
-configure
-```
-
-**Factory reset / new device defaults:** `ubnt / ubnt` (192.168.1.1)
-
+---
+tags: [area/network, type/reference]
+reviewed: 2026-12-18
 ---
 
-## Order of Operations
+# UniFi: the controller and the build order
 
-Build network → Secure it → Add services
+The gateway is a UXG Max (`10.10.10.254` on every network's `.254`), with one UniFi switch and a U6 LR access point. The controller is UniFi OS Server on its own VM, `unifi` (`10.10.10.13`, built by `opentofu/vms` and `ansible/playbooks/ubuntu/setup-unifi`), since it left dock-prod in 2026-12. Its settings are files in `network/unifi/`, applied by scripts: [network/unifi/README.md](../../../network/unifi/README.md).
 
-1. Power on UXG Max, plug laptop into LAN port 1, go to `192.168.1.1`
-2. Configure in this order:
-   1. WAN — DHCP
-   2. WAN DNS — `9.9.9.9`, `1.1.1.1` or `1.1.1.2`
-   3. VLANs — see [Networks/](Networks/README.md)
-   4. Firewall — see [Firewall/](Firewall/README.md)
-   5. MAC reservations (static IPs for core infra) → see [Assignments/MAC Reservations.md](Assignments/MAC%20Reservations.md)
+| Access | Address | When |
+|---|---|---|
+| By name | https://unifi.hughboi.cc | Day to day, through the edge Traefik. The `scripts/unifi-*.sh` scripts use it too |
+| Directly | https://10.10.10.13:11443 | When the edge or DNS is down; from outside Management: `ssh -L 11443:10.10.10.13:11443 athena`, then https://localhost:11443 |
+| Cloud | https://unifi.ui.com | Out of band: it keeps working through a self-inflicted firewall lockout as long as the WAN is up |
+| Devices | `10.10.10.13:8080` | Where the gateway, switch and access point send their inform; not a page |
 
-> [!NOTE]
-> Node provisioning is **not** a UniFi step anymore — nodes install via
-> [a USB stick + answer server](../../2-proxmox/provisioning/Overview.md) directly onto VLAN 10. The old
-> VLAN 99 DHCP PXE options (66/67) are no longer configured; see the
-> [netboot post-mortem](../../2-proxmox/provisioning/_sunset/Netboot/README.md).
+SSH to the gateway: `ssh ubnt@10.10.10.254`. A factory-reset device answers on `192.168.1.1` with `ubnt` / `ubnt`.
 
----
+## Build order
+
+Network, then its security, then services.
+
+1. Power on the UXG Max, a laptop on LAN port 1, `192.168.1.1`: WAN by DHCP, WAN DNS `9.9.9.9`.
+2. Adopt it into the controller, then let the files set the rest, each first without `--apply`: `scripts/unifi-networks.sh`, `scripts/unifi-dhcp.sh`, `scripts/unifi-firewall.sh apply`, `scripts/unifi-clients.sh`, `scripts/unifi-wifi.sh` ([networks](Networks/README.md), [firewall](Firewall/README.md)).
+3. Then Proxmox ([BUILD.md](../../BUILD.md), Phase 1): nodes install from a USB stick and an answer server straight onto Management, not by network boot ([provisioning](../../2-proxmox/provisioning/Overview.md)).
+
+Read [Firewall/Recovery.md](Firewall/Recovery.md) before the first firewall change: the zone firewall can lock out the network it is managed from.
 
 ## Backups
 
-Settings → System → Backup
-
-**Schedule:** Monday / Wednesday / Friday, keep 12 backups (~1 month of coverage)
-
-**Cloud sync:** Off, by choice: the controller's automatic backups stay local. They are inside the `unifi` VM (UniFi OS Server, `ansible/playbooks/ubuntu/setup-unifi`), and the whole VM is in the daily PBS job.
-
-**Before any significant change** (firewall rules, VLAN restructure, firmware update): take a manual backup first. Settings → System → Backup → Download Backup.
+Settings, System, Backup: Monday, Wednesday and Friday, 12 kept (about a month), cloud sync off. They stay inside the `unifi` VM, which the daily PBS job backs up whole. Before a big change (firewall, networks, firmware), download one by hand from the same page. Everything that matters is also in `network/unifi/`, so a lost controller is rebuilt by adopting the devices and applying the files.

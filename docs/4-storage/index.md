@@ -1,124 +1,39 @@
+---
+tags: [area/storage, type/readme]
+reviewed: 2026-12-18
+---
+
 # 4. Storage
 
-TrueNAS for primary NAS + NFS, Proxmox Backup Server (PBS) for VM backups. Both run on
-pve-srv-1 — TrueNAS as a VM with disk passthrough, **PBS as a VM that owns its own disks**.
+Two storage machines, both VMs on pve-srv-1 that own their disks (passed through from the host):
 
-> ▸ **Build order:** [BUILD.md](../BUILD.md) **Phase 4 (Storage: TrueNAS and PBS)** — after Proxmox, *before* Athena. (Folder number ≠ build order.)
+- **TrueNAS** (VM 105): the NAS. One pool, `The Archive` (a mirror of two 4 TB SSDs), shared over NFS to dock-prod, the Talos nodes and the torrent VM, and the home of Syncthing and FileBrowser Quantum.
+- **PBS**, Proxmox Backup Server (VM 106): the backups of every VM, on its own mirror of two 8 TB HDDs.
 
-| Doc | Contents |
-| --- | --- |
-| [TrueNAS/README.md](TrueNAS/README.md) | TrueNAS setup, disk passthrough, NFS exports |
-| [TrueNAS/NFS-Client-Mounts.md](TrueNAS/NFS-Client-Mounts.md) | dock-prod fstab — the required `_netdev,nofail,hard` options (why bare `defaults` caused #44) |
-| [TrueNAS/ZFS.md](TrueNAS/ZFS.md) | ZFS concepts, VDEV types, pool layout, maintenance |
-| [TrueNAS/Networking.md](TrueNAS/Networking.md) | Bridge interface (`br0`) — the swap-friendly NIC setup |
-| [PBS/README.md](PBS/README.md) | PBS VM: passthrough → local ZFS datastore; off-site to Synology (**not working**, see below) |
-| [TrueNAS/Synology Rsync.md](TrueNAS/Synology%20Rsync.md) | One-time move of a dataset from TrueNAS to the Synology with rsync over SSH |
+> ▸ **Build order:** [BUILD.md](../BUILD.md), Phase 4: after Proxmox, before Athena (the folder number is not the build order).
 
----
+| Page | What |
+|---|---|
+| [TrueNAS](TrueNAS/README.md) | The VM, the disks, the pool and the network, built once by hand; who mounts what |
+| [`storage/truenas/README.md`](../../storage/truenas/README.md) | Everything inside TrueNAS from git: users, datasets and who owns them, NFS shares, snapshots, settings, apps |
+| [NFS mounts on dock-prod](TrueNAS/NFS-Client-Mounts.md) | The mount list in git, and the `_netdev,nofail,hard` rule |
+| [ZFS](TrueNAS/ZFS.md) | Datasets, vdevs and upkeep, briefly |
+| [PBS](PBS/README.md) | The VM and its datastore, the backup and datastore jobs, tokens, certificate, login, the weekly restore drill |
+| [PBS by hand](PBS/MANUAL.md) | The steps its playbooks do, for when they can't run |
 
-## Architecture
+What is backed up where, how long it is kept and how to restore: [Backup-Recovery.md](../Backup-Recovery.md).
 
-```
-pve-srv-1 (physical)
-    │
-    ├── TrueNAS VM (disk passthrough — direct disk access)
-    │       ZFS pool on 2× Samsung 870 EVO 4TB SSD
-    │       NFS exports → Docker services; Longhorn backups + etcd snapshots (Talos, over VLAN 40)
-    │
-    └── PBS VM (ID 106, installed from the PBS ISO)
-            2× 8TB HDD passed through → LOCAL ZFS datastore (PBS owns its disks)
-            Backup target for all VMs
-            Off-site → Synology (designed; NOT working, see below)
-```
+## Why passthrough
 
-> [!IMPORTANT] PBS is a VM, not an LXC, and does not use TrueNAS NFS
-> PBS owns its disks directly (passthrough → local ZFS) for integrity. Off-site resilience is
-> meant to come from replicating finished backups to the Synology, not from a network datastore.
-> Full runbook: [PBS/README.md](PBS/README.md).
+Both TrueNAS and PBS get their disks straight from the host rather than as Proxmox virtual disks: ZFS then sees the real drives, does its own checksums and redundancy, and can read SMART. PBS keeps its datastore on its own disks rather than on TrueNAS over NFS, so the backups don't depend on the NAS they back up.
 
-> [!WARNING] Off-site copy is NOT working (as of 2026-10-22)
-> The Synology datastore isn't mounted on PBS and the Synology is ~99.5 % full, so nothing reaches
-> it. Today **every backup lives on pve-srv-1** (PBS and TrueNAS are VMs on it). Details and the
-> fix: [PBS/README.md § 7](PBS/README.md#7-offsite-to-synology). A new off-site target waits on
-> more storage (Roadmap 1.5, issue #6).
+## The storage network (VLAN 40)
 
----
+`10.10.40.0/24`, MTU 9000, no gateway: NFS between TrueNAS (`10.10.40.5`) and the clients that have a card there (the Talos nodes, the torrent VM). MTU 9000 must match end to end, or NFS stalls silently. Test from a client: `ping -M do -s 8972 10.10.40.5`. A client only on VLAN 10 uses `10.10.10.5`.
 
-## TrueNAS
+## Where it stands (2026-12-18)
 
-### Why disk passthrough?
-
-If Proxmox manages the disks, TrueNAS can't see raw SMART data or run its own end-to-end ZFS
-checksums — you lose the integrity guarantees. Passing the disks (or HBA) straight through gives
-TrueNAS bare-metal access, exactly as if it were on physical hardware. Setup +
-device IDs: [TrueNAS/README.md](TrueNAS/README.md).
-
-### Networking
-
-Always assign IPs to a **bridge (`br0`)**, never the raw NIC — so you can swap the underlying
-interface later without reconfiguring every share. Steps: [TrueNAS/Networking.md](TrueNAS/Networking.md).
-
-### Current pool
-
-| Pool | Disks | VDEV | Purpose |
-| --- | --- | --- | --- |
-| (TrueNAS) | 2× Samsung 870 EVO 4TB SSD | mirror | VM/app data, NFS exports |
-
-ZFS concepts, VDEV trade-offs (mirror vs RAIDZ), and maintenance: [TrueNAS/ZFS.md](TrueNAS/ZFS.md).
-The 2× 8TB HDDs are **not** TrueNAS — they're passed through to PBS (see PBS doc).
-
-### NFS datasets & exports
-
-| Dataset | Used by | Permissions |
-| --- | --- | --- |
-| `YT-Audios` | Tube Archivist | mapall user: root |
-| `Restic` | Restic backup | owner: `hughboi:hughboi` |
-| `talos` | Talos: Longhorn backups (nightly) and etcd snapshots (`talos/etcd/`, nightly, 14 days) ([9-talos/06](../9-talos/06-Storage-Longhorn.md)). The snapshots are age-encrypted; the PBS backups of the Talos VMs are a second copy | Mapall user `talos` |
-
-> [!NOTE] TODO(owner): the `k3s-backups` dataset was for the k3s etcd playbook (retired,
-> `ansible/playbooks/_sunset/k3s/etcd-backup/`). Does it still exist on TrueNAS, and can it go?
-
-### Storage VLAN (VLAN 40)
-
-> [!DANGER]
-> MTU 9000 must match **end-to-end**: UniFi switch ports, Proxmox bridges, the TrueNAS bridge,
-> and any VM on VLAN 40. One device at default 1500 = silent packet loss (NFS hangs, slow
-> transfers). Test: `ping -M do -s 8972 10.10.40.X` (must not fragment).
-
----
-
-## Proxmox Backup Server (PBS)
-
-VM 106 with passed-through disks and a **local ZFS** datastore. Off-site replication to the
-Synology is designed but **not working** (see the warning above). Full setup (passthrough, ZFS datastore, user, schedule, jobs, Synology, homepage):
-**[PBS/README.md](PBS/README.md)**.
-
-### Why PBS over plain NFS backups?
-
-PBS uses a deduplicating chunk store — 10 VMs sharing one Ubuntu base image store that base once.
-Smaller backups, faster incrementals, automatic retention.
-
-### Backup schedule
-
-Proxmox `Datacenter → Backup`, **snapshot** mode (no downtime), from `proxmox/backup-jobs.json`: the Docker hosts (Athena,
-dock-prod) **daily 04:30**; the Talos VMs **daily 05:30** (namespace `talos`); the Tailscale gateway **weekly, Sunday 05:30**. The
-job list: [Backup-Recovery.md](../Backup-Recovery.md).
-**Retention is set on PBS, not in Proxmox VE**: its prune, verify and garbage-collection jobs are in `proxmox/pbs-jobs.json`.
-
-### Testing restores (monthly)
-
-> A backup you've never restored from is not a backup — it's a hope.
-
-Restore a non-critical VM to a temporary VM ID, confirm it boots, delete it. This is by hand today: no scheduled job does a restore test (the scheduled jobs are in `ansible/semaphore/scheduled-jobs.tsv`).
-
----
-
-## Backup Strategy (3-2-1)
-
-| Copy | Location | Tool | Working? |
-| --- | --- | --- | --- |
-| 1st | Talos app data: Longhorn replicas (2 copies, on different Talos workers) | Longhorn auto-replication | ✅ |
-| 2nd | PBS **local ZFS** datastore (2× 8TB HDD on pve-srv-1); restic → TrueNAS (plus the Longhorn and etcd backups → TrueNAS) | PBS + Proxmox schedule; restic | ✅ (all on pve-srv-1) |
-| 3rd | Off-site: **Synology** via Tailscale | PBS sync job | ❌ not working (see above) |
-
-So today this is **not** 3-2-1: there is no off-site copy. The Talos cluster runs on pve-srv-2/3/4, so the Longhorn replicas are on the mini PCs, not on pve-srv-1 (3 workers, replica count 2: `apps/kubernetes/talos/platform/longhorn/values.yaml`; [9-talos/12](../9-talos/12-Operations.md)).
+- **No off-site copy.** Everything is on pve-srv-1 (PBS) or TrueNAS, a VM on the same host: one house, one host. Planned: the Synology at the parents' house (#496), PBS encryption with the key outside the lab (#342).
+- **The pool is nearly full** (about 300 GB free); a 40 TB pool is coming (#497).
+- **PBS is still the hand-built VM;** building it from code is written and not applied (`opentofu/pbs`, #337).
+- **Phase 4:** TrueNAS and PBS move to a new host, pve-nas ([Roadmap](../Roadmap.md)).

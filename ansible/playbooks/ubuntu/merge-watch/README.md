@@ -1,3 +1,8 @@
+---
+tags: [area/ansible, type/readme]
+reviewed: 2026-12-18
+---
+
 # merge-watch
 
 Deploys what was merged to main, once CI passed, from Athena. It replaces CI's `deploy-docker` and `apply-tailscale` jobs, so CI no longer needs a Semaphore token (Audit-2026-12 S-41).
@@ -34,7 +39,7 @@ ssh athena 'echo <commit before the range> > ~/.local/state/merge-watch/last'
 
 ## Rollout (done 2026-12-12)
 
-Plan mode ran next to CI's deploy jobs from 2026-12-08 to 2026-12-12 (#533 to #547): the plan named the same services, hosts and config applies as CI ran each time. Then the token went into SOPS, CI's `deploy-docker` and `apply-tailscale` jobs and the manual `deploy-docker.yaml` workflow were removed, and merge-watch went live. Still left: the scheduled jobs in `.gitea/workflows/scheduled.yaml` start Semaphore templates with the `SEMAPHORE_API_TOKEN` secret, so the secret stays until they move off CI (Audit-2026-12-09 S-49).
+Plan mode ran next to CI's deploy jobs from 2026-12-08 to 2026-12-12 (#533 to #547): the plan named the same services, hosts and config applies as CI ran each time. Then the token went into SOPS, CI's `deploy-docker` and `apply-tailscale` jobs and the manual `deploy-docker.yaml` workflow were removed, and merge-watch went live. The scheduled jobs left CI as well (timers on Athena, `ansible/semaphore/scheduled-jobs.tsv`, Audit-2026-12-09 S-49), so no workflow uses a Semaphore token any more; the `SEMAPHORE_API_TOKEN` Actions secret and its token in Semaphore are deleted.
 
 ## Look at it
 

@@ -128,6 +128,7 @@
             url: "{{ ntfy_url }}"
             method: POST
             headers:
+              Authorization: "Bearer {{ ntfy_token }}"
               Title: "Lynis {{ score_status }}: {{ inventory_hostname }} scored {{ score }}/100"
               Priority: "{{ 'urgent' if score_status == 'CRITICAL' else 'high' }}"
               Tags: "{{ 'rotating_light' if score_status == 'CRITICAL' else 'warning' }}"
@@ -152,6 +153,7 @@
             url: "{{ ntfy_url }}"
             method: POST
             headers:
+              Authorization: "Bearer {{ ntfy_token }}"
               Title: "Lynis scan FAILED: {{ inventory_hostname }}"
               Priority: high
               Tags: warning

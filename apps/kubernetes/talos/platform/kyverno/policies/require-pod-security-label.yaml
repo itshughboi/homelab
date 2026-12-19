@@ -1,0 +1,30 @@
+# Every namespace says which Pod Security level it enforces, the last step of
+# docs/9-talos/16-Pod-Security.md: a new namespace without the label would get Talos's default
+# (baseline) without anyone deciding it. kube-system is exempt in Talos. Audit only.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-pod-security-label
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    policies.kyverno.io/title: Pod Security label on every namespace
+    policies.kyverno.io/category: Pod security
+    policies.kyverno.io/severity: medium
+spec:
+  validationActions: [Audit]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [namespaces]
+  matchConditions:
+    - name: not-kube-system
+      expression: "object.metadata.name != 'kube-system'"
+  validations:
+    - expression: >-
+        has(object.metadata.labels) && 'pod-security.kubernetes.io/enforce' in object.metadata.labels
+      message: "Set pod-security.kubernetes.io/enforce (restricted unless there is a written reason)"

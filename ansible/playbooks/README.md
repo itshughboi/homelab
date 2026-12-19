@@ -1,16 +1,15 @@
+---
+tags: [area/ansible, type/readme]
+reviewed: 2026-12-18
+---
+
 # Playbooks
 
-Index of every live playbook, generated from the files themselves (2026-10-22). Retired ones are in
-[`_sunset/`](_sunset/) with a note on why. **Kinds:** *report* only reads and reports (safe any time);
-*config* changes a host towards a known state (safe to re-run, `--check --diff` first); **DEPLOY**
-changes running services; **DISRUPTIVE** reboots, snapshots or rewires something.
+Index of every live playbook, generated from the files themselves (2026-10-22). Retired ones are in [`_sunset/`](_sunset/) with a note on why. **Kinds:** *report* only reads and reports (safe any time); *config* changes a host towards a known state (safe to re-run, `--check --diff` first); **DEPLOY** changes running services; **DISRUPTIVE** reboots, snapshots or rewires something.
 
-**Tested** = what ran on 2026-10-22 against pve-srv-1, dock-prod and Athena: *real* = for real,
-*check* = `--check` dry run, *syntax* = `--syntax-check` only (deploys and disruptive ones, plus
-anything whose hosts don't exist yet). CI syntax-checks every playbook a PR touches, and fails if a playbook has no row here or a row points at a playbook that is gone (`scripts/ci/playbooks-index.sh`).
+**Tested** = what ran on 2026-10-22 against pve-srv-1, dock-prod and Athena: *real* = for real, *check* = `--check` dry run, *syntax* = `--syntax-check` only (deploys and disruptive ones, plus anything whose hosts don't exist yet). CI syntax-checks every playbook a PR touches, and fails if a playbook has no row here or a row points at a playbook that is gone (`scripts/ci/playbooks-index.sh`).
 
-Run any of them the same way (inventory, key and shared variables come from `ansible.cfg` and
-`inventories/`):
+Run any of them the same way (inventory, key and shared variables come from `ansible.cfg` and `inventories/`):
 
 ```bash
 cd ansible
@@ -25,18 +24,20 @@ Every playbook is also a Semaphore template (`../semaphore/templates.json`), exc
 
 | Playbook | Hosts | Kind | What it does | Tested |
 |---|---|---|---|---|
-| [`backup/host-backups/main.yaml`](backup/host-backups/main.yaml) | `athena`, `proxmox` | config | Athena dumps (Gitea, Semaphore, BIND) and Proxmox host config, age-encrypted and pushed write-only to dock-prod for restic | ✅ applied to athena, pve-srv-1/2/3 (2026-10-25) |
+| [`backup/host-backups/main.yaml`](backup/host-backups/main.yaml) | `athena`, `proxmox` | config | Athena dumps (Gitea, Semaphore, BIND), age-encrypted and pushed write-only to dock-prod for restic; Proxmox host config to PBS, encrypted on the host (keys: `scripts/pbs-host-key.sh`), plus a local age copy (pve-srv-1's also on pve-srv-2) | ✅ applied to athena, pve-srv-1/2/3 (2026-10-25) |
 | [`backup/pbs-certificate/main.yaml`](backup/pbs-certificate/main.yaml) | `backup_servers`, `proxmox` | config | PBS's own Let's Encrypt certificate for `pbs.hughboi.cc`; the Proxmox storages reach PBS by name, without a pinned fingerprint. | new 2026-11-30 |
 | [`backup/repo-mirror-check/main.yaml`](backup/repo-mirror-check/main.yaml) | `mgmt` | config | Every 6 h on Athena: the private GitHub copy of the repo is current and still private, reported like a backup (`repo-mirror`) | syntax only; the script against fake repos |
 | [`backup/pbs-sso/main.yaml`](backup/pbs-sso/main.yaml) | `backup_servers`, `mgmt` | config | Pocket ID login on PBS: the OIDC client in Pocket ID, the realm `Pocket` on PBS (the login screen's default), the admin user. API key from SOPS (`proxmox/baseline-secrets.sops.yaml`). Quarterly with `rotate=true` (secret rotation, `ansible/semaphore/scheduled-jobs.tsv`). | new 2026-11-30 |
 | [`backup/pbs-freshness/main.yaml`](backup/pbs-freshness/main.yaml) | `pve-srv-1`, `pve-srv-2` | config | Hourly: newest PBS snapshot per VM → metrics, so stale VM backups alert | ✅ applied (2026-10-25) |
 | [`backup/pbs-restore-drill/main.yaml`](backup/pbs-restore-drill/main.yaml) | `pve-srv-1` | config | Weekly: restore the newest PBS backup of one VM (Athena) to scratch VM 9900, boot it with the network unplugged, wait for the guest agent, delete it; reports as `restore-drill-pbs`. | not run yet |
+| [`backup/restore-canary/main.yaml`](backup/restore-canary/main.yaml) | `dock-prod` | config | Weekly: the newest dumps back from restic (`--verify`), compared with the copies on disk, every Postgres dump loaded into a throwaway container of the live image, every SQLite copy integrity-checked; reports as `restore-canary-dock-prod` (#490) | new 2026-12-17 |
 
 
 ## docker
 
 | Playbook | Hosts | Kind | What it does | Tested |
 |---|---|---|---|---|
+| [`docker/bind9-secondary-deploy/main.yaml`](docker/bind9-secondary-deploy/main.yaml) | `ns2` | DEPLOY | The secondary BIND on ns2 (the Le Potato): Unbound from Ubuntu's package, BIND's config and zone-transfer key, the zone copies, then checks against Athena. Semaphore only (decrypts the key). | new 2026-12-17, syntax only |
 | [`docker/bind9-deploy/main.yaml`](docker/bind9-deploy/main.yaml) | `athena` | DEPLOY | Deploy BIND9 on Athena from git (apps/docker/bind9: named.conf*, compose.yaml), tested in a | syntax only |
 | [`docker/dns-records/main.yaml`](docker/dns-records/main.yaml) | `mgmt` | config | The static DNS records of `hughboi.cc` from `network/dns/hughboi.cc.tsv`: compare with the live zone, apply as one signed update with `-e apply=true`. | new 2026-11-30 |
 | [`docker/ci-cleanup/main.yaml`](docker/ci-cleanup/main.yaml) | `runners`, `athena` | config | Weekly Docker cleanup on the CI host (the runner VM): unused images and build cache older than 7 days, leftover unnamed volumes. Takes the old timer off Athena (CI host until 2026-12-03). | ✅ real on runner (2026-12-03) |
@@ -46,14 +47,16 @@ Every playbook is also a Semaphore template (`../semaphore/templates.json`), exc
 | [`docker/daemon-config/main.yaml`](docker/daemon-config/main.yaml) | `docker`, `runners` | config | Docker daemon defaults and journald size on the Docker hosts and the runner VM, without restarting containers. | ✅ check (no changes) |
 | [`docker/db-dumps/main.yaml`](docker/db-dumps/main.yaml) | `dock-prod` | config | Nightly consistent dumps before restic: Postgres/MariaDB/MySQL/Mongo, Paperless export, named volumes, every SQLite db; per-app alerts | ✅ applied, all 12 apps ok (2026-10-25) |
 | [`docker/image-audit/main.yaml`](docker/image-audit/main.yaml) | `docker` | report | Docker image audit — finds containers running on :latest, untagged, or very old images. | ✅ real |
+| [`docker/ci-image/main.yaml`](docker/ci-image/main.yaml) | `athena` | DEPLOY | Build the Ansible Lint job's CI image (`.gitea/images/ansible`: ansible-lint and the collections preinstalled) on Athena from main and push it to Gitea's registry, `:commit` and `:latest`. After a merge that changes it (apply-on-merge) and weekly. | new 2026-12-17 |
+| [`docker/setbook-image/main.yaml`](docker/setbook-image/main.yaml) | `athena` | DEPLOY | Build the setbook image (apps/setbook) on Athena from main and push it to Gitea's registry, `:commit` and `:latest`; the token from SOPS, on stdin. | new 2026-12-16 |
 | [`docker/image-prune/main.yaml`](docker/image-prune/main.yaml) | `docker` | config | Reclaim disk space from Docker images, safely: only removes images that are | ✅ check |
 | [`docker/host-settings/main.yaml`](docker/host-settings/main.yaml) | `dock-prod` | config | dock-prod's host-level settings the containers depend on: Intel Arc modprobe options and VA-API packages, kernel settings in `/etc/sysctl.d`, systemd-resolved's stub listener off. A changed modprobe file needs a reboot; the playbook does not reboot. | not recorded here |
-| [`docker/install-docker.yaml`](docker/install-docker.yaml) | `{{` | config |  | syntax only |
+| [`docker/install-docker.yaml`](docker/install-docker.yaml) | `my_hosts` (chosen per run) | config | Docker Engine from Docker's apt repository, on a host that has none (the setup playbooks do this for the VMs built here). | syntax only |
 | [`docker/nfs-mounts/main.yaml`](docker/nfs-mounts/main.yaml) | `docker` | config | The NFS mounts of the Docker hosts from one list (`mounts.yaml`): writes them into `/etc/fstab` as a marked block, mounts what is missing, reports what does not match | not recorded here |
 | [`docker/pocket-id-backup/main.yaml`](docker/pocket-id-backup/main.yaml) | `athena`, `dock-prod` | config | Pocket ID snapshots: dock-prod → Athena every 15 minutes, checked and test-restored daily. | ✅ check |
 | [`docker/postgres-maintenance/main.yaml`](docker/postgres-maintenance/main.yaml) | `docker` | config | PostgreSQL maintenance sweep across all Postgres containers. | ✅ check |
 | [`docker/repo-checkout/main.yaml`](docker/repo-checkout/main.yaml) | `docker` (hosts with `repo_checkout_managed`) | config | `~hughboi/homelab` with a read-only Gitea deploy key made on the host (added through the API from the Mac): fetch only, no token on the host. The monitoring VM first; dock-prod and Athena later. | new 2026-12-04 |
-| [`docker/published-ports-firewall/main.yaml`](docker/published-ports-firewall/main.yaml) | `docker` (only hosts with `published_ports_allow`: monitor) | config | Which sources may reach the ports containers publish (DOCKER-USER chain, default deny, drops logged), from `host_vars`. Also part of `ubuntu/setup-monitor`. | new 2026-12-08 |
+| [`docker/published-ports-firewall/main.yaml`](docker/published-ports-firewall/main.yaml) | `docker` (only hosts with `published_ports_allow`: monitor, edge, auth) | config | Which sources may reach the ports containers publish (DOCKER-USER chain, default deny, drops logged), from `host_vars`. Also part of `ubuntu/setup-monitor`. | new 2026-12-08 |
 | [`docker/repo-sync/main.yaml`](docker/repo-sync/main.yaml) | `docker` | config | Keep ~/homelab on each Docker host fast-forwarded to Gitea main (timer, every 15 min; fails loudly instead of going stale) | ✅ applied to dock-prod, athena |
 | [`docker/sops-deploy/main.yaml`](docker/sops-deploy/main.yaml) | `docker` | DEPLOY | Deploy a Docker Compose service on a remote host, with SOPS-encrypted secrets | syntax only |
 | [`docker/synology-mount/main.yaml`](docker/synology-mount/main.yaml) | `dock-prod` | config | The Synology "jellyfin" share on dock-prod (issue #138): credentials in a root-only file, mounted | ✅ check (no changes) |
@@ -75,11 +78,10 @@ Every playbook is also a Semaphore template (`../semaphore/templates.json`), exc
 
 | Playbook | Hosts | Kind | What it does | Tested |
 |---|---|---|---|---|
-| [`proxmox/certificates/main.yaml`](proxmox/certificates/main.yaml) | `pve-srv-1`, `pve-srv-2`, `pve` | config | Let's Encrypt certificate for each Proxmox host's web UI: ACME account and Cloudflare DNS plugin per installation (token from SOPS), an order where none is valid for 20 more days. Replaced `scripts/pve-acme.sh`. | not run yet |
-| [`proxmox/pbs-storage/main.yaml`](proxmox/pbs-storage/main.yaml) | `pve-srv-1`, `pve-srv-2`, `backup_servers`, `mgmt` | config | Each Proxmox installation's own backup-only PBS user and token, and its storage `pbs` by name; a new token only where needed or with `rotate=true` (quarterly, secret rotation). Replaced `scripts/pve-pbs-storage.sh`. | run 2026-12-01 |
-| [`proxmox/sso/main.yaml`](proxmox/sso/main.yaml) | `pve-srv-1`, `pve-srv-2`, `mgmt` | config | Pocket ID login (realm `Pocket`) on both Proxmox installations: the OIDC client and its callback addresses, the realm (a new secret only when needed, then on both; the login screen's default), the users and their roles; a new secret quarterly with `rotate=true` (secret rotation). Replaced `scripts/pve-sso.sh`. | run 2026-12-01 |
+| [`proxmox/certificates/main.yaml`](proxmox/certificates/main.yaml) | `pve-srv-1`, `pve-srv-2`, `pve` | config | Let's Encrypt certificate for each Proxmox host's web UI: ACME account and Cloudflare DNS plugin per installation (token from SOPS), an order where none is valid for 20 more days. Replaced the retired script pve-acme.sh. | not run yet |
+| [`proxmox/pbs-storage/main.yaml`](proxmox/pbs-storage/main.yaml) | `pve-srv-1`, `pve-srv-2`, `backup_servers`, `mgmt` | config | Each Proxmox installation's own backup-only PBS user and token, and its storage `pbs` by name, with every backup encrypted on the host (the installation's key from SOPS); a new token only where needed or with `rotate=true` (quarterly, secret rotation). Replaced the retired script pve-pbs-storage.sh. | run 2026-12-01 |
+| [`proxmox/sso/main.yaml`](proxmox/sso/main.yaml) | `pve-srv-1`, `pve-srv-2`, `mgmt` | config | Pocket ID login (realm `Pocket`) on both Proxmox installations: the OIDC client and its callback addresses, the realm (a new secret only when needed, then on both; the login screen's default), the users and their roles; a new secret quarterly with `rotate=true` (secret rotation). Replaced the retired script pve-sso.sh. | run 2026-12-01 |
 | [`proxmox/jobs-apply/main.yaml`](proxmox/jobs-apply/main.yaml) | `pve-srv-1`, `pve-srv-2`, `backup_servers` | config | Applies `proxmox/backup-jobs.json` or `pbs-jobs.json` from main on the hosts and checks the live jobs match; started by the pipeline after a merge. | not run yet |
-| [`proxmox/cluster-update/main.yaml`](proxmox/cluster-update/main.yaml) | `pve_cluster` | DISRUPTIVE | Rolling cluster update for Proxmox nodes. | broken: can't do a real run (audit P-16); no template |
 | [`proxmox/automation-key/main.yaml`](proxmox/automation-key/main.yaml) | `proxmox`, `backup_servers` | config | Semaphore's SSH key on the Proxmox hosts and PBS only works from Athena (`from=` in root's authorized_keys). | new 2026-11-30 |
 | [`proxmox/notifications/main.yaml`](proxmox/notifications/main.yaml) | `pve-srv-1`, `pve-srv-2`, `backup_servers` | config | Proxmox notifications, the same on both installations: ntfy for everything, Discord for errors. A last play does the same for PBS. | new 2026-11-30 |
 | [`proxmox/thermal/main.yaml`](proxmox/thermal/main.yaml) | `proxmox` | config | Heat on the Proxmox hosts: CPU boost off on the hosts in `cpu_boost_off_hosts` (all four today), and the `drivetemp` module so SATA drives report their temperature. Ends with a report of every temperature sensor. | not recorded here |
@@ -100,11 +102,13 @@ Every playbook is also a Semaphore template (`../semaphore/templates.json`), exc
 
 | Playbook | Hosts | Kind | What it does | Tested |
 |---|---|---|---|---|
-| [`ubuntu/add-ssh-key.yaml`](ubuntu/add-ssh-key.yaml) | `{{` | config |  | syntax only |
+| [`ubuntu/add-ssh-key.yaml`](ubuntu/add-ssh-key.yaml) | `my_hosts` (chosen per run) | config | Adds the running user's `~/.ssh/id_rsa.pub` to the hosts' authorized keys. New VMs get their keys from OpenTofu instead. | syntax only |
 | [`ubuntu/backup-report/main.yaml`](ubuntu/backup-report/main.yaml) | `docker` | config | The `backup-report` helper every backup job calls: textfile metrics for the backup alerts + urgent ntfy to the app's topic on failure | ✅ applied to dock-prod, athena (2026-10-25) |
 | [`ubuntu/audit-listening-ports/main.yaml`](ubuntu/audit-listening-ports/main.yaml) | `all` | report | Audit all TCP/UDP ports listening on non-loopback interfaces across all hosts. | ✅ check |
 | [`ubuntu/audit-users/main.yaml`](ubuntu/audit-users/main.yaml) | `all` | report | User and privilege audit across all hosts. | ✅ real |
 | [`ubuntu/check-ssh-config/main.yaml`](ubuntu/check-ssh-config/main.yaml) | `all` | report | SSH configuration audit across all hosts. | ✅ real (0 findings after ssh-baseline) |
+| [`ubuntu/cluster-access/main.yaml`](ubuntu/cluster-access/main.yaml) | `athena` | config | Athena as the bastion for the Talos cluster: `talosctl`, `kubectl`, `ksops` and `kustomize` at the cluster's versions, `ssh dock-prod`, and the talosconfig and kubeconfig written by `talos/lab/scripts/credentials.sh` (when missing; `-e renew=true` for fresh ones) | new 2026-12-14, not run yet |
+| [`ubuntu/drift-check/main.yaml`](ubuntu/drift-check/main.yaml) | the hosts of the playbooks it imports (not `dns_secondary`) | report (check mode) | The config playbooks that are safe in check mode (daemon-config, dns-client, vm-fwupd-off, synology-mount), run nightly with `--check --diff` by the template `ansible-drift` (`scripts/ansible-drift.sh`): a would-be change is drift (#481). Never applied | new 2026-12-18, not run yet |
 | [`ubuntu/config-drift/main.yaml`](ubuntu/config-drift/main.yaml) | `athena`, `pve-srv-1`, `pve-srv-2`, `backup_servers` | config | Hourly timer on Athena: `scripts/config-drift.sh` compares the live UniFi, Tailscale and DNS configuration, the Proxmox backup jobs and the PBS jobs with git (read-only) and writes the result as Prometheus metrics; puts a read-only, Athena-only SSH key on pve-srv-1, pve-srv-2 and PBS for the job checks | not recorded here |
 | [`ubuntu/core-install/install.yaml`](ubuntu/core-install/install.yaml) | `docker` | config |  | ✅ check |
 | [`ubuntu/disk-health/main.yaml`](ubuntu/disk-health/main.yaml) | `all` | report | Disk health check using smartmontools. | ✅ check |
@@ -118,13 +122,17 @@ Every playbook is also a Semaphore template (`../semaphore/templates.json`), exc
 | [`ubuntu/merge-watch/main.yaml`](ubuntu/merge-watch/main.yaml) | `athena` | config | Timer on Athena, every minute: `scripts/merge-watch.sh` deploys and applies what was merged to main once CI passed (live since 2026-12-12; `-e merge_watch_live=false` for plan only), so CI holds no deploy token (Audit-2026-12 S-41) | ✅ plan mode 2026-12-08 to 12 |
 | [`ubuntu/scheduled-jobs/main.yaml`](ubuntu/scheduled-jobs/main.yaml) | `athena` | config | Weekly, monthly and quarterly timers on Athena: `scripts/scheduled-jobs.sh` starts the templates in `ansible/semaphore/scheduled-jobs.tsv` with merge-watch's token from SOPS, so CI holds no Semaphore token (Audit-2026-12-09 S-49) | syntax only |
 | [`ubuntu/nfs-health/main.yaml`](ubuntu/nfs-health/main.yaml) | `all` | report | NFS mount health check: a report by default, `-e remount=true` also re-mounts what failed. | ✅ real |
-| [`ubuntu/reboot-machine-check.yaml`](ubuntu/reboot-machine-check.yaml) | `{{` | DISRUPTIVE |  | syntax only |
-| [`ubuntu/reboot-machine.yaml`](ubuntu/reboot-machine.yaml) | `{{` | DISRUPTIVE | Reboot the hosts in `my_hosts`, one at a time. | syntax only |
+| [`ubuntu/reboot-machine-check.yaml`](ubuntu/reboot-machine-check.yaml) | `my_hosts` (chosen per run) | DISRUPTIVE | Reboots the hosts in `my_hosts` only when they need it (`/run/reboot-required` exists). | syntax only |
+| [`ubuntu/reboot-machine.yaml`](ubuntu/reboot-machine.yaml) | `my_hosts` (chosen per run) | DISRUPTIVE | Reboot the hosts in `my_hosts`, one at a time. | syntax only |
 | [`ubuntu/opentofu/main.yaml`](ubuntu/opentofu/main.yaml) | `athena` | config | OpenTofu and jq from OpenTofu's apt repository (Athena runs the applies of the `opentofu/` folders). Also run at the end of `setup-athena`. | new 2026-12-07 |
 | [`ubuntu/opentofu-run/main.yaml`](ubuntu/opentofu-run/main.yaml) | `mgmt` (Athena) | config (apply) / report (plan) | `scripts/tofu.sh <folder> plan\|apply` on Athena from main, for the Semaphore templates `opentofu-plan` and `opentofu-apply`. apply refuses a plan that destroys or replaces anything unless `allow_destroy=true`; not for `bootstrap`. | new 2026-12-08 |
 | [`ubuntu/setup-athena/main.yaml`](ubuntu/setup-athena/main.yaml) | `athena` | config | Bootstrap playbook for Athena (10.10.10.8) | ✅ check after path fix |
+| [`ubuntu/setup-auth/main.yaml`](ubuntu/setup-auth/main.yaml) | `auth` (refuses to run without `-l auth`) | config | The auth VM before its stacks: `ubuntu/vm-base` (with its data disk), `docker/repo-checkout`, `docker/repo-sync`, `docker/published-ports-firewall`. From the Mac after `tofu apply`; also how the VM is rebuilt. | new 2026-12-15 |
+| [`ubuntu/setup-potato-bind9/main.yaml`](ubuntu/setup-potato-bind9/main.yaml) | `ns2` (refuses to run without `-l ns2`) | config | The Le Potato before its BIND: `ubuntu/vm-base` on arm64. From the Mac after `bootstrap/le-potato/prepare-sd.sh`; also how it is rebuilt. | new 2026-12-17, syntax only |
+| [`ubuntu/setup-edge/main.yaml`](ubuntu/setup-edge/main.yaml) | `edge` (refuses to run without `-l edge`) | config | The edge VM before Traefik: `ubuntu/vm-base`, `docker/repo-checkout`, `docker/repo-sync`, `docker/published-ports-firewall`. From the Mac after `tofu apply`; also how the VM is rebuilt. | new 2026-12-15 |
 | [`ubuntu/setup-monitor/main.yaml`](ubuntu/setup-monitor/main.yaml) | `monitor` (refuses to run without `-l monitor`) | config | The monitoring VM before its services: `ubuntu/vm-base` (with its data disk at `/home/hughboi/data`), `docker/repo-checkout`, `docker/repo-sync`. From the Mac after `tofu apply`; also how the VM is rebuilt. | new 2026-12-04 |
 | [`ubuntu/setup-runner/main.yaml`](ubuntu/setup-runner/main.yaml) | `runner` (refuses to run without `-l runner`) | config | The runner VM before its runner: `ubuntu/vm-base`, then `docker/ci-cleanup`. From the Mac after `tofu apply`; also how the VM is rebuilt. | ✅ real on runner (2026-12-03) |
+| [`ubuntu/setup-torrent/main.yaml`](ubuntu/setup-torrent/main.yaml) | `torrent` (refuses to run without `-l torrent`) | config | The torrent VM: updates, guest agent, its TrueNAS share over the Storage card, and the download jobs it runs | syntax only |
 | [`ubuntu/setup-unifi/main.yaml`](ubuntu/setup-unifi/main.yaml) | `unifi` (refuses to run without `-l unifi`) | config | The UniFi controller VM: `ubuntu/vm-base` without Docker, Podman, swap, then Ubiquiti's UniFi OS Server installer, pinned and checksummed | syntax only |
 | [`ubuntu/ssh-baseline/main.yaml`](ubuntu/ssh-baseline/main.yaml) | `docker:mgmt:proxmox:tailscale_gateway:backup_servers:runners:tofu_vms` | config | SSH baseline for every Linux host: keys only, no X11, 4 attempts (CIS value; 3 trips clients that offer severa | ✅ applied to dock-prod, athena, pve-srv-1 |
 | [`ubuntu/tailscale-apply/main.yaml`](ubuntu/tailscale-apply/main.yaml) | `mgmt` | config | Applies the Tailscale policy or DNS file from main to the live tailnet; started by the pipeline after a merge. | first run 2026-11-29 (see the note in the playbook) |
@@ -134,8 +142,10 @@ Every playbook is also a Semaphore template (`../semaphore/templates.json`), exc
 | [`ubuntu/ssl-cert-expiry/main.yaml`](ubuntu/ssl-cert-expiry/main.yaml) | `localhost` | report | TLS certificate expiry check. | ✅ check |
 | [`ubuntu/time-sync-check/main.yaml`](ubuntu/time-sync-check/main.yaml) | `all` | report | NTP time synchronization check. | ✅ real |
 | [`ubuntu/update/update.yaml`](ubuntu/update/update.yaml) | `all` | DISRUPTIVE | apt dist-upgrade on the Ubuntu VMs, one at a time, reboot when needed. Needs a limit; never Proxmox or PBS; Athena reboots only with `-e allow_athena_reboot=true`. | syntax only |
+| [`ubuntu/vscode-server-cleanup/main.yaml`](ubuntu/vscode-server-cleanup/main.yaml) | Ubuntu hosts (`docker`, `mgmt`, `runners`, `tofu_vms`, `dns_secondary`, `tailscale_gateway`, `torrent`) | config | Keeps the two newest VS Code Remote servers in `~/.vscode-server` and removes the older ones (never one a running VS Code uses), plus its cached extension installers. Weekly from scheduled-jobs. | new 2026-12-17 |
 | [`ubuntu/vm-base/main.yaml`](ubuntu/vm-base/main.yaml) | `tofu_vms` (one VM per run) | config | The base of every VM built by `opentofu/vms`: ssh-baseline, dns-client, one reboot of a VM that has never rebooted (its first boot leaves the network wait failed), vm-fwupd-off, Docker Engine (deb822 repo), node exporter (without the hardware collectors: no IPMI, SMART or NVMe on a VM), daemon-config, and the VM's data disk (formatted only if empty, mounted by label). Run through `setup-runner` / `setup-monitor`. | new 2026-12-04 |
 | [`ubuntu/vm-fwupd-off/main.yaml`](ubuntu/vm-fwupd-off/main.yaml) | `docker`, `runners`, `tofu_vms` | config | Firmware updates (fwupd) off on the Ubuntu VMs. A VM has no firmware fwupd can update ("0 local | ✅ check (no changes) |
+| [`ubuntu/lab-tls/main.yaml`](ubuntu/lab-tls/main.yaml) | `athena`, `dock-prod`, `monitor`, `log_shipper` | config | Lab CA certificates for mutual TLS: each host's own key (made on the host), certificates signed on the controller, renewed under 60 days, readers restarted. Monthly (scheduled-jobs). | new 2026-12-17 |
 
 ## vaultwarden
 

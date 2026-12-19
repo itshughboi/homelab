@@ -16,9 +16,9 @@ variable "template_vmid" {
 }
 
 variable "ubuntu_image_base" {
-  description = "Where the Ubuntu 26.04 cloud image and its SHA256SUMS are (template.tf). release/ is the newest release build; release-YYYYMMDD/ pins one."
+  description = "Where the Ubuntu 26.04 cloud image and its SHA256SUMS are (template.tf). Pinned to one build (release-YYYYMMDD), so the template changes when this line does, not whenever Ubuntu publishes a build. The folders: https://cloud-images.ubuntu.com/releases/26.04/"
   type        = string
-  default     = "https://cloud-images.ubuntu.com/releases/26.04/release"
+  default     = "https://cloud-images.ubuntu.com/releases/26.04/release-20261212"
 }
 
 variable "datastore" {
@@ -51,6 +51,14 @@ variable "vms" {
     disk      = number              # GiB (the template's disk is grown to this)
     data_disk = optional(number, 0) # GiB, 0 = none: a second disk (scsi1) for the VM's data (below)
     on_boot   = bool
+    # A VM outside Management (torrent): its VLAN on vmbr1, gateway and DNS. Defaults = Management.
+    vlan    = optional(number, 0) # 0 = untagged (Management)
+    gateway = optional(string, "10.10.10.254")
+    dns     = optional(list(string), ["10.10.10.8"])
+    # A second card on Storage (VLAN 40, MTU 9000, no gateway) for NFS to TrueNAS, the way dock-prod
+    # and PBS reach it: routed traffic into Storage does not work (docs/1-networking/Unifi/Firewall/Rules.md).
+    storage_ip  = optional(string, "") # "" = no storage card
+    storage_mac = optional(string, "")
   }))
   default = {
     # Gitea Actions runner: CI jobs run here, off Athena (no SSH or SOPS key on it).
@@ -89,6 +97,51 @@ variable "vms" {
       memory  = 4096
       disk    = 40
       on_boot = true
+    }
+    # The front door (docs/Roadmap.md, Phase 4): Traefik and nothing else. Routes come from a file
+    # in git, not from the Docker socket, so nothing here can start or read another container.
+    # 2 GiB to start with: Ubuntu, Docker and one Traefik; cut to what it uses once it has run a week.
+    # No data disk: its only state is the certificate file.
+    "edge" = {
+      vmid    = 114
+      ip      = "10.10.10.14"
+      mac     = "BC:24:11:10:10:14"
+      cores   = 2
+      memory  = 2048
+      disk    = 20
+      on_boot = true
+    }
+    # Sign-in and secrets (docs/Roadmap.md, Phase 4): Pocket ID, oauth2-proxy and Vaultwarden, the
+    # things everything else needs to log in, on a VM that runs nothing else. Their data (two SQLite
+    # databases and Vaultwarden's attachments, well under 1 GB today) on the data disk.
+    # 3 GiB: the three use about 300 MB together on dock-prod; room for upgrades and the backups.
+    "auth" = {
+      vmid      = 116
+      ip        = "10.10.10.16"
+      mac       = "BC:24:11:10:10:16"
+      cores     = 2
+      memory    = 3072
+      disk      = 20
+      data_disk = 10
+      on_boot   = true
+    }
+    # Downloads (ansible/playbooks/ubuntu/setup-torrent): download jobs now, qBittorrent through
+    # Mullvad later. On the Torrent network (VLAN 90): internet only, Quad9
+    # for DNS, nothing internal reachable. VM ID and MAC follow the address like the Talos nodes do
+    # (10.10.90.10 -> 910). Downloads go to TrueNAS over its own Storage card.
+    "torrent" = {
+      vmid        = 910
+      ip          = "10.10.90.10"
+      mac         = "BC:24:11:10:90:10"
+      cores       = 2
+      memory      = 4096
+      disk        = 30
+      on_boot     = true
+      vlan        = 90
+      gateway     = "10.10.90.254"
+      dns         = ["9.9.9.9", "149.112.112.112"]
+      storage_ip  = "10.10.40.90"
+      storage_mac = "BC:24:11:10:40:90"
     }
   }
 }

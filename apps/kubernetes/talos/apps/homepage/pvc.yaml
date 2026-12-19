@@ -1,3 +1,6 @@
+# Unused since 2026-12-18 (the Deployment keeps its logs in an emptyDir). Kept so Argo CD doesn't
+# report it as needing a prune (keep-volumes); remove this file and delete the claim by hand together:
+# kubectl -n homepage delete pvc homepage-config
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

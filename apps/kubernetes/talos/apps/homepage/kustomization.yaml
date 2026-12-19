@@ -4,6 +4,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: homepage            # = the folder name = Argo CD's destination namespace
 resources:
+  - certificate.yaml
   - deployment.yaml
   - ingressroute.yaml
   - namespace.yaml
@@ -29,15 +30,13 @@ configMapGenerator:
       - config/custom.css
       - config/custom.js
 patches:
-  # Live Docker hostname under .talos.hughboi.cc; Traefik's default (lab CA) cert
-  - target: {kind: IngressRoute, name: homepage}
+  # Homepage refuses requests for hosts not in HOMEPAGE_ALLOWED_HOSTS. The secret holds the first
+  # name only; env beats envFrom, so both names are set here.
+  - target: {kind: Deployment, name: homepage}
     patch: |-
-      - op: replace
-        path: /spec/routes/0/match
-        value: Host(`home.talos.hughboi.cc`)
-      - op: replace
-        path: /spec/tls
-        value: {}
+      - op: add
+        path: /spec/template/spec/containers/0/env
+        value: [{name: HOMEPAGE_ALLOWED_HOSTS, value: "home.hughboi.cc"}]
   # Default for every workload: no legacy service-link env vars (FOO_PORT=tcp://...). Apps here
   # reach each other by DNS, and several read <APP>_PORT as their own setting and crash.
   - target: {kind: Deployment}
@@ -101,3 +100,5 @@ generators:
 components:
   - ../../components/default-deny-ingress
   - ../../components/keep-volumes   # volume claims are never pruned (R-22)
+  - ../../components/reload-on-change   # restart when its secrets change (Reloader)
+  - ../../components/fast-failover   # off a dead node in 60 s, not 300 (#215)

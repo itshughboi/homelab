@@ -5,8 +5,11 @@ metadata:
   namespace: argocd
   annotations:
     argocd.argoproj.io/sync-wave: "-10"
+# Two projects (audit S-09, 2026-12-16): "talos" is the platform (charts, cluster-wide resources,
+# the root app), "talos-apps" the apps from apps/kubernetes/talos/apps (the ApplicationSet): only
+# this repo, never a platform namespace, and of the cluster-wide kinds only the few apps need.
 spec:
-  description: Talos lab platform + apps
+  description: Talos lab platform (charts, cluster-wide config, the root app)
   sourceRepos:
     - http://10.10.10.8:3000/hughboi/homelab.git
     - https://charts.longhorn.io
@@ -18,11 +21,69 @@ spec:
     - https://kubernetes-sigs.github.io/descheduler/
     - https://kubernetes-sigs.github.io/headlamp/
     - https://helm.cilium.io
+    - https://stakater.github.io/stakater-charts
     - https://grafana.github.io/helm-charts
     - https://oauth2-proxy.github.io/manifests
+    - https://kyverno.github.io/kyverno/
+    - https://kyverno.github.io/policy-reporter
+    - https://pyrra-dev.github.io/helm-charts
+    - https://aquasecurity.github.io/helm-charts
   destinations:
     - server: https://kubernetes.default.svc
       namespace: "*"
   clusterResourceWhitelist:
     - group: "*"
       kind: "*"
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: talos-apps
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"
+spec:
+  description: Talos lab apps (apps/kubernetes/talos/apps, one Application per folder)
+  sourceRepos:
+    - http://10.10.10.8:3000/hughboi/homelab.git
+  # Any namespace except the platform's: an app folder can't place or change anything there.
+  destinations:
+    - {server: https://kubernetes.default.svc, namespace: "*"}
+    - {server: https://kubernetes.default.svc, namespace: "!argocd"}
+    - {server: https://kubernetes.default.svc, namespace: "!kube-system"}
+    - {server: https://kubernetes.default.svc, namespace: "!kube-public"}
+    - {server: https://kubernetes.default.svc, namespace: "!kube-node-lease"}
+    - {server: https://kubernetes.default.svc, namespace: "!default"}
+    - {server: https://kubernetes.default.svc, namespace: "!monitoring"}
+    - {server: https://kubernetes.default.svc, namespace: "!longhorn-system"}
+    - {server: https://kubernetes.default.svc, namespace: "!traefik"}
+    - {server: https://kubernetes.default.svc, namespace: "!cert-manager"}
+    - {server: https://kubernetes.default.svc, namespace: "!oauth2-proxy"}
+    - {server: https://kubernetes.default.svc, namespace: "!headlamp"}
+    - {server: https://kubernetes.default.svc, namespace: "!external-dns"}
+    - {server: https://kubernetes.default.svc, namespace: "!kyverno"}
+    - {server: https://kubernetes.default.svc, namespace: "!policy-reporter"}
+    - {server: https://kubernetes.default.svc, namespace: "!pyrra"}
+  # Cluster-wide kinds the apps use: their Namespace, NFS PersistentVolumes (romm, grimmory,
+  # paperless-ngx), and Homepage's read-only ClusterRole and its binding. Not CRDs, webhooks,
+  # storage classes or anything else cluster-wide.
+  clusterResourceWhitelist:
+    - {group: "", kind: Namespace}
+    - {group: "", kind: PersistentVolume}
+    - {group: rbac.authorization.k8s.io, kind: ClusterRole}
+    - {group: rbac.authorization.k8s.io, kind: ClusterRoleBinding}
+---
+# Argo CD's built-in project allows any repo and anything; nothing here uses it, so it allows
+# nothing (an Application left in it can't sync).
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: default
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"
+spec:
+  description: Unused; allows nothing (audit S-09)
+  sourceRepos: []
+  destinations: []
+  clusterResourceWhitelist: []

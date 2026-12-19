@@ -15,5 +15,7 @@ configMapGenerator:
     files: [truenas-graphite-mapping.conf]
 components:
   - ../../components/default-deny-ingress
+  - ../../components/reload-on-change   # restart when its secrets change (Reloader)
+  - ../../components/fast-failover   # off a dead node in 60 s, not 300 (#215)
 generators:
   - ksops.yaml

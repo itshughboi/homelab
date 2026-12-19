@@ -1,6 +1,11 @@
+---
+tags: [area/ansible, type/readme]
+reviewed: 2026-12-18
+---
+
 # postgres-maintenance
 
-Runs `VACUUM ANALYZE` on every database in every running PostgreSQL container on the Docker hosts (dock-prod and Athena) and reports table bloat.
+Runs `VACUUM ANALYZE` on every database in every running PostgreSQL container on the Docker hosts (the `docker` group) and reports table bloat.
 
 ## What it does
 
@@ -15,7 +20,7 @@ scripts/semaphore-run.sh postgres-maintenance   # through Semaphore (template `p
 
 ## Affected services
 
-Gitea (on Athena), Paperless-ngx, Immich (both instances), Home Assistant — anything backed by a Postgres container on a Docker host.
+Today (2026-12-18): Gitea and tofu-state on Athena, both Immich instances on dock-prod. Anything with a Postgres container on a Docker host is found by its image; the Talos apps' databases are not covered.
 
 ## Schedule
 
@@ -23,4 +28,4 @@ Monthly, on the 1st: the scheduled-jobs timers on Athena start the Semaphore tem
 
 ## Target
 
-`docker` group (dock-prod and Athena). The scheduled template sets no limit; by hand, `-l` picks one host.
+`docker` group. The scheduled template sets no limit; by hand, `-l` picks one host.

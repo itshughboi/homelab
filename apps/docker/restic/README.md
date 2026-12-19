@@ -1,3 +1,8 @@
+---
+tags: [area/docker, type/readme]
+reviewed: 2026-12-18
+---
+
 # Restic
 
 **Docs:** https://restic.readthedocs.io/
@@ -9,7 +14,7 @@ File-level backup to TrueNAS NFS. Restic creates deduplicated, encrypted snapsho
 | Container | Role | Schedule |
 |---|---|---|
 | `restic` (backup) | Creates new snapshots | Every 12 hours + on startup |
-| `restic-prune` | Removes old snapshots per retention policy | Daily at 04:00 |
+| `restic-prune` | Removes old snapshots per retention policy, reports to `backup-report` as `restic-prune-dock-prod` | Daily at 04:00 |
 | `restic-check` | Verifies repository integrity (10% data read) | Daily at 05:15 |
 
 All three containers use the same `mazzolino/restic` image. The role is determined by which env vars are set (`BACKUP_CRON`, `PRUNE_CRON`, or `CHECK_CRON`).
@@ -20,11 +25,9 @@ The restic repository lives at `/mnt/truenas/restic` on the host (NFS mount). Al
 
 ## Backup Source
 
-`/home/hughboi` is backed up recursively, minus the paths in [`excludes.txt`](excludes.txt). The
-backup is tagged `restic-proxmox` for identification.
+`/home/hughboi` is backed up recursively, minus the paths in [`excludes.txt`](excludes.txt). The backup is tagged `restic-proxmox` for identification.
 
-restic is for **Docker app data, configs, database dumps and the permanent archive**
-(`~/archive`). Media and things that rebuild themselves stay out.
+restic is for **Docker app data, configs, database dumps and the permanent archive** (`~/archive`). Media and things that rebuild themselves stay out.
 
 ### What's excluded (decided 2026-10-25)
 
@@ -34,21 +37,15 @@ restic is for **Docker app data, configs, database dumps and the permanent archi
 | Video/audio files directly in `~` (`*.mp4`, `*.mkv`, `*.mov`, `*.m4v`, `*.avi`, `*.webm`, `*.ts`, `*.flac`, `*.mp3`) | 11.4 GB | `broken_restream_48183.mp4` (unplayable) and `broken_restream_48183_fixed.mp4` (3 h 1080p livestream recording). Media belongs on TrueNAS. Only the top level: Immich's videos under `data/immich/upload/` are still backed up |
 | `.vscode-server/`, `.cache/` | 7.4 GB | VS Code remote reinstalls itself on connect; caches rebuild |
 
-Still backed up on purpose: the raw database folders of grimmory (`data/grimmory/config`),
-ezbookkeeping (`homelab/apps/docker/ezbookkeeping/mysql-data`) and UniFi (`data/unifi/db`), next to
-their dumps in `backups/dumps`. **Restore from the dumps**: a database folder copied while the
-database runs is not guaranteed to be consistent. The raw copy is a small (~0.9 GB) second chance.
+Still backed up on purpose (2026-10-25; grimmory and ezBookkeeping have moved to Talos and UniFi to its own VM since, so these folders only hold what they left behind): the raw database folders of grimmory (`data/grimmory/config`), ezbookkeeping (`homelab/apps/docker/ezbookkeeping/mysql-data`) and UniFi (`data/unifi/db`), next to their dumps in `backups/dumps`. **Restore from the dumps**: a database folder copied while the database runs is not guaranteed to be consistent. The raw copy is a small (~0.9 GB) second chance.
 
-Retired apps' data is not excluded, it is **moved to the permanent archive** first: on 2026-10-25
-`data/uptime_kuma`, `data/soularr`, `data/crowdsec` and `data/vaultwarden/data_corrupted_2026-04-23`
-became tarballs in `~/archive/sunset/<app>/` (with compose file and README.txt), which restic keeps.
+Retired apps' data is not excluded, it is **moved to the permanent archive** first: on 2026-10-25 `data/uptime_kuma`, `data/soularr`, `data/crowdsec` and `data/vaultwarden/data_corrupted_2026-04-23` became tarballs in `~/archive/sunset/<app>/` (with compose file and README.txt), which restic keeps.
 
 After this the backup went from 69.8 GiB to about 15 GiB.
 
 ## Retention Policy (`RESTIC_FORGET_ARGS`)
 
-Nothing may be lost by accident (docs/Backup-Recovery.md, "Data retention"): recent history plus
-**one snapshot per year, forever**.
+Nothing may be lost by accident (docs/Backup-Recovery.md, "Data retention"): recent history plus **one snapshot per year, forever**.
 
 | Policy | Value |
 |---|---|
@@ -99,7 +96,7 @@ The `/tmp-for-restore` path inside the container maps to `/mnt/truenas/restic/tm
 
 ## A new repository
 
-The containers never create a repository themselves (`SKIP_INIT=true`). When the share is not mounted, `/mnt/truenas/restic` is an empty folder on dock-prod's own disk; without the setting the image would start a new repository there and report success, which is how the history was lost on 2026-07-17 ([history](../../../docs/history/2026-07-17-restic-repo-lost.md)). Now a missing repository is a failed run and an alert, and the `restic` container does not start at all while the share is unmounted (its `tmp-for-restore` folder only exists on the share).
+The containers never create a repository themselves (`SKIP_INIT=true`). When the share is not mounted, `/mnt/truenas/restic` is an empty folder on dock-prod's own disk; without the setting the image would start a new repository there and report success, which is how the history was lost on 2026-07-17 ([history](../../../docs/incidents/2026-07-17-restic-repo-lost.md)). Now a missing repository is a failed run and an alert, and the `restic` container does not start at all while the share is unmounted (its `tmp-for-restore` folder only exists on the share).
 
 To really start a new, empty repository (a new share, a rebuild with no old repository to keep), first check the share is mounted, then run it once by hand:
 
@@ -135,7 +132,7 @@ sudo mount "truenas:/mnt/The Archive/Restic" /mnt/truenas/restic
 ```sh
 # Use _netdev,nofail,hard — NOT bare `defaults`. Bare defaults caused the 2026-07-17
 # data-loss incident: on a boot race / NFS drop the share silently stayed unmounted and
-# restic backed up into (and re-init'd) an empty local dir. See docs/history/2026-07-17-restic-repo-lost.md.
+# restic backed up into (and re-init'd) an empty local dir. See docs/incidents/2026-07-17-restic-repo-lost.md.
 #   _netdev : wait for the network before mounting (and unmount before network down)
 #   nofail  : don't hang boot if TrueNAS is unreachable
 #   hard    : block (rather than error out) on an NFS timeout, so restic never sees a
@@ -144,14 +141,10 @@ sudo mount "truenas:/mnt/The Archive/Restic" /mnt/truenas/restic
 ```
 
 ## TrueNAS Permissions
-1. Click on the Dataset -> Edit Permissions <br>
-User: hughboi (Apply user CHECKED) <br>
-Group: hughboi (Apply Group CHECKED) <br>
+1. Click on the Dataset -> Edit Permissions <br> User: hughboi (Apply user CHECKED) <br> Group: hughboi (Apply Group CHECKED) <br>
 
 ***
-**Advanced**: <br>
-Apply permissions recursively (CHECKED) <br>
-Apply permissions to child datasets (CHECKED) <br>
+**Advanced**: <br> Apply permissions recursively (CHECKED) <br> Apply permissions to child datasets (CHECKED) <br>
 
 ***
 **Access**:

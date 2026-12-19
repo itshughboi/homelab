@@ -1,0 +1,20 @@
+---
+# The edge VM (opentofu/vms, VM 114): Traefik only (docs/Roadmap.md, Phase 4).
+
+# This repo, checked out at ~hughboi/homelab with a read-only deploy key (playbooks/docker/repo-checkout).
+repo_checkout_managed: true
+
+# Who may reach the ports the edge stack publishes on 10.10.10.14 (apps/docker/edge): everything
+# else is dropped (playbooks/docker/published-ports-firewall). 80 and 443 are for every internal
+# network (which network may talk to Management at all is the gateway's job, network/unifi/firewall.yaml);
+# Tailscale clients arrive as the gateway, 10.10.80.10, which is inside that range.
+published_ports_allow:
+  - what: "Traefik, http (redirects to https)"
+    port: 80
+    from: [10.10.0.0/16]
+  - what: "Traefik, https"
+    port: 443
+    from: [10.10.0.0/16]
+  - what: "Traefik's metrics and /ping: Prometheus on the monitor VM"
+    port: 8082
+    from: [10.10.10.12]

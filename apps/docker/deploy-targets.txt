@@ -9,31 +9,23 @@
 #   manual  never deployed automatically; the workflow prints why and what to run instead
 #
 # service          host       mode    note (shown for manual)
-adguard            dock-prod  manual  DNS for the whole LAN (AdGuard + Unbound): needs a checked rollout like bind9-deploy, not yet written. Pull + docker compose up -d on dock-prod, then check dig @10.10.10.10 and proto.on.quad9.net
 alloy-athena       athena     plain
 alloy-dock-prod    dock-prod  plain
 bind9              athena     bind9
-docs               dock-prod  plain
-ezbookkeeping      dock-prod  sops
-fasten-health      dock-prod  sops
-freshrss           dock-prod  plain
+docs               athena     plain
+edge               edge       sops
+bind9-secondary    ns2        manual  the Le Potato isn't live yet: Semaphore template bind9-secondary-deploy once it is (bootstrap/le-potato), then this line becomes automatic
 gitea-runner       runner     manual  the CI runner itself: a deploy started by CI would stop the job running it. Run ansible/playbooks/docker/gitea-runner from Semaphore (template gitea-runner)
 gitea              athena     sops
-grimmory           dock-prod  sops
-hoarder            dock-prod  sops
-immich/eros        dock-prod  sops
+immich/immich-2        dock-prod  sops
 immich/home        dock-prod  sops
 jellyfin           dock-prod  sops
-mealie             dock-prod  sops
 monitoring         monitor    sops
-ntfy               dock-prod  plain
-paperless-ngx      dock-prod  sops
-pinchflat          dock-prod  plain
-pocket-id          dock-prod  sops
+ntfy               monitor    sops
+oauth2-proxy       auth       sops
+pocket-id          auth       sops
 restic             dock-prod  sops
-searxng            dock-prod  sops
 semaphore          athena     manual  Semaphore would restart under its own deploy task. Pull + scripts/sops-run.sh semaphore up -d on Athena
 tofu-state         athena     sops
 traefik            dock-prod  sops
-tube-archivist     dock-prod  sops
-vaultwarden        dock-prod  sops
+vaultwarden        auth       sops

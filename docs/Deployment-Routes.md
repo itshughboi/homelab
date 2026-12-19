@@ -47,12 +47,8 @@ Work down the questions; the first one that applies usually decides.
 
 ## Where services run today, and why
 
-- **Docker (production):** every live service. Some stay by design (Roadmap Phase 3): BIND9,
-  Gitea and Semaphore (Athena), the CI runner (its own VM); Traefik, Pocket ID, Vaultwarden, ntfy, AdGuard
-  (dock-prod); Jellyfin and Immich while they need the Arc GPU. Reasons per service: the root
-  [README](../README.md).
-- **Talos (lab):** fresh instances of 15 apps (`apps/kubernetes/talos/apps/`), which proves each one runs there. An app's data
-  moves over only when you decide to migrate it.
+- **Docker (production):** every live service. Some stay by design (Roadmap Phase 3): BIND9, Gitea and Semaphore (Athena), the CI runner (its own VM); Traefik, Pocket ID, Vaultwarden, ntfy (dock-prod); Jellyfin and Immich while they need the Arc GPU. Reasons per service: the root [README](../README.md).
+- **Talos (lab):** fresh instances of 15 apps (`apps/kubernetes/talos/apps/`), which proves each one runs there. An app's data moves over only when you decide to migrate it.
 
 ## Running both at once
 
@@ -77,5 +73,5 @@ Work down the questions; the first one that applies usually decides.
 |---|---|---|
 | Guide | [6-docker](6-docker/index.md) | [9-talos](9-talos/index.md) |
 | Config in the repo | `apps/docker/<service>/` | `apps/kubernetes/talos/`, `talos/` |
-| Secrets | [8-gitops/Secrets_SOPS](8-gitops/Secrets_SOPS.md) | [9-talos/08-Secrets-SOPS](9-talos/08-Secrets-SOPS.md) |
+| Secrets | [8-gitops/sops-secrets](8-gitops/sops-secrets.md) | [9-talos/08-Secrets-SOPS](9-talos/08-Secrets-SOPS.md) |
 | Shared by both | Networking ([1](1-networking/README.md), [Network-Map](1-networking/Network-Map.md)), Proxmox ([2](2-proxmox/index.md)), Athena ([3](3-athena/index.md)), storage ([4](4-storage/index.md)), security ([5](5-security/index.md)), GitOps ([8](8-gitops/index.md)) | |

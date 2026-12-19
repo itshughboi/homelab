@@ -1,5 +1,5 @@
 # Platform objects that aren't Helm releases: cert-manager issuers, the wildcard certificate,
-# UI routes, Headlamp's login account, and the platform's encrypted secrets.
+# UI routes, Headlamp's login account and Pocket ID admins, and the platform's encrypted secrets.
 # Argo CD Application: platform-config. Helm releases are separate Applications (argocd/).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -10,6 +10,7 @@ resources:
   - routes/ui-routes.yaml
   - routes/sso.yaml
   - headlamp/admin-sa.yaml
+  - headlamp/oidc-admins.yaml
   - monitoring/homelab-rules.yaml
   - monitoring/alertmanager-peer.yaml
   - longhorn/recurring-jobs.yaml
@@ -24,6 +25,8 @@ configMapGenerator:
       - config.alloy=alloy/config.alloy
     options:
       disableNameSuffixHash: true   # the Alloy chart references this name; its reloader handles changes
+  # Grafana dashboards from git (unused since the cluster's Grafana was retired on 2026-12-16: the
+  # central Grafana reads the same files; these ConfigMaps can go once nothing needs a fallback).
   # Grafana dashboards from git: the Grafana sidecar loads every ConfigMap labelled grafana_dashboard=1.
   # The grafana_folder annotation puts each one in the same Grafana folder as on dock-prod (the
   # folder it sits in under grafana/dashboards/), so a dashboard is in the same place in both.

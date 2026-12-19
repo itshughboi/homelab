@@ -1,3 +1,7 @@
+---
+tags: [area/backups, type/history]
+---
+
 # 2026-10-25: Vaultwarden backups, the options not taken
 
 Moved from `apps/docker/vaultwarden/README.md` when the timer from `ansible/playbooks/vaultwarden/backup.yaml` became the backup (see [the n8n retirement](2026-10-25-vaultwarden-n8n-backups-retired.md) the same day).

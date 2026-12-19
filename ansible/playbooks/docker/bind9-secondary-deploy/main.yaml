@@ -1,0 +1,203 @@
+---
+# Deploy the secondary BIND on ns2 (the Le Potato) from git: apps/docker/bind9-secondary.
+# docs/1-networking/DNS-Design.md, phase 6.
+#
+#   Semaphore: template bind9-secondary-deploy (decrypts the zone-transfer key, so it runs there)
+#   Before the first run: ns2 is set up (playbooks/ubuntu/setup-potato-bind9), and Athena runs a config that
+#   allows ns2's key (bind9-deploy after the merge that brought apps/docker/bind9/named.conf.transfer.sops)
+#
+# 1. Unbound from Ubuntu's package, with unbound.conf: Quad9 over DNS-over-TLS on 127.0.0.1:5335.
+# 2. BIND's config and the zone-transfer key in /home/hughboi/bind9/config, checked with
+#    named-checkconf in the image before it is used; compose.yaml in /home/hughboi/bind9/app.
+# 3. Start or update the containers; a config-only change is loaded with rndc reconfig.
+# 4. Checks: ns2 has the zone at the same serial as Athena, answers an internal name, resolves and
+#    validates outside names, gives nobody a zone transfer, and the exporter reads it.
+# No automatic rollback yet: until the DNS address (phase 6, VIP) points at ns2 as well, no client
+# depends on it, and a failed run is a red task to look at, not an outage.
+
+- name: The secondary BIND on ns2
+  hosts: dns_secondary
+  gather_facts: true
+  become: true
+
+  vars:
+    src: "{{ playbook_dir }}/../../../../apps/docker/bind9-secondary"
+    key_sops: "{{ playbook_dir }}/../../../../apps/docker/bind9/named.conf.transfer.sops"
+    base: /home/hughboi/bind9
+    cfg_dir: "{{ base }}/config"
+    app_dir: "{{ base }}/app"
+    primary: 10.10.10.8
+    me: "{{ ansible_host }}"
+    zone: hughboi.cc
+
+  handlers:
+    - name: Restart Unbound
+      ansible.builtin.systemd_service:
+        name: unbound
+        state: restarted
+
+  tasks:
+    # ---------------------------------------------------------------- 1. Unbound
+    - name: Unbound and dig
+      ansible.builtin.apt:
+        name: [unbound, bind9-dnsutils]
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Unbound's settings
+      ansible.builtin.copy:
+        src: "{{ src }}/unbound.conf"
+        dest: /etc/unbound/unbound.conf.d/homelab.conf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart Unbound
+
+    - name: Unbound's whole config is valid
+      ansible.builtin.command: unbound-checkconf
+      changed_when: false
+
+    - name: Unbound runs at boot
+      ansible.builtin.systemd_service:
+        name: unbound
+        enabled: true
+        state: started
+
+    - name: Restart Unbound now if its settings changed
+      ansible.builtin.meta: flush_handlers
+
+    - name: Unbound answers over DNS-over-TLS
+      ansible.builtin.command: dig +short +time=3 +tries=1 -p 5335 @127.0.0.1 txt proto.on.quad9.net
+      register: unbound_dot
+      changed_when: false
+      until: unbound_dot.stdout == '"dot"'
+      retries: 15
+      delay: 2
+
+    # ---------------------------------------------------------------- 2. BIND config
+    - name: The folders
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop: ["{{ base }}", "{{ cfg_dir }}", "{{ app_dir }}"]
+
+    - name: BIND's config files from git
+      ansible.builtin.copy:
+        src: "{{ src }}/{{ item }}"
+        dest: "{{ cfg_dir }}/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: [named.conf, named.conf.local, named.conf.options]
+      register: conf_files
+
+    - name: The zone-transfer key (decrypted where Semaphore runs)
+      ansible.builtin.copy:
+        content: "{{ lookup('ansible.builtin.pipe', 'sops -d --input-type binary --output-type binary ' ~ key_sops | quote) }}\n"
+        dest: "{{ cfg_dir }}/named.conf.transfer"
+        owner: root
+        group: root
+        mode: "0640"
+      no_log: true
+      register: key_file
+
+    - name: compose.yaml
+      ansible.builtin.copy:
+        src: "{{ src }}/compose.yaml"
+        dest: "{{ app_dir }}/compose.yaml"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Read the image compose.yaml asks for
+      ansible.builtin.command: docker compose config --format json
+      args:
+        chdir: "{{ app_dir }}"
+      register: compose_cfg
+      changed_when: false
+
+    - name: Pull the images
+      ansible.builtin.command: docker compose pull -q
+      args:
+        chdir: "{{ app_dir }}"
+      changed_when: false
+
+    - name: The config is valid in that image (named-checkconf)
+      ansible.builtin.command:
+        argv: [docker, run, --rm, --user, root, -v, "{{ cfg_dir }}:/etc/bind:ro", --entrypoint, /usr/bin/named-checkconf,
+               "{{ (compose_cfg.stdout | from_json).services.bind9.image }}", /etc/bind/named.conf]
+      changed_when: false
+
+    # ---------------------------------------------------------------- 3. start / update
+    - name: Start or update the containers
+      ansible.builtin.shell: |
+        set -euo pipefail
+        before=$(docker ps -aq --no-trunc -f name=^bind9$)
+        docker compose up -d
+        [ "$before" = "$(docker ps -aq --no-trunc -f name=^bind9$)" ] && echo kept || echo recreated
+      args:
+        chdir: "{{ app_dir }}"
+        executable: /bin/bash
+      register: up
+      changed_when: up.stdout_lines[-1] == 'recreated'
+
+    - name: Load a changed config without a restart
+      ansible.builtin.command: docker exec bind9 rndc reconfig
+      when: up is not changed and (conf_files is changed or key_file is changed)
+      register: reconfig
+      until: reconfig.rc == 0
+      retries: 5
+      delay: 2
+      changed_when: true
+
+    # ---------------------------------------------------------------- 4. checks
+    - name: Athena's serial for the zone
+      ansible.builtin.command: dig +short +time=3 +tries=2 @{{ primary }} {{ zone }} SOA
+      register: soa_primary
+      changed_when: false
+      failed_when: soa_primary.stdout | length == 0
+
+    - name: ns2 has the same serial (the transfer worked)
+      ansible.builtin.command: dig +short +time=3 +tries=1 @{{ me }} {{ zone }} SOA
+      register: soa_me
+      changed_when: false
+      until: soa_me.stdout.split()[2:3] == soa_primary.stdout.split()[2:3]
+      retries: 20
+      delay: 3
+
+    - name: ns2 answers an internal name like Athena
+      ansible.builtin.command: dig +short +time=3 +tries=1 @{{ me }} athena.{{ zone }} A
+      register: internal
+      changed_when: false
+      failed_when: internal.stdout != '10.10.10.8'
+
+    - name: ns2 resolves and validates an outside name (the ad flag)
+      ansible.builtin.shell: set -o pipefail; dig +dnssec +time=5 +tries=2 @{{ me }} isc.org A | grep -E '^;; flags:.* ad'
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: A broken signature is refused (SERVFAIL)
+      ansible.builtin.command: dig +time=5 +tries=2 @{{ me }} dnssec-failed.org A
+      register: badsig
+      changed_when: false
+      failed_when: "'status: SERVFAIL' not in badsig.stdout"
+
+    - name: ns2 gives nobody a zone transfer
+      ansible.builtin.command: dig +time=5 +tries=1 @{{ me }} {{ zone }} AXFR
+      register: axfr
+      changed_when: false
+      failed_when: "'Transfer failed' not in axfr.stdout and 'XFR size' in axfr.stdout"
+
+    - name: The exporter reads BIND (bind_up 1)
+      ansible.builtin.shell: set -o pipefail; curl -fsS -m 3 http://{{ me }}:9119/metrics | grep '^bind_up '
+      args:
+        executable: /bin/bash
+      register: exp
+      changed_when: false
+      until: exp.stdout == 'bind_up 1'
+      retries: 10
+      delay: 3

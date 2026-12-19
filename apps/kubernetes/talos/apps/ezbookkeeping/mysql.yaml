@@ -45,6 +45,13 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /var/lib/mysql
+          livenessProbe:   # restarts a hung server; slow and patient so a long checkpoint isn't mistaken for one
+            exec:
+              command: ["mysqladmin", "ping", "-h", "localhost"]
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 5
           readinessProbe:
             exec:
               command: ["mysqladmin", "ping", "-h", "localhost"]
@@ -55,7 +62,7 @@ spec:
               cpu: 100m
               memory: 512Mi
             limits:
-              cpu: 500m
+              cpu: "1"            # DBs burst (checkpoints, vacuum): tight limits throttled them
               memory: 1Gi  # raised 2026-10-25: was 512Mi, used 75-90% of it
       volumes:
         - name: data

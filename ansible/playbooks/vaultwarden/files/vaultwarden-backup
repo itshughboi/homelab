@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Vaultwarden backup (dock-prod, daily, vaultwarden-backup.timer, runs as hughboi).
+# Vaultwarden backup (the auth VM, daily, vaultwarden-backup.timer, runs as hughboi).
 # Managed by ansible/playbooks/vaultwarden/backup.yaml.
 # 1. SQLite online backup of db.sqlite3 (consistent while Vaultwarden runs), integrity_check
 # 2. tar of data/ (attachments, sends, rsa key, the copy) -> encrypted with age -> + sha256
 # 3. test-restore: decrypt it again, check the database inside, compare item counts with live
-# 4. prune older than 45 days; report to backup-report (metrics + urgent ntfy on failure)
-# Off-host: restic copies /home/hughboi (including backups/) to TrueNAS every 12 h.
+# 4. ship the archive and its checksum to Athena (a key that can only write into
+#    /home/hughboi/backups/vaultwarden there: rrsync -wo); Athena checks them daily
+#    (vaultwarden-offsite-check)
+# 5. prune older than 45 days; report to backup-report (metrics + urgent ntfy on failure)
 set -euo pipefail
 ROOT=/home/hughboi/data/vaultwarden
 DATA=$ROOT/data
@@ -13,6 +15,8 @@ OUT=$ROOT/backups
 RECIPIENT=age15zjkhtmytnx5l6fhhpte6gg5ha9ede28tgwcd2ewxtwth9l5090sve0rv6
 KEY=$HOME/.config/age/keys.txt        # the matching private key, for the test-restore
 KEEP_DAYS=45
+ATHENA=hughboi@10.10.10.8
+UPLOAD_KEY=$HOME/.ssh/vaultwarden-backup   # write-only into Athena's backup folder
 MAX_AGE=$((26 * 3600))                # daily + 2 h slack
 
 fail() { backup-report vaultwarden fail "$MAX_AGE" "$1"; exit 1; }
@@ -49,8 +53,11 @@ r=$work/restore/data/db.sqlite3
 ritems=$(sqlite3 "$r" 'select count(*) from ciphers;')
 [ "$ritems" = "$items" ] || fail "restored $ritems items, expected $items"
 
-# 4. prune + report
+# 4. off the VM: to Athena (already encrypted; Athena never holds the age key)
+rsync -t -e "ssh -i $UPLOAD_KEY -o BatchMode=yes -o IdentitiesOnly=yes" "$enc" "$enc.sha256" "$ATHENA:/" || fail "upload to Athena failed"
+
+# 5. prune + report
 find "$OUT" -maxdepth 1 -type f \( -name 'vaultwarden-*.tar.gz.age' -o -name 'vaultwarden-*.tar.gz.age.sha256' \) -mtime +"$KEEP_DAYS" -delete
 size=$(du -h "$enc" | cut -f1)
-echo "vaultwarden backup ok: $(basename "$enc") $size, $items items, test-restore ok"
+echo "vaultwarden backup ok: $(basename "$enc") $size, $items items, test-restore ok, copied to Athena"
 backup-report vaultwarden ok "$MAX_AGE" "$items items, $size"

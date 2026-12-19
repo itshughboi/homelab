@@ -2,6 +2,7 @@
 # Config lives in config.alloy, shipped as the alloy-config ConfigMap by platform/kustomization.yaml
 # (Alloy's config-reloader picks up changes; no Helm --set-file needed under GitOps).
 alloy:
+  enableReporting: false   # no usage report to stats.grafana.org (docs/5-security/Telemetry.md)
   configMap:
     create: false
     name: alloy-config

@@ -1,0 +1,15 @@
+# Gitea answers at gitea.hughboi.cc in 99.5 % of the checks over four weeks (about 3 h 20 min of failed checks allowed). Argo CD, CI and every deploy depend on it.
+apiVersion: pyrra.dev/v1alpha1
+kind: ServiceLevelObjective
+metadata:
+  name: gitea
+  namespace: pyrra
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  target: "99.5"
+  window: 4w
+  description: Gitea answers over HTTPS (the git source for Argo CD, CI and deploys).
+  indicator:
+    bool_gauge:
+      metric: probe_success{job="slo", service="gitea"}

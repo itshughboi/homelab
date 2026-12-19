@@ -8,4 +8,5 @@ metadata:
       exec:
         path: ksops
 files:
+  - ./homepage-calendar.sops.yaml
   - ./homepage-env.sops.yaml

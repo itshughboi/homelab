@@ -1,0 +1,102 @@
+# The probes the SLOs are measured with: the cluster's blackbox exporter (platform/blackbox) checks
+# each service every 30 s, from the Talos network, the way a user reaches it (its hughboi.cc name,
+# through the edge Traefik). probe_success{job="slo", service="..."} is 1 or 0 per check.
+# These are measurements only: "service down" alerts stay with the central uptime checks
+# (apps/docker/monitoring/prometheus/uptime-targets.yaml), outside the cluster.
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: slo-gitea
+  namespace: pyrra
+spec:
+  jobName: slo
+  interval: 30s
+  module: http_2xx
+  prober:
+    url: blackbox-prometheus-blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      static: [https://gitea.hughboi.cc]
+      labels: {service: gitea}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: slo-ntfy
+  namespace: pyrra
+spec:
+  jobName: slo
+  interval: 30s
+  module: http_2xx
+  prober:
+    url: blackbox-prometheus-blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      static: [https://ntfy.hughboi.cc]
+      labels: {service: ntfy}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: slo-immich
+  namespace: pyrra
+spec:
+  jobName: slo
+  interval: 30s
+  module: http_2xx
+  prober:
+    url: blackbox-prometheus-blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      static: [https://immich.hughboi.cc]
+      labels: {service: immich}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: slo-immich-2
+  namespace: pyrra
+spec:
+  jobName: slo
+  interval: 30s
+  module: http_2xx
+  prober:
+    url: blackbox-prometheus-blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      static: [https://immich-2.hughboi.cc]
+      labels: {service: immich-2}
+---
+# DNS: BIND on Athena resolves an outside name (dns_resolve: through Unbound and Quad9) ...
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: slo-dns-resolve
+  namespace: pyrra
+spec:
+  jobName: slo
+  interval: 30s
+  module: dns_resolve
+  prober:
+    url: blackbox-prometheus-blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      static: ["10.10.10.8:53"]
+      labels: {service: dns, check: resolve}
+---
+# ... and answers for its own zone (dns_authoritative). Both count toward the one DNS SLO.
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: slo-dns-zone
+  namespace: pyrra
+spec:
+  jobName: slo
+  interval: 30s
+  module: dns_authoritative
+  prober:
+    url: blackbox-prometheus-blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      static: ["10.10.10.8:53"]
+      labels: {service: dns, check: zone}

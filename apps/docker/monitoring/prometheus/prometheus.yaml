@@ -27,24 +27,20 @@ rule_files:
 scrape_configs:
 
 
-  # Immich "eros" instance — telemetry enabled (IMMICH_TELEMETRY_INCLUDE=all),
-  # API metrics on host :8091 -> container :8081. Immich emits >2000 series, so
-  # raise sample_limit above the global 2000 or the whole scrape is rejected
-  # ("sample limit exceeded" — the real reason this was previously "down", not
-  # unreachability).
-  - job_name: immich_api
-    scrape_interval: 30s
-    sample_limit: 15000
-    static_configs:
-      - targets: ['10.10.10.10:8091']
-        labels:
-          instance: eros
-
-
   # Pushed, not scraped here: dock-prod's Alloy (apps/docker/alloy-dock-prod/config.alloy) scrapes
   # the exporters on dock-prod's Docker networks and remote-writes them, under the same job names:
-  # traefik, unbound, intel_gpu, jellyfin, cadvisor{host="dock-prod"} and
+  # traefik, intel_gpu, jellyfin, immich_api, cadvisor{host="dock-prod"} and
   # alloy{host="dock-prod"}. Change those jobs there.
+
+  # The edge VM's Traefik (apps/docker/edge): its metrics port is published, and its firewall lets
+  # this VM in. dock-prod's Traefik reports under the same job, pushed by its Alloy (instance dock-prod).
+  - job_name: traefik
+    scrape_interval: 30s
+    sample_limit: 5000
+    static_configs:
+      - targets: ['10.10.10.14:8082']
+        labels:
+          instance: edge
 
   # unpoller on the unifi VM (ansible/playbooks/ubuntu/unifi-poller): the UniFi controller's numbers.
   # 15 s, and the poller asks the controller every 15 s too: the Homepage tiles show live WAN
@@ -144,6 +140,14 @@ scrape_configs:
       - targets: ['10.10.10.13:9100']
         labels:
           instance: unifi
+      # The edge VM (ansible/playbooks/ubuntu/setup-edge).
+      - targets: ['10.10.10.14:9100']
+        labels:
+          instance: edge
+      # The auth VM (ansible/playbooks/ubuntu/setup-auth).
+      - targets: ['10.10.10.16:9100']
+        labels:
+          instance: auth
       # Proxmox hosts (ansible/playbooks/proxmox/node-exporter).
       - targets: ['10.10.10.1:9100']
         labels:

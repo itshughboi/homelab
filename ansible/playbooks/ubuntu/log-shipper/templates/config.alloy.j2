@@ -9,7 +9,13 @@
 
 loki.write "default" {
   endpoint {
-    url = "http://10.10.10.12:3100/loki/api/v1/push"
+    url = "https://10.10.10.12:3101/loki/api/v1/push"
+    // Mutual TLS with Loki's gate: this host's own lab CA certificate (ansible/playbooks/ubuntu/lab-tls)
+    tls_config {
+      ca_file   = "/etc/lab-tls/ca.crt"
+      cert_file = "/etc/lab-tls/host.crt"
+      key_file  = "/etc/lab-tls/host.key"
+    }
   }
 }
 
@@ -39,7 +45,13 @@ loki.source.journal "journal" {
 
 prometheus.remote_write "central" {
   endpoint {
-    url = "http://10.10.10.12:9090/api/v1/write"
+    url = "https://10.10.10.12:9091/api/v1/write"
+    // Mutual TLS with the monitor VM's gate: this host's own lab CA certificate (lab-tls playbook)
+    tls_config {
+      ca_file   = "/etc/lab-tls/ca.crt"
+      cert_file = "/etc/lab-tls/host.crt"
+      key_file  = "/etc/lab-tls/host.key"
+    }
   }
 }
 

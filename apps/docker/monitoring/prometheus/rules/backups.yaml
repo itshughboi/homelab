@@ -14,6 +14,7 @@ groups:
           severity: critical
           category: backup
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#backupfailed
           summary: 'Backup {{ $labels.backup }} FAILED on {{ $labels.instance }}'
           description: 'Its last run failed. Check: journalctl on {{ $labels.instance }}.'
       - alert: BackupStale
@@ -24,6 +25,7 @@ groups:
           severity: critical
           category: backup
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#backupstale
           summary: 'Backup {{ $labels.backup }} on {{ $labels.instance }}: no success for {{ $value | humanizeDuration }}'
           description: 'Its job may not be running at all (timer, container, host).'
       # A backup whose metrics vanished (job uninstalled, host rebuilt, file deleted) can't go
@@ -31,17 +33,14 @@ groups:
       - alert: BackupNeverReported
         expr: |
           absent(homelab_backup_last_success_timestamp_seconds{backup="vaultwarden"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="vaultwarden-offsite"})
           or absent(homelab_backup_last_success_timestamp_seconds{backup="pocket-id"})
           or absent(homelab_backup_last_success_timestamp_seconds{backup="pocket-id-check"})
           or absent(homelab_backup_last_success_timestamp_seconds{backup="restic-dock-prod"})
           or absent(homelab_backup_last_success_timestamp_seconds{backup="restic-check-dock-prod"})
-          or absent(homelab_backup_last_success_timestamp_seconds{backup="paperless"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="restic-prune-dock-prod"})
           or absent(homelab_backup_last_success_timestamp_seconds{backup="immich-home"})
-          or absent(homelab_backup_last_success_timestamp_seconds{backup="immich-eros"})
-          or absent(homelab_backup_last_success_timestamp_seconds{backup="grimmory"})
-          or absent(homelab_backup_last_success_timestamp_seconds{backup="ezbookkeeping"})
-          or absent(homelab_backup_last_success_timestamp_seconds{backup="mealie"})
-          or absent(homelab_backup_last_success_timestamp_seconds{backup="hoarder"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="immich-2"})
           or absent(homelab_backup_last_success_timestamp_seconds{backup="sqlite-dock-prod"})
           or absent(homelab_backup_last_success_timestamp_seconds{backup="gitea"})
           or absent(homelab_backup_last_success_timestamp_seconds{backup="semaphore"})
@@ -53,9 +52,15 @@ groups:
           or absent(homelab_backup_last_success_timestamp_seconds{backup="pve-config-pve-srv-3"})
           or absent(homelab_backup_last_success_timestamp_seconds{backup="pve-config-pve-srv-4"})
           or absent(homelab_backup_last_success_timestamp_seconds{backup="restore-drill-pbs"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="restore-canary-dock-prod"})
           or absent(homelab_backup_last_success_timestamp_seconds{backup="pbs-athena"})
           or absent(homelab_backup_last_success_timestamp_seconds{backup="pbs-dock-prod"})
           or absent(homelab_backup_last_success_timestamp_seconds{backup="pbs-monitor"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="pbs-unifi"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="pbs-auth"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="pbs-runner"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="pbs-edge"})
+          or absent(homelab_backup_last_success_timestamp_seconds{backup="pbs-torrent"})
           or absent(homelab_backup_last_success_timestamp_seconds{backup="pbs-tailscale-gateway"})
           or absent(homelab_backup_last_success_timestamp_seconds{backup="pbs-talos-cp1"})
           or absent(homelab_backup_last_success_timestamp_seconds{backup="pbs-talos-cp2"})
@@ -68,5 +73,6 @@ groups:
           severity: critical
           category: backup
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#backupneverreported
           summary: 'Backup {{ $labels.backup }} is not reporting at all'
           description: 'No metrics for an expected backup for 1 hour: its job or its host is gone.'

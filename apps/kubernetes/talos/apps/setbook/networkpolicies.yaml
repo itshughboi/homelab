@@ -1,0 +1,48 @@
+# Tighter than components/default-deny-ingress on purpose: setbook trusts the X-Auth-Request-Email
+# header that oauth2-proxy adds, so only Traefik (and Homepage, for its status check on /healthz)
+# may reach the app, and only the app its database. Homepage only requests the URLs configured in
+# its services.yaml, so it can't be used to send that header.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: app-from-traefik
+spec:
+  podSelector:
+    matchLabels: {app: setbook}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik
+      ports:
+        - port: 8080
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: homepage
+      ports:
+        - port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-from-app
+spec:
+  podSelector:
+    matchLabels: {app: setbook-postgres}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: setbook}
+      ports:
+        - port: 5432

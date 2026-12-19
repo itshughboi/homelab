@@ -8,10 +8,11 @@
 #
 # key=value pairs become the task's variables (the template must ask for them); --limit needs a
 # template that allows it. The template's own settings are in ansible/semaphore/templates.json.
-# Needs SEMAPHORE_API_TOKEN (or asks, hidden) and curl and jq. SEMAPHORE_URL defaults to Athena.
+# Needs SEMAPHORE_API_TOKEN (or asks, hidden) and curl and jq. SEMAPHORE_URL defaults to https://semaphore.hughboi.cc.
 set -euo pipefail
 NAME=${1:?usage: semaphore-run.sh TEMPLATE [--limit HOST] [--show N] [key=value ...]}; shift
-URL=${SEMAPHORE_URL:-http://10.10.10.8:3001}; P=${SEMAPHORE_PROJECT_ID:-1}
+# HTTPS through the edge: the API token never crosses the LAN in plain text.
+URL=${SEMAPHORE_URL:-https://semaphore.hughboi.cc}; P=${SEMAPHORE_PROJECT_ID:-1}
 TIMEOUT=${TASK_TIMEOUT:-1800}; LIMIT=""; SHOW=15; vars='{}'
 while (($#)); do
   case $1 in

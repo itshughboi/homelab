@@ -1,3 +1,7 @@
+---
+tags: [area/talos, type/readme]
+---
+
 # talos-stress
 
 Stress and chaos test for **any** Talos Linux Kubernetes cluster. Nothing here is tied to the lab: nodes, roles and IPs are discovered from Kubernetes, and the tool talks to whatever cluster your `KUBECONFIG` / `TALOSCONFIG` (or the `--kubeconfig` / `--talosconfig` / `--*-context` flags) point at.

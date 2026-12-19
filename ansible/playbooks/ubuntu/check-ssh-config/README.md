@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # check-ssh-config
 
 Audits SSH daemon configuration across all hosts and fails the play if critical misconfigurations are found.

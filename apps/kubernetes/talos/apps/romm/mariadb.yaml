@@ -17,7 +17,7 @@ spec:
     spec:
       containers:
         - name: mariadb
-          image: mariadb:11.8.6   # the tag is in kustomization.yaml (images:)
+          image: mariadb:11.8.9   # the tag is in kustomization.yaml (images:)
           ports:
             - containerPort: 3306
           env:
@@ -36,6 +36,13 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /var/lib/mysql
+          livenessProbe:   # restarts a hung server; slow and patient so a long checkpoint isn't mistaken for one
+            exec:
+              command: ["mariadb-admin", "ping", "-h", "localhost"]
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 5
           readinessProbe:
             exec:
               command: ["mariadb-admin", "ping", "-h", "localhost"]  # MariaDB 11 images dropped the mysql* aliases

@@ -11,7 +11,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 idx=ansible/playbooks/README.md
 mapfile -t books < <(git ls-files 'ansible/playbooks/*.yaml' | grep -vE '/(_sunset|files|templates|vars|tasks|handlers|defaults|group_vars|host_vars|roles)/' \
-  | while read -r f; do grep -qE '^\s*-?\s*hosts:' "$f" && echo "${f#ansible/playbooks/}"; done | sort)
+  | while read -r f; do grep -qE '^\s*-?\s*(hosts|(ansible\.builtin\.)?import_playbook):' "$f" && echo "${f#ansible/playbooks/}"; done | sort)
 mapfile -t rows < <(grep -oE '^\| \[`[^`]+`\]' "$idx" | sed 's/^| \[`//; s/`\]$//' | sort)
 bad=0
 while IFS= read -r p; do [[ -n $p ]] && { echo "no row in $idx: ansible/playbooks/$p"; bad=1; }; done < <(comm -23 <(printf '%s\n' "${books[@]}") <(printf '%s\n' "${rows[@]}"))

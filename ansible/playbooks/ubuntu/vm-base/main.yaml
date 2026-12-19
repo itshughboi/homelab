@@ -17,10 +17,10 @@
   # run_once below needs the linear strategy (the default), so it is set rather than left implied.
   strategy: linear
   tasks:
-    - name: The run is limited to one VM in tofu_vms (the imported playbooks also target other hosts)  # noqa: run-once[task]
+    - name: The run is limited to one VM in tofu_vms, or ns2 (the imported playbooks also target other hosts)  # noqa: run-once[task]
       ansible.builtin.assert:
-        that: (ansible_limit | default('')) in groups['tofu_vms']
-        fail_msg: "add -l <one of {{ groups['tofu_vms'] | join(', ') }}>: the imported playbooks would otherwise run on every host they target"
+        that: (ansible_limit | default('')) in (groups['tofu_vms'] + groups['dns_secondary'])
+        fail_msg: "add -l <one of {{ (groups['tofu_vms'] + groups['dns_secondary']) | join(', ') }}>: the imported playbooks would otherwise run on every host they target"
       run_once: true
 
 - name: SSH baseline
@@ -88,8 +88,10 @@
 - name: No firmware update checks
   ansible.builtin.import_playbook: ../vm-fwupd-off/main.yaml
 
+# Also the Le Potato (ns2, group dns_secondary): the same base on arm64. Not the first-boot reboot
+# above, which is about Proxmox's cloud-init.
 - name: Docker Engine and node exporter
-  hosts: tofu_vms
+  hosts: tofu_vms:dns_secondary
   gather_facts: true
   become: true
   tasks:
@@ -114,7 +116,7 @@
           URIs: https://download.docker.com/linux/ubuntu
           Suites: {{ ansible_facts['distribution_release'] }}
           Components: stable
-          Architectures: amd64
+          Architectures: {{ 'arm64' if ansible_facts['architecture'] == 'aarch64' else 'amd64' }}
           Signed-By: /etc/apt/keyrings/docker.asc
       when: vm_base_docker | default(true) | bool
 

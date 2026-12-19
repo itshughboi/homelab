@@ -1,0 +1,9 @@
+# Objects the Trivy Operator chart reads but doesn't make: the server token (SOPS, decrypted by
+# Argo CD's ksops) and the server's extra env. Third source of argocd/apps/trivy-operator.yaml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: trivy-system
+resources:
+  - trivy-env.yaml
+generators:
+  - ksops.yaml

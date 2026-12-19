@@ -12,6 +12,12 @@ metadata:
     lbipam.cilium.io/ips: "10.10.30.74"
 spec:
   type: LoadBalancer
+  # Only the monitor VM may use this address: its Prometheus sends alerts to 9093 and its Alertmanager
+  # gossips on 9094. Nothing else outside the cluster needs it (people use the central Alertmanager,
+  # behind the Pocket ID login), and without a login of its own anything on the LAN could set silences
+  # here. Cilium enforces this in eBPF for the LoadBalancer IP only; pods in the cluster reach the
+  # Alertmanager through its own ClusterIP Service, which this does not touch.
+  loadBalancerSourceRanges: [10.10.10.12/32]
   selector:
     app.kubernetes.io/name: alertmanager
     alertmanager: kube-prometheus-stack-alertmanager

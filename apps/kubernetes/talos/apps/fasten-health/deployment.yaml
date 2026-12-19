@@ -35,6 +35,12 @@ spec:
               mountPath: /opt/fasten/db
             - name: cache
               mountPath: /opt/fasten/cache
+            # The same config.yaml Docker ran with (database settings, the key that signs logins):
+            # Secret fasten-health-config, made by secret.sh from-docker-file.
+            - name: config
+              mountPath: /opt/fasten/config/config.yaml
+              subPath: config.yaml
+              readOnly: true
           readinessProbe:
             httpGet:
               path: /
@@ -61,3 +67,6 @@ spec:
         - name: cache
           persistentVolumeClaim:
             claimName: fasten-health-cache
+        - name: config
+          secret:
+            secretName: fasten-health-config

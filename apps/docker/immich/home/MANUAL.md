@@ -1,3 +1,7 @@
+---
+tags: [area/docker, type/manual]
+---
+
 # Immich — Home by hand
 
 Last checked against the automation: 2026-12-08. How it deploys and where its secrets live: [README.md](README.md). These are the one-time steps in the app itself, for a fresh install.

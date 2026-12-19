@@ -1,6 +1,11 @@
+---
+tags: [area/ansible, type/readme]
+reviewed: 2026-12-18
+---
+
 # Network Tests
 
-Ansible playbooks for network performance testing, troubleshooting, and auditing. They all use the shared inventory `ansible/inventories/hosts.ini` (the per-playbook `inventory.yaml` files were removed); run them by hand from the Mac, from the repo root. None of them has a Semaphore template or a schedule.
+Ansible playbooks for network performance testing, troubleshooting, and auditing. They all use the shared inventory `ansible/inventories/hosts.ini` (the per-playbook `inventory.yaml` files were removed); each is also a Semaphore template named `net-<playbook>` (`net-bandwidth`, `net-latency-jitter`, ...). None runs on a schedule. A retired one, `dns-latency` (its query files were empty), is in `ansible/playbooks/_sunset/dns-latency/`.
 
 All playbooks follow the same pattern:
 1. Run tests on remote hosts
@@ -10,12 +15,6 @@ All playbooks follow the same pattern:
 ---
 
 ## Playbooks
-
-### `dns-latency/` (retired)
-
-Retired: its query files were empty, so `dnsperf` had nothing to send. It is in `ansible/playbooks/_sunset/dns-latency/`.
-
----
 
 ### `bandwidth/`
 **Tools:** `iperf3`

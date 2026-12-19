@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # Ansible
 
 Host configuration for every Linux host. A playbook moves a host towards the state in git; Semaphore on Athena runs them (it holds the SSH key and the SOPS key). Playbooks never apply on merge.

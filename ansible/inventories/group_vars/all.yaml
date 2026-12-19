@@ -7,8 +7,20 @@
 ntfy_url: "https://ntfy.hughboi.cc/homelab"
 # ntfy server for per-app topics (backup-report posts to <base>/<app>)
 ntfy_base_url: "https://ntfy.hughboi.cc"
+# The ntfy token of sender "ansible" (apps/docker/ntfy/senders.tsv): every playbook's ntfy post
+# sends it, and backup-report gets it on the hosts. Read from SOPS on the controller (Athena or the
+# Mac) when a task uses it; ntfy refuses a post without a token once it is deny-all.
+ntfy_senders_file: "{{ inventory_dir | dirname }}/ntfy-senders.sops.yaml"
+ntfy_token: "{{ lookup('ansible.builtin.pipe', 'sops -d --extract ' ~ ('[\"senders\"][\"ansible\"][\"token\"]' | quote) ~ ' ' ~ (ntfy_senders_file | quote)) }}"
 # The backup-report helper every backup job installs (ansible/files/backup-report)
 backup_report_src: "{{ inventory_dir | dirname }}/files/backup-report"
+# Its settings file on each host (/etc/backup-report.conf), written by every playbook that
+# installs a job. Readable by root and this group only: it holds the ntfy token.
+backup_report_group: hughboi
+backup_report_conf: |
+  # Managed by Ansible (group_vars/all.yaml backup_report_conf; ubuntu/backup-report and the backup playbooks)
+  NTFY_BASE={{ ntfy_base_url }}
+  NTFY_TOKEN={{ ntfy_token }}
 
 # Where people and scripts reach things
 homelab_domain: hughboi.cc

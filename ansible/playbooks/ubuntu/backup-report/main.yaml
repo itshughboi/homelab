@@ -25,7 +25,7 @@
     - name: ntfy server (each backup posts to its own app's topic, e.g. /vaultwarden)
       ansible.builtin.copy:
         dest: /etc/backup-report.conf
-        mode: "0644"
-        content: |
-          # Managed by Ansible (ubuntu/backup-report, vaultwarden/backup.yaml)
-          NTFY_BASE={{ ntfy_base_url }}
+        owner: root
+        group: "{{ backup_report_group }}"
+        mode: "0640"   # the ntfy token: root and the jobs' user only
+        content: "{{ backup_report_conf }}"

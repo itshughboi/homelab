@@ -22,7 +22,7 @@
     {
       "id": 10, "type": "text", "title": "",
       "gridPos": { "h": 3, "w": 24, "x": 0, "y": 0 },
-      "options": { "mode": "markdown", "content": "**Intel Arc A380** shared by Jellyfin (transcode) and Immich ML/eros. `intel_gpu_top` reports GPU utilization **globally, not per-container** — but the engine tells you the workload: **Video / VideoEnhance = Jellyfin transcoding**, **Render/3D / Compute = Immich ML inference**. Blitter = memory copies." }
+      "options": { "mode": "markdown", "content": "**Intel Arc A380** shared by Jellyfin (transcode) and Immich ML/immich-2. `intel_gpu_top` reports GPU utilization **globally, not per-container** — but the engine tells you the workload: **Video / VideoEnhance = Jellyfin transcoding**, **Render/3D / Compute = Immich ML inference**. Blitter = memory copies." }
     },
     {
       "id": 1, "type": "stat", "title": "GPU up",

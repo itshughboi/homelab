@@ -1,0 +1,5 @@
+# Webhooks as code: the hooks this repo should have. Applied by scripts/gitea-webhooks.sh --apply.
+# Columns, separated by TABS: type, URL, events (comma-separated), branch filter, what it is for.
+# A hook is matched by its type; a different URL, events or branch filter is changed in place.
+# Gitea blocks private addresses unless they are allowed (apps/docker/gitea/compose.yaml, webhook ALLOWED_HOST_LIST).
+gogs	https://argo.hughboi.cc/api/webhook	push	main	Argo CD re-reads git on every push to main instead of polling every ~3 min (docs/9-talos/09-GitOps-ArgoCD.md)

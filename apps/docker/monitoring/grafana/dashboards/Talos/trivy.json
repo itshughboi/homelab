@@ -1,0 +1,601 @@
+{
+  "uid": "trivy-vulnerabilities",
+  "title": "Trivy vulnerabilities",
+  "tags": [
+    "talos",
+    "security"
+  ],
+  "description": "The Talos cluster's Trivy Operator (apps/kubernetes/talos/argocd/apps/trivy-operator.yaml): fixable vulnerabilities and secrets in every running image, misconfigured workloads and roles. Daily rescans, metrics remote-written by the cluster's Prometheus (cluster=\"talos\"). docs/9-talos/20-Vulnerability-Scanning.md. Added 2026-12-17.",
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "5m",
+  "schemaVersion": 39,
+  "version": 1,
+  "time": {
+    "from": "now-30d",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "links": [],
+  "annotations": {
+    "list": []
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "DS_PROM",
+        "label": "Prometheus",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {},
+        "hide": 0,
+        "refresh": 1,
+        "regex": "",
+        "includeAll": false,
+        "multi": false,
+        "options": []
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "row",
+      "title": "Now",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "collapsed": false,
+      "panels": [],
+      "id": 1,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROM}"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Critical, fixable",
+      "description": "Critical vulnerabilities that have a fixed version, summed over every running container. Each is fixed by a version bump (a Renovate PR). Unfixed ones are not reported (ignoreUnfixed).",
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 0,
+        "y": 1
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROM}"
+          },
+          "expr": "sum(trivy_image_vulnerabilities{cluster=\"talos\",severity=\"Critical\"}) or vector(0)",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background",
+        "graphMode": "none"
+      },
+      "id": 2,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROM}"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "High, fixable",
+      "description": "High vulnerabilities with a fixed version, every running container.",
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 6,
+        "y": 1
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROM}"
+          },
+          "expr": "sum(trivy_image_vulnerabilities{cluster=\"talos\",severity=\"High\"}) or vector(0)",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background",
+        "graphMode": "none"
+      },
+      "id": 3,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROM}"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Secrets in images",
+      "description": "Critical or high secrets (keys, tokens) found baked into an image. Should be 0.",
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 12,
+        "y": 1
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROM}"
+          },
+          "expr": "sum(trivy_image_exposedsecrets{cluster=\"talos\",severity=~\"Critical|High\"}) or vector(0)",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background",
+        "graphMode": "none"
+      },
+      "id": 4,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROM}"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Trivy pods up",
+      "description": "The operator and the Trivy server answering Prometheus. 0 = nothing is scanned.",
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 18,
+        "y": 1
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROM}"
+          },
+          "expr": "sum(up{cluster=\"talos\",namespace=\"trivy-system\"}) or vector(0)",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background",
+        "graphMode": "none"
+      },
+      "id": 5,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROM}"
+      }
+    },
+    {
+      "type": "table",
+      "title": "Images with fixable critical or high vulnerabilities",
+      "description": "One row per workload, container and severity. Fix: merge the Renovate PR for the image, or bump its tag in git; the row goes after the next daily rescan. kubectl get vulnerabilityreports -A -o wide; details: kubectl -n <ns> get vulnerabilityreport <name> -o yaml.",
+      "gridPos": {
+        "h": 12,
+        "w": 24,
+        "x": 0,
+        "y": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROM}"
+          },
+          "expr": "max by (namespace, resource_kind, resource_name, container_name, image_repository, image_tag, severity) (trivy_image_vulnerabilities{cluster=\"talos\",severity=~\"Critical|High\"}) > 0",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "namespace": 0,
+              "resource_kind": 1,
+              "resource_name": 2,
+              "container_name": 3,
+              "image_repository": 4,
+              "image_tag": 5,
+              "severity": 6,
+              "Value": 7
+            },
+            "renameByName": {
+              "Value": "findings"
+            }
+          }
+        }
+      ],
+      "options": {
+        "sortBy": [
+          {
+            "displayName": "findings",
+            "desc": true
+          }
+        ]
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "id": 6,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROM}"
+      }
+    },
+    {
+      "type": "table",
+      "title": "Secrets found in images",
+      "description": "A secret inside an image is readable by anyone who can pull it. kubectl get exposedsecretreports -A -o wide.",
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 18
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROM}"
+          },
+          "expr": "max by (namespace, resource_kind, resource_name, container_name, image_repository, image_tag, severity) (trivy_image_exposedsecrets{cluster=\"talos\"}) > 0",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "namespace": 0,
+              "resource_kind": 1,
+              "resource_name": 2,
+              "container_name": 3,
+              "image_repository": 4,
+              "image_tag": 5,
+              "severity": 6,
+              "Value": 7
+            },
+            "renameByName": {
+              "Value": "findings"
+            }
+          }
+        }
+      ],
+      "options": {
+        "sortBy": [
+          {
+            "displayName": "findings",
+            "desc": true
+          }
+        ]
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "id": 7,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROM}"
+      }
+    },
+    {
+      "type": "table",
+      "title": "Misconfigured workloads (critical, high)",
+      "description": "Trivy's configuration checks (root, privileges, capabilities, probes...). Kyverno's policies cover the lab's own rules; this is the wider list. kubectl get configauditreports -A -o wide.",
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 25
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROM}"
+          },
+          "expr": "max by (namespace, resource_kind, resource_name, severity) (trivy_resource_configaudits{cluster=\"talos\",severity=~\"Critical|High\"}) > 0",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "namespace": 0,
+              "resource_kind": 1,
+              "resource_name": 2,
+              "severity": 3,
+              "Value": 4
+            },
+            "renameByName": {
+              "Value": "findings"
+            }
+          }
+        }
+      ],
+      "options": {
+        "sortBy": [
+          {
+            "displayName": "findings",
+            "desc": true
+          }
+        ]
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "id": 8,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROM}"
+      }
+    },
+    {
+      "type": "table",
+      "title": "Roles that grant too much (critical, high)",
+      "description": "RBAC assessment of every Role and ClusterRole. kubectl get rbacassessmentreports -A -o wide; kubectl get clusterrbacassessmentreports -o wide.",
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 34
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROM}"
+          },
+          "expr": "max by (namespace, name, severity) (trivy_role_rbacassessments{cluster=\"talos\",severity=~\"Critical|High\"}) > 0 or max by (name, severity) (trivy_clusterrole_clusterrbacassessments{cluster=\"talos\",severity=~\"Critical|High\"}) > 0",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "namespace": 0,
+              "name": 1,
+              "severity": 2,
+              "Value": 3
+            },
+            "renameByName": {
+              "Value": "findings"
+            }
+          }
+        }
+      ],
+      "options": {
+        "sortBy": [
+          {
+            "displayName": "findings",
+            "desc": true
+          }
+        ]
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "id": 9,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROM}"
+      }
+    },
+    {
+      "type": "row",
+      "title": "Over time",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 43
+      },
+      "collapsed": false,
+      "panels": [],
+      "id": 10,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROM}"
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Fixable vulnerabilities by severity",
+      "description": "Sum over every running container. Drops after Renovate merges land and the next rescan runs.",
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 44
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROM}"
+          },
+          "expr": "sum by (severity) (trivy_image_vulnerabilities{cluster=\"talos\"})",
+          "legendFormat": "{{severity}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 11,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROM}"
+      }
+    }
+  ]
+}

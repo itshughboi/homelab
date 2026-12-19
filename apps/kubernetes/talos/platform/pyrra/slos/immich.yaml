@@ -1,0 +1,15 @@
+# Immich (home) answers at immich.hughboi.cc in 99 % of the checks over four weeks (about 6 h 40 min allowed).
+apiVersion: pyrra.dev/v1alpha1
+kind: ServiceLevelObjective
+metadata:
+  name: immich
+  namespace: pyrra
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  target: "99"
+  window: 4w
+  description: Immich (home) answers over HTTPS.
+  indicator:
+    bool_gauge:
+      metric: probe_success{job="slo", service="immich"}

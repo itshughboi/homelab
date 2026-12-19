@@ -1,17 +1,13 @@
+---
+tags: [area/talos, type/readme]
+reviewed: 2026-12-18
+---
+
 # 9 · Talos Kubernetes
 
-> **Route: Talos**, live on the mini PCs since 2026-10-25: 6 VMs on pve-srv-2/3/4 (three hosts since 2026-11-07), VLAN 30 (VIP
-> `10.10.30.50`, control planes `.51-.53`, workers `.61-.63`, LoadBalancer pool `.70-.79`), built with
-> **OpenTofu** ([opentofu/talos](../../opentofu/talos/README.md)), then `talos/lab/scripts/bootstrap.sh`
-> (Cilium) and `apps/kubernetes/talos/deploy.sh` (Argo CD). Check everything with
-> `talos/lab/scripts/verify.sh`; measure the network with `talos/lab/scripts/net-audit.sh`; size
-> memory requests/limits from real use with `talos/lab/scripts/memory-report.sh 7d` (after a week of
-> normal use: request ≈ typical, limit ≈ 2 × peak).
+> **Route: Talos**, live on the mini PCs since 2026-10-25: 6 VMs on pve-srv-2/3/4 (three hosts since 2026-11-07), VLAN 30 (VIP `10.10.30.50`, control planes `.51-.53`, workers `.61-.63`, LoadBalancer pool `.70-.79`), built with **OpenTofu** ([opentofu/talos](../../opentofu/talos/README.md)), then `talos/lab/scripts/bootstrap.sh` (Cilium) and `apps/kubernetes/talos/deploy.sh` (Argo CD). Check everything with `talos/lab/scripts/verify.sh`; measure the network with `talos/lab/scripts/net-audit.sh`; size memory requests/limits from real use with `talos/lab/scripts/memory-report.sh 7d` (after a week of normal use: request ≈ typical, limit ≈ 2 × peak).
 >
-> **Chapters 2 to 4 describe the build from code** (OpenTofu, then the two scripts, then Argo CD). The first lab's build by hand is retired (see [The manual build (retired)](#the-manual-build-retired) below). The old
-> lab's config is in `talos/_sunset/lab-pve-srv-1/`. The other route is [Docker](../6-docker/index.md) (k3s was
-> never built: [retired](../_sunset/7-k3s/index.md)); which to use for what:
-> [Deployment routes](../Deployment-Routes.md).
+> **Chapters 2 to 4 describe the build from code** (OpenTofu, then the two scripts, then Argo CD). The first lab's build by hand is retired (see [The manual build (retired)](#the-manual-build-retired) below). The old lab's config is in `talos/_sunset/lab-pve-srv-1/`. The other route is [Docker](../6-docker/index.md) (k3s was never built: [retired](../_sunset/7-k3s/index.md)); which to use for what: [Deployment routes](../Deployment-Routes.md).
 
 This section is the runbook for the Talos Kubernetes cluster: how it is built from code, why each piece is there, how to run it day to day, and how to rebuild it from nothing. It is written for someone who has never built a Kubernetes cluster. Every step is a command you type (or a screen you click through), followed by how to check it worked.
 
@@ -50,7 +46,7 @@ This section is the runbook for the Talos Kubernetes cluster: how it is built fr
 | Ingress, TLS, DNS | Traefik, cert-manager (Let's Encrypt via Cloudflare), ExternalDNS → BIND9 | [7](07-Certificates-DNS-Ingress.md) |
 | Secrets | SOPS + age in git, decrypted in-cluster by KSOPS | [8](08-Secrets-SOPS.md) |
 | GitOps | Argo CD: git is the source of truth for everything above | [9](09-GitOps-ArgoCD.md) |
-| Observability | Prometheus, Grafana, Loki, Alloy in-cluster; alerts and metrics go to the **central** Prometheus + Alertmanager on dock-prod (ntfy + Discord) | [10](10-Observability.md) |
+| Observability | A small Prometheus and Alloy in-cluster; metrics, logs and alerts go to the **central** stack on the monitor VM (Prometheus, Loki, Grafana, Alertmanager → ntfy + Discord); the cluster's Grafana and Loki are retired | [10](10-Observability.md) |
 | Applications | 16 app folders, one per app | [11](11-Apps.md) |
 
 ## How to use this runbook
@@ -58,8 +54,7 @@ This section is the runbook for the Talos Kubernetes cluster: how it is built fr
 - **First build:** [1 · Concepts](01-Concepts.md), then [2 · Build from code](02-Build-From-Code.md) and [3 · Bootstrap GitOps](03-Bootstrap-GitOps.md). Chapters 5 to 11 explain what Argo CD installs; read them to understand it, not to type it. Destroy to all green took about 35 minutes on 2026-11-07 ([13.2](13-Rebuild-DR.md#the-whole-cluster-is-gone-the-host-is-fine)).
 - **Changing it:** [4 · Changing the cluster](04-Changing-The-Cluster.md) (patches, nodes, versions: where each change lives and how it is applied).
 - **Running it:** [12 · Operations](12-Operations.md) (upgrades, maintenance, capacity).
-- **Something broke:** [14 · Troubleshooting](14-Troubleshooting.md), every problem hit so far
-  with its cause and fix.
+- **Something broke:** [14 · Troubleshooting](14-Troubleshooting.md), every problem hit so far with its cause and fix.
 - **Lost it all:** [13 · Disaster recovery](13-Rebuild-DR.md), the fastest path back, in order.
 
 | # | Chapter | You learn |
@@ -80,6 +75,11 @@ This section is the runbook for the Talos Kubernetes cluster: how it is built fr
 | 14 | [Troubleshooting](14-Troubleshooting.md) | Symptom → cause → fix |
 | 15 | [Single sign-on](15-SSO.md) | Pocket ID logins for Argo CD, Grafana, and (via oauth2-proxy) the rest |
 | 16 | [Pod security](16-Pod-Security.md) | Every namespace enforces "restricted" unless it has a written reason not to |
+| 17 | [Homepage health score](17-Homepage-Health.md) | How the dashboard scores the lab: the six chips, their colours, Healthy / Degraded / Critical |
+| 18 | [Policy as code](18-Policy.md) | Kyverno: the cluster's rules in git, reported first, enforced once they pass |
+| 19 | [SLOs](19-SLOs.md) | Pyrra: how reliable Gitea, ntfy, Immich and DNS are, against a target, with an error budget |
+| 20 | [Vulnerability scanning](20-Vulnerability-Scanning.md) | Trivy Operator: fixable vulnerabilities and secrets in every running image, misconfigured workloads and roles, rescanned daily |
+| 21 | [Runtime security](21-Runtime-Security.md) | Tetragon: which shells and network tools start in the app containers, as events in Loki and an alert |
 
 ### The manual build (retired)
 
@@ -88,8 +88,7 @@ How the cluster was built by hand before OpenTofu (the first lab: 5 VMs on pve-s
 ## Conventions
 
 - Commands run **on your laptop** in the repo root unless the step says *on Proxmox*.
-- Before any `talosctl` or `kubectl` command: `source talos/lab/env.sh`. It points
-  `TALOSCONFIG` and `KUBECONFIG` at `talos/lab/rendered/` (never committed).
+- Before any `talosctl` or `kubectl` command: `source talos/lab/env.sh`. It points `TALOSCONFIG` and `KUBECONFIG` at the gitignored folder `rendered/` under `talos/lab/` (never committed).
 - `<angle brackets>` are values you substitute.
 - *Verify* blocks show what success looks like.
 

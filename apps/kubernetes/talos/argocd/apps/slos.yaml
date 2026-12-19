@@ -1,0 +1,24 @@
+# The SLOs and the probes they are measured with, plain YAML in platform/pyrra/slos
+# (docs/9-talos/19-SLOs.md).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: slos
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"   # after pyrra (wave 1), whose CRD the SLOs need
+spec:
+  project: talos
+  source:
+    repoURL: http://10.10.10.8:3000/hughboi/homelab.git
+    targetRevision: main
+    path: apps/kubernetes/talos/platform/pyrra/slos
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: pyrra
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [ServerSideApply=true]
+    retry:
+      limit: 5
+      backoff: {duration: 30s, factor: 2, maxDuration: 10m}

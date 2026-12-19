@@ -76,6 +76,7 @@
         url: "{{ ntfy_url }}"
         method: POST
         headers:
+          Authorization: "Bearer {{ ntfy_token }}"
           Title: "Disk usage — {{ report_lines | selectattr('pct', 'ge', warn_at_pct) | list | length }} over {{ warn_at_pct }}%"
           Priority: "{{ 'high' if (report_lines | selectattr('pct', 'ge', warn_at_pct) | list | length) > 0 else 'default' }}"
           Tags: "{{ 'warning' if (report_lines | selectattr('pct', 'ge', warn_at_pct) | list | length) > 0 else 'floppy_disk' }}"

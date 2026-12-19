@@ -36,6 +36,7 @@ jobs:
       docker: ${{ steps.c.outputs.docker }}
       trivy: ${{ steps.c.outputs.trivy }}
       docs: ${{ steps.c.outputs.docs }}
+      js: ${{ steps.c.outputs.js }}
       tailscale: ${{ steps.c.outputs.tailscale }}
       rules: ${{ steps.c.outputs.rules }}
       tailscale_apply: ${{ steps.c.outputs.tailscale_apply }}
@@ -70,6 +71,7 @@ jobs:
             echo "docker=$(has '^apps/docker/')"
             echo "trivy=$(has '^(apps|opentofu)/')"
             echo "docs=$(has '^docs/')"
+            echo "js=$(has '\.js$|^scripts/ci/js-check\.sh$')"
             echo "tailscale=$(has '^network/tailscale/|^scripts/tailscale-')"
             echo "rules=$(has '^apps/docker/monitoring/prometheus/|\.json$|^apps/kubernetes/talos/platform/monitoring/homelab-rules\.yaml$|^\.gitea/workflows/')"
             echo "tailscale_apply=$(has '^network/tailscale/(policy\.hujson|dns\.json)$|^network/dns/hughboi\.cc\.tsv$|^network/unifi/(networks|dhcp|wifi|clients)\.tsv$|^network/unifi/firewall\.yaml$|^proxmox/(backup-jobs|pbs-jobs)\.json$')"
@@ -183,6 +185,11 @@ jobs:
               kustomize build --enable-alpha-plugins --enable-exec --load-restrictor LoadRestrictionsNone "$d" \
                 | kubeconform -strict -ignore-missing-schemas -kubernetes-version 1.33.0 -summary -cache /tmp/kc-cache "${SCHEMAS[@]}" -
             fi
+            # The Kyverno policies are plain YAML with their own Argo CD app, outside the platform build
+            if [ "$d" = apps/kubernetes/talos/platform ]; then
+              echo "== $d/kyverno/policies"
+              kubeconform -strict -ignore-missing-schemas -summary -cache /tmp/kc-cache "${SCHEMAS[@]}" "$d/kyverno/policies"
+            fi
           done
 
   opentofu:
@@ -219,20 +226,21 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ansible == 'true'
     runs-on: ubuntu-latest
+    # ansible-lint and the collections come in the image (.gitea/images/ansible, built by the
+    # Semaphore template ci-image), so a run downloads nothing from PyPI or Galaxy. The runner checks
+    # for a newer :latest before each job (force_pull, apps/docker/gitea-runner/config.yaml).
+    container:
+      image: gitea.hughboi.cc/hughboi/ci-ansible:latest
+    # In a job container the steps run with sh unless told otherwise; they use bash (<<<, [[ ]]).
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - name: Every playbook is in the index (ansible/playbooks/README.md)
         run: bash scripts/ci/playbooks-index.sh
-      - name: Install ansible-lint + required collections
-        run: |
-          # --ignore-installed: the job image ships Debian's python3-cryptography, which pip can't
-          # uninstall ("no RECORD file"), and ansible-lint needs a newer one. Installs pip's copy
-          # next to it instead of trying to replace it. (Broke 2026-11-24 when a fresh job image was pulled.)
-          pip install --break-system-packages --ignore-installed ansible-lint==26.10.1   # PEP 668, see YAML Lint
-          export PATH="$HOME/.local/bin:$PATH"; echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          # Retried: one cold-cache DNS lookup of Galaxy's S3 download host is enough to fail it.
-          for i in 1 2 3; do ansible-galaxy collection install -r ansible/requirements.yaml && break
-            [ "$i" = 3 ] && exit 1; sleep 10; done
+      - name: Tool versions (from the image)
+        run: ansible-lint --version && ansible-galaxy collection list
       - name: Syntax-check the changed playbooks against the real inventory
         # ansible-lint only reads files; this proves each playbook, its roles, its variables and
         # the group names it targets all resolve with inventories/hosts.ini. Only the playbooks
@@ -280,6 +288,18 @@ jobs:
         run: find talos apps/kubernetes/talos scripts -name '*.sh' -print0 | xargs -0 shellcheck -S warning
       - name: Every script under scripts/ is in the index (scripts/README.md)
         run: bash scripts/ci/scripts-index.sh
+
+  js-check:
+    name: JavaScript (parses, no undefined names)
+    needs: changes
+    if: needs.changes.outputs.js == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Homepage's custom.js and any other browser script we serve: a name used but never defined
+      # blanks the page at runtime (2026-12-17). The runner's image has node (actions/checkout needs it).
+      - name: ESLint (no-undef only)
+        run: bash scripts/ci/js-check.sh
 
   compose-check:
     name: Docker Compose config
@@ -351,6 +371,42 @@ jobs:
             --severity HIGH,CRITICAL \
             --format table \
             apps/kubernetes/
+
+  kyverno-check:
+    name: Kyverno policies (informational)
+    needs: changes
+    if: needs.changes.outputs.kubernetes == 'true'
+    runs-on: ubuntu-latest
+    # The CI image carries the Kyverno CLI (.gitea/images/ansible/Dockerfile)
+    container:
+      image: gitea.hughboi.cc/hughboi/ci-ansible:latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the changed Talos folders against the cluster's policies
+        # Renders each changed folder as Argo CD would (secrets stubbed, like kubeconform) and runs
+        # the policies of apps/kubernetes/talos/platform/kyverno/policies over it. Audit phase: the
+        # result is shown and never fails the PR. When a policy moves to Deny, drop the "|| true"
+        # (docs/9-talos/18-Policy.md).
+        run: |
+          command -v kyverno >/dev/null || { echo "::notice::this CI image has no Kyverno CLI yet (the ci-image build after the merge adds it)"; exit 0; }
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/kustomize.tar.gz \
+            https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.8.3/kustomize_v5.8.3_linux_amd64.tar.gz
+          tar -xzf /tmp/kustomize.tar.gz -C /usr/local/bin kustomize
+          printf '#!/bin/sh\ncat >/dev/null\nprintf "apiVersion: config.kubernetes.io/v1\\nkind: ResourceList\\nitems: []\\n"\n' > /usr/local/bin/ksops
+          chmod +x /usr/local/bin/ksops
+          T="${{ needs.changes.outputs.k8s_targets }}"
+          [ "$T" = "ALL" ] && T="$(ls -d apps/kubernetes/talos/apps/*) apps/kubernetes/talos/platform"
+          mkdir -p /tmp/rendered
+          for d in $T; do
+            [ "$d" = apps/kubernetes/talos/argocd ] && continue   # Applications only, no workloads
+            kustomize build --enable-alpha-plugins --enable-exec --load-restrictor LoadRestrictionsNone "$d" > "/tmp/rendered/${d//\//_}.yaml"
+          done
+          ls /tmp/rendered/*.yaml >/dev/null 2>&1 || { echo "No app or platform folder changed."; exit 0; }
+          kyverno version
+          kyverno apply apps/kubernetes/talos/platform/kyverno/policies --resource /tmp/rendered --audit-warn || true
 
   sops-coverage:
     name: SOPS Secret Coverage
@@ -482,6 +538,12 @@ jobs:
           sed -n '/^spec:/,$p' "$f" | sed '1d; s/^  //' > /tmp/cluster-rules.yml
           grep -q '^groups:' /tmp/cluster-rules.yml || { echo "::error file=$f::no 'groups:' under 'spec:'"; exit 1; }
           promtool check rules /tmp/cluster-rules.yml
+      - name: Every alert has its runbook (runbook_url set, docs/runbooks/alerts.md current)
+        # scripts/alerts-doc.py builds docs/runbooks/alerts.md from the rules; each alert's runbook_url points
+        # at its section there, and the ntfy messages carry the link.
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || pip install --break-system-packages pyyaml==6.0.3
+          python3 scripts/alerts-doc.py --check
       - name: Workflow files (actionlint)
         # Catches a typo in a workflow before it shows up as "the workflow did not start".
         # actionlint is written for GitHub; its first run on these Gitea workflows had no
@@ -526,11 +588,28 @@ jobs:
           fi
           bash scripts/ci/docs-check.sh "$BASE_SHA"
 
+  public-copy:
+    name: Public copy is clean (what the public mirror would publish)
+    # scripts/public-export.sh, as the public-mirror workflow runs it: a file with a private name, a
+    # secret-looking file name or a gitleaks finding fails here, before the merge, instead of
+    # refusing the next mirror run after it (a private name reached main that way on 2026-12-18).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install gitleaks
+        run: |
+          GITLEAKS_VERSION=8.21.0
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/gitleaks.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          tar -xzf /tmp/gitleaks.tar.gz -C /usr/local/bin gitleaks
+      - name: Export and check
+        run: bash scripts/public-export.sh "${RUNNER_TEMP:-/tmp}/public"
+
   ci-ok:
     name: All checks passed
     # The only required status on main (Settings -> Branches -> main -> status checks). Runs even
     # when something above failed (always()), so the required status is always reported.
-    needs: [changes, yaml-lint, kubeconform, opentofu, ansible-lint, shellcheck, compose-check, secret-scan, trivy-scan, sops-coverage, docs-build, tailscale, rules-and-data, docs-check]
+    needs: [changes, yaml-lint, kubeconform, opentofu, ansible-lint, shellcheck, js-check, compose-check, secret-scan, trivy-scan, kyverno-check, sops-coverage, docs-build, tailscale, rules-and-data, docs-check, public-copy]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -545,14 +624,17 @@ jobs:
           R_opentofu: ${{ needs['opentofu'].result }}
           R_ansible_lint: ${{ needs['ansible-lint'].result }}
           R_shellcheck: ${{ needs['shellcheck'].result }}
+          R_js_check: ${{ needs['js-check'].result }}
           R_compose_check: ${{ needs['compose-check'].result }}
           R_secret_scan: ${{ needs['secret-scan'].result }}
           R_trivy_scan: ${{ needs['trivy-scan'].result }}
+          R_kyverno_check: ${{ needs['kyverno-check'].result }}
           R_sops_coverage: ${{ needs['sops-coverage'].result }}
           R_docs_build: ${{ needs['docs-build'].result }}
           R_tailscale: ${{ needs['tailscale'].result }}
           R_rules_and_data: ${{ needs['rules-and-data'].result }}
           R_docs_check: ${{ needs['docs-check'].result }}
+          R_public_copy: ${{ needs['public-copy'].result }}
         run: |
           fail=0
           for v in $(compgen -e | grep '^R_' | sort); do
@@ -564,7 +646,7 @@ jobs:
             esac
           done
           n=$(compgen -e | grep -c '^R_' || true)
-          [ "$n" -eq 14 ] || { echo "::error::expected 14 job results, got $n (a job missing from env:?)"; fail=1; }
+          [ "$n" -eq 17 ] || { echo "::error::expected 17 job results, got $n (a job missing from env:?)"; fail=1; }
           [ "$fail" = 0 ] || { echo "::error::at least one job did not pass"; exit 1; }
           echo "all green (skipped jobs had nothing to check)"
 
@@ -586,6 +668,7 @@ jobs:
       - opentofu
       - ansible-lint
       - shellcheck
+      - js-check
       - compose-check
       - secret-scan
       - trivy-scan
@@ -596,9 +679,12 @@ jobs:
     if: failure()
     steps:
       - name: Ping ntfy
-        # Anonymous publish is allowed on this ntfy (topic: ci). No secret needed.
+        # Sender "ci" (apps/docker/ntfy/senders.tsv): its token, write-only to the topic ci. Given to
+        # curl on stdin, so it is never an argument.
+        env:
+          NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
         run: |
-          curl -sf \
+          printf 'Authorization: Bearer %s\n' "$NTFY_TOKEN" | curl -sf -H @- \
             -H "Title: CI failed: ${GITHUB_REPOSITORY} (${GITHUB_REF_NAME})" \
             -H "Priority: high" \
             -H "Tags: rotating_light" \

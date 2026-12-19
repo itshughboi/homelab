@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # latency-jitter
 
 Measures round-trip latency and jitter (inter-packet delay variation) from each host to a configurable list of targets. Useful for diagnosing flapping links, noisy uplinks, or QoS issues that cause variable delay without causing outright packet loss.

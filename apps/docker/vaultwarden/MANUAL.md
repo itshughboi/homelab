@@ -1,3 +1,7 @@
+---
+tags: [area/docker, type/manual]
+---
+
 # Vaultwarden by hand
 
 Last checked against the automation: 2026-12-08. Today the timer makes and tests the backups and a merge deploys ([README.md](README.md)); these are the steps without that.
@@ -155,6 +159,50 @@ Then tar up `db-backup.sqlite3` instead of the live `db.sqlite3`.
    chmod 600 ~/.config/age/keys.txt
    ```
 5. Use your public key with `-r age1xxxxxxx`, or extract it automatically with `age-keygen -y ~/.config/age/keys.txt`.
+
+## Move to the auth VM
+
+Roadmap Phase 4, after Pocket ID (`apps/docker/pocket-id/MANUAL.md#move-to-the-auth-vm`, the same pattern). Everything goes from dock-prod to the auth VM (`10.10.10.16`) through Athena, never through the Mac. Vaultwarden is down from step 2 until the route is live in step 7, a few minutes; the apps keep working offline from their own copy. The dock-prod copy is stopped, never deleted, so going back is starting it and reverting the route.
+
+**One command does all of it:** `apps/docker/vaultwarden/move-to-auth.sh`, on main, from the Mac. It runs the steps below in order, checks each, merges the PR of `auth-move-vaultwarden` at step 7 (after asking), and starts the dock-prod copy again if a step fails before the switch. The steps are here for reading and as the by-hand fallback.
+
+Before: `auth-vaultwarden-prep` is merged (this file, the compose for the auth VM, its firewall entry, the auth VM in PBS), the Semaphore templates `published-ports-firewall` and `proxmox-jobs` have run since, and `auth-move-vaultwarden` is pushed with its PR open, not merged.
+
+1. Run the `vaultwarden-backup` template in Semaphore: a fresh encrypted, test-restored archive on dock-prod.
+2. Stop the backups and Vaultwarden on dock-prod (your sudo password on dock-prod):
+
+```sh
+ssh -t athena 'ssh -t dock-prod "sudo systemctl disable --now vaultwarden-backup.timer && docker stop vaultwarden"'
+```
+
+3. Copy the data and the archives straight from dock-prod to the auth VM, owners kept:
+
+```sh
+ssh athena 'ssh dock-prod "docker run --rm -v /home/hughboi/data/vaultwarden:/d:ro alpine tar -C /d -cf - data backups" | ssh -i ~/.ssh/homelab-athena_id_ed25519 hughboi@10.10.10.16 "docker run --rm -i -v /home/hughboi/data/vaultwarden:/d alpine tar -C /d -xpf -"'
+```
+
+4. The age key the backups test-restore with, from dock-prod to the auth VM (never printed, owner only):
+
+```sh
+ssh athena 'ssh dock-prod "cat ~/.config/age/keys.txt" | ssh -i ~/.ssh/homelab-athena_id_ed25519 hughboi@10.10.10.16 "install -d -m 700 ~/.config/age && umask 077 && cat > ~/.config/age/keys.txt"'
+```
+
+5. Check it arrived: `db.sqlite3` and the `backups` folder, with the same owners as on dock-prod, and the key file `-rw-------`:
+
+```sh
+ssh athena 'ssh -i ~/.ssh/homelab-athena_id_ed25519 hughboi@10.10.10.16 "ls -la /home/hughboi/data/vaultwarden /home/hughboi/data/vaultwarden/data; ls -l ~/.config/age/keys.txt"'
+```
+
+6. In Semaphore, run `sops-deploy` with Limit `auth` and service `vaultwarden`.
+7. Merge `auth-move-vaultwarden` (the edge route, the backups on the auth VM, deploy on merge again). When the edge has pulled it, this answers 200:
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' https://vaultwarden.hughboi.cc/alive
+```
+
+8. Sign in on the web vault and in one app, then run the `vaultwarden-backup` template again: it now installs the timer on the auth VM and makes and test-restores an archive there.
+
+Going back: `docker start vaultwarden` on dock-prod, `sudo systemctl enable --now vaultwarden-backup.timer` there, and revert the merge of `auth-move-vaultwarden`.
 
 ## Restore
 

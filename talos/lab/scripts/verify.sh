@@ -33,7 +33,7 @@ done
 
 echo "== SSO (login hands off to Pocket ID)"
 sso() { curl -sk -m 10 -o /dev/null -w '%{redirect_url}' "$2" | grep -q 'pocket.hughboi.cc/authorize' && ok "$1" || bad "$1"; }
-sso "argocd"   "https://argocd.talos.hughboi.cc/auth/login?return_url=https%3A%2F%2Fargocd.talos.hughboi.cc%2F"
+sso "argo"     "https://argo.hughboi.cc/auth/login?return_url=https%3A%2F%2Fargo.hughboi.cc%2F"
 sso "grafana"  "https://grafana.talos.hughboi.cc/login/generic_oauth"
 for h in prometheus longhorn headlamp hubble; do sso "$h (oauth2-proxy)" "https://$h.talos.hughboi.cc/"; done
 
@@ -56,9 +56,9 @@ up=$("${SSH[@]}" hughboi@10.10.10.12 'docker exec prometheus wget -qO- "http://l
 [[ -n $up && ${up% *} == "${up#* }" ]] && ok "central uptime checks for Talos: ${up% *}/${up#* } up" || bad "central uptime checks for Talos: ${up:-no data}"
 
 echo "== Traefik sees real client IPs; Argo CD webhook only from Gitea"
-me=$(curl -sk -m 8 -H 'Host: argocd.talos.hughboi.cc' -X POST -o /dev/null -w '%{http_code}' https://argocd.talos.hughboi.cc/api/webhook)
+me=$(curl -sk -m 8 -H 'Host: argo.hughboi.cc' -X POST -o /dev/null -w '%{http_code}' https://argo.hughboi.cc/api/webhook)
 [[ $me == 403 ]] && ok "webhook refused from here (403)" || bad "webhook from here: $me (want 403)"
-ga=$("${SSH[@]}" hughboi@10.10.10.8 "curl -sk -m 8 -X POST -o /dev/null -w '%{http_code}' https://argocd.talos.hughboi.cc/api/webhook")
+ga=$("${SSH[@]}" hughboi@10.10.10.8 "curl -sk -m 8 -X POST -o /dev/null -w '%{http_code}' https://argo.hughboi.cc/api/webhook")
 [[ $ga != 403 && $ga != 000 ]] && ok "webhook reaches Argo CD from Gitea ($ga)" || bad "webhook from Gitea: $ga"
 
 echo; [[ $fail -eq 0 ]] && echo "ALL CHECKS PASSED" || echo "$fail CHECK(S) FAILED"

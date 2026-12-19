@@ -14,5 +14,6 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#talosmetricsmissing
           summary: The Talos cluster stopped sending metrics
           description: 'No samples from the cluster for 15 minutes: its Prometheus, its network or the whole cluster is down. Check the "Talos platform" uptime checks and HostDown for the Talos nodes.'

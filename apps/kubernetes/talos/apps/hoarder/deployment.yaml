@@ -23,7 +23,7 @@ spec:
         - name: hoarder
           # NOTE: hoarder is abandoned upstream — migration to ghcr.io/karakeep-app/karakeep
           # (rename HOARDER_* env/secrets -> KARAKEEP_*) is tracked; pinned in the meantime
-          image: ghcr.io/hoarder-app/hoarder:0.32.0
+          image: ghcr.io/karakeep-app/karakeep:0.33.2   # Karakeep = Hoarder renamed upstream; the same version as Docker ran at the move
           ports:
             - containerPort: 3000
               name: http
@@ -36,9 +36,17 @@ spec:
               value: /data
             - name: NEXTAUTH_URL
               value: https://hoarder.hughboi.cc
+            # A Pocket ID sign-in lands in the existing account with the same email instead of being
+            # refused. Safe here: Pocket ID is the only provider and it is ours.
+            - name: OAUTH_ALLOW_DANGEROUS_EMAIL_ACCOUNT_LINKING
+              value: "true"
           envFrom:
             - secretRef:
                 name: hoarder-env
+            # The Pocket ID client (sso-clients.sh). Listed last: its two values win over the ones
+            # that came across from Docker, which named a client Pocket ID no longer has.
+            - secretRef:
+                name: hoarder-oidc
           volumeMounts:
             - name: data
               mountPath: /data

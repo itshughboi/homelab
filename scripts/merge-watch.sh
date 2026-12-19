@@ -37,7 +37,7 @@ flock -n 9 || exit 0   # a deploy from the last run is still going
 alert() {  # alert <title> <body> [click]
   local args=(-sf -m 15 -H "Title: $1" -H "Priority: high" -H "Tags: rotating_light")
   [[ -z ${3:-} ]] || args+=(-H "Click: $3")
-  curl "${args[@]}" -d "$2" "$NTFY" >/dev/null || echo "ntfy: could not post"
+  printf 'Authorization: Bearer %s\n' "${NTFY_TOKEN:-}" | curl -H @- "${args[@]}" -d "$2" "$NTFY" >/dev/null || echo "ntfy: could not post"
 }
 on_error() {  # this script's own failure, at most one ntfy an hour
   local s=$STATE/error-alerted
@@ -50,6 +50,9 @@ trap 'on_error $LINENO' ERR
 
 [[ -d $CLONE/.git ]] || git clone --quiet "$GITEA/$REPO.git" "$CLONE"
 cd "$CLONE"
+# ntfy token of sender "ci" (apps/docker/ntfy/senders.tsv), for its own alerts and notify-deploy.sh
+NTFY_TOKEN=$(sops -d --extract '["senders"]["ci"]["token"]' ansible/ntfy-senders.sops.yaml 2>/dev/null || true)
+export NTFY_TOKEN
 git fetch --quiet --prune origin main
 NEW=$(git rev-parse origin/main)
 rm -f "$STATE/error-alerted"   # Gitea and git work again

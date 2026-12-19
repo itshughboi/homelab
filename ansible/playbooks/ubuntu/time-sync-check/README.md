@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # time-sync-check
 
 Verifies NTP time synchronization status across all hosts and alerts on excessive drift.

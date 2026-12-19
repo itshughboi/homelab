@@ -1,19 +1,19 @@
+---
+tags: [area/storage, type/readme]
+reviewed: 2026-12-18
+---
+
 # Proxmox Backup Server (PBS)
 
-PBS runs as a **VM** (ID 106) on pve-srv-1 — *not* an LXC. It **owns its disks directly**:
-two 8 TB HDDs are passed through from the host and PBS builds a **local ZFS** datastore on them
-(PBS prefers to own its storage rather than back onto NFS). Backups are meant to go **off-site to
-the Synology**: that part is **not working** (see § 7). There is no TrueNAS NFS datastore.
+PBS runs as a VM (106) on pve-srv-1, not an LXC. It owns its disks: two 8 TB HDDs are passed through from the host and PBS keeps a local ZFS datastore, `zfs-backups`, on them. There is no off-site copy yet (§ 7) and the backups are encrypted on the Proxmox hosts before they reach PBS (one key per installation, below).
 
-- **Built by hand from the PBS installer ISO** (an appliance, like TrueNAS; not OpenTofu, not Ansible). As built, checked 2026-11-29: Debian 12, PBS 3.4, VM 106 on pve-srv-1.
+- **Built by hand from the PBS installer ISO** (§ 1-3). As built, checked 2026-11-29: Debian 12, PBS 3.4. Building it from code instead (OpenTofu VM, unattended install) is written in `opentofu/pbs` and not applied yet (#337).
+- **Configured from git** once it runs: notifications, the Proxmox storages and their tokens, the certificate, port 443, the login screen, Pocket ID login and the datastore jobs are playbooks and files (§ 4-11). By hand, if those can't run: [MANUAL.md](MANUAL.md).
 - **root is the only Linux account.** There is no `hughboi` user and no sudo. SSH takes root with a key only (the `ubuntu/ssh-baseline` playbook, `-l pbs`); the inventory logs in as root there.
 - Addresses: `10.10.10.6` (Management; the UI is https://pbs.hughboi.cc, on port 443 or 8007, see § 9) and `10.10.40.6` (Storage, MTU 9000, not used by a datastore yet).
 
 > [!NOTE] Why a VM with passed-through disks (not an LXC, not NFS)
-> PBS wants to own its datastore for integrity (its own checksums + chunk store). A VM with
-> raw-disk passthrough gives it that; an LXC or an NFS-backed datastore does not. Offsite
-> resilience comes from replicating finished backups to the Synology, not from where the
-> primary datastore lives.
+> PBS wants to own its datastore for integrity (its own checksums + chunk store). A VM with raw-disk passthrough gives it that; an LXC or an NFS-backed datastore does not. Offsite resilience comes from replicating finished backups to the Synology, not from where the primary datastore lives.
 
 ---
 
@@ -73,7 +73,7 @@ Set from git by the last play of `ansible/playbooks/proxmox/notifications/` (`fi
 
 ## 5. Add PBS to Proxmox VE
 
-The `proxmox/pbs-storage` playbook (template `proxmox-pbs-storage`) does this on both Proxmox installations (`--check` only shows what it would do; a new token is made only where one is needed, or with `-e rotate=true`, which the scheduled jobs do every quarter). Each installation logs in to PBS with a token of its own that can write new backups and read back its own, and nothing else (role DatastoreBackup):
+The `ansible/playbooks/proxmox/pbs-storage` playbook (template `proxmox-pbs-storage`) does this on both Proxmox installations (`--check` only shows what it would do; a new token is made only where one is needed, or with `-e rotate=true`, which the scheduled jobs do every quarter). Each installation logs in to PBS with a token of its own that can write new backups and read back its own, and nothing else (role DatastoreBackup):
 
 | Installation | PBS token | Writes to |
 | --- | --- | --- |
@@ -95,20 +95,13 @@ Datastore:   zfs-backups        (namespace talos on the mini-PC cluster)
 > Proxmox VE checks PBS's Let's Encrypt certificate like a browser does (§ 9); a pinned fingerprint would break the backups at every renewal. Every Proxmox host has `10.10.10.6 pbs.hughboi.cc` in `/etc/hosts` (`ansible/playbooks/backup/pbs-certificate/`), so backups do not depend on DNS. The hypervisor hosts only have a VLAN 10 address, so backup data flows over VLAN 10 at MTU 1500.
 
 > [!IMPORTANT] Tokens + encryption
-> Neither token can delete or prune, so a Proxmox host that is taken over cannot wipe its backups; how long backups are kept is PBS's own job (§ 6). A token's secret lives only in `/etc/pve/priv/storage/pbs.pw` on the Proxmox side; running `--apply` again makes a new one. The old `synology-pbs` storage on pve-srv-1 is not touched by the script. Backups are **not encrypted** yet.
+> Neither token can delete or prune, so a Proxmox host that is taken over cannot wipe its backups; how long backups are kept is PBS's own job (§ 6). A token's secret lives only in `/etc/pve/priv/storage/pbs.pw` on the Proxmox side; running `--apply` again makes a new one. The old `synology-pbs` storage on pve-srv-1 is not touched by the script. Every backup is **encrypted on the Proxmox host** (`--crypt-mode encrypt`): the key is the installation's own from `ansible/playbooks/backup/host-backups/pbs-keys.sops.yaml`, set by the play "Backups to PBS are encrypted on the host" in `ansible/playbooks/proxmox/pbs-storage/main.yaml` (file `/etc/pve/priv/storage/pbs.enc`, fingerprint in `storage.cfg`, so a missing key fails the backup). PBS and anything it syncs to only hold ciphertext. A restore needs the key: a rebuilt host gets it back from that playbook. The owner's own copies (Vaultwarden and paper) come from `scripts/key-copies.sh`, checked with its `--check`; they were made before the encryption was turned on. Backups from before 2026-12-18 stay unencrypted until the prune jobs remove them.
 
 ## 6. Backup schedule + jobs
 
-`Datacenter → Backup → Add`, **snapshot** mode (no downtime), notification mode *notification
-system* (results go to ntfy, errors also to Discord: [Notifications.md](../../Notifications.md)).
-The jobs are in git, `proxmox/backup-jobs.json`, compared and applied with `scripts/pve-backup-jobs.sh`. Current jobs: Athena + dock-prod daily 04:30 and the Tailscale gateway weekly (Sunday 05:30) on pve-srv-1; the six Talos VMs daily 05:30 on the mini-PC cluster, into the namespace `talos`. The
-full list is in [Backup-Recovery.md](../../Backup-Recovery.md).
+The backup jobs are Proxmox VE's (snapshot mode, no downtime; results to ntfy, errors also to Discord: [Notifications.md](../../Notifications.md)). They are in git, `proxmox/backup-jobs.json`, applied on merge through Semaphore (or `scripts/pve-backup-jobs.sh --apply`). Which VM is in which job is in that file and in [Backup-Recovery.md](../../Backup-Recovery.md); in short, every VM on pve-srv-1 except TrueNAS and PBS daily at 04:30 (the Tailscale gateway weekly), the six Talos VMs daily at 05:30 into the namespace `talos`.
 
-> **Retention is configured on PBS only — not in Proxmox VE.** Set it once on the datastore.
-
-Datastore jobs (on PBS):
-
-The jobs of `zfs-backups` are in git, `proxmox/pbs-jobs.json`, applied with `scripts/pbs-jobs.sh`:
+How long backups are kept is set on PBS only, not in Proxmox VE. The datastore's jobs are in git, `proxmox/pbs-jobs.json`, applied with `scripts/pbs-jobs.sh`:
 
 | Job | Schedule |
 | --- | --- |
@@ -116,29 +109,17 @@ The jobs of `zfs-backups` are in git, `proxmox/pbs-jobs.json`, applied with `scr
 | Prune | daily 08:30: `keep-top` (7 daily, 8 weekly, 12 monthly, 1 yearly) and `keep-talos` for the namespace `talos` (7 daily, 4 weekly) |
 | GC | daily 09:00 |
 
-## 7. Offsite to Synology
+## 7. Off-site (none today)
 
-> [!WARNING] Not working: see the warning at the end of this section. Nothing reaches the Synology today.
+> [!WARNING] Nothing leaves the house. Every backup is on pve-srv-1 (PBS) or TrueNAS, which is a VM on the same host. The plan: the Synology at the parents' house (#496), with PBS backups encrypted on the hosts (done 2026-12-18, #342) and the keys in SOPS and on paper, outside the lab.
 
-Backups replicate offsite to the Synology, which stays on VLAN 10 (Management) — it's temporary
-and going offsite, so **don't move it to VLAN 40**.
+What the next one has to get right, from the first attempt:
 
-- Install the **Tailscale** package on the Synology (Package Center) *before* it leaves, and join
-  the tailnet. PBS then targets the Synology's **Tailscale IP** (`100.x.x.x`), so jobs keep
-  working regardless of where it physically lives.
-- Do the **initial full sync while the Synology is still onsite** — a first full over a remote
-  uplink is painfully slow.
+- The Synology joins the tailnet (its Tailscale package) **before** it leaves, and PBS reaches it by its Tailscale address, so the job doesn't care where it sits.
+- The first full copy is made while it is still in the house; a first full over a home uplink takes days.
+- PBS copies finished backups (a sync job to a second datastore), it doesn't write there directly; and the copy needs its own space limit, because the first one filled its share.
 
-Mount + datastore (on PBS):
-```sh
-mkdir /mnt/synology
-# /etc/fstab — Synology NFS export
-<synology-tailscale-ip>:/volume1/PBS-Replica /mnt/synology nfs vers=3,nouser,atime,auto,retrans=2,rw,dev,exec 0 0
-```
-Then add a datastore with **Backing Path** `/mnt/synology` (sync/replicate finished backups here).
-
-> [!NOTE] Retired on 2026-12-11, not rebuilt yet
-> The first `synology` datastore (set up as above in 2025) filled the share and broke in October 2026. Its jobs, the datastore with its data, the mount on PBS and the `synology-pbs` storage on pve-srv-1 were removed on 2026-12-11. The steps above are the outline for the next one, built when the Synology moves off-site.
+The first Synology datastore (2025, an NFS mount over Tailscale) filled the share and broke in October 2026; its jobs, the datastore with its data, the mount on PBS and the `synology-pbs` storage on pve-srv-1 were removed on 2026-12-11.
 
 ## 8. Homepage widget
 
@@ -154,55 +135,17 @@ Widget config: https://gethomepage.dev/widgets/services/proxmoxbackupserver/
 
 ## 10. No "No valid subscription" popup
 
-The popup comes from one check in `proxmoxlib.js` (package `proxmox-widget-toolkit`). An apt hook
-patches it after every package install/upgrade, so updates don't bring it back. PBS web UI →
-**Administration → Shell** (as root), paste:
+The playbook `ansible/playbooks/proxmox/no-nag/` (template `proxmox-no-nag`) installs a small script and an apt hook on PBS and the Proxmox hosts: it patches the one check in `proxmoxlib.js` (package `proxmox-widget-toolkit`) and runs again after every package change, so updates don't bring the popup back. It fails loudly if Proxmox changes the code it patches. By hand: [MANUAL.md](MANUAL.md#no-subscription-popup).
 
-```sh
-cat > /etc/apt/apt.conf.d/no-nag-script <<'EOF'
-DPkg::Post-Invoke { "if [ -s /usr/share/javascript/proxmox-widget-toolkit/proxmoxlib.js ] && ! grep -q -F 'NoMoreNagging' /usr/share/javascript/proxmox-widget-toolkit/proxmoxlib.js; then echo 'Removing subscription notice from the UI...'; sed -i '/data\.status/{s/\!//;s/active/NoMoreNagging/}' /usr/share/javascript/proxmox-widget-toolkit/proxmoxlib.js; fi"; };
-EOF
-apt-get install --reinstall -y proxmox-widget-toolkit
-grep -c NoMoreNagging /usr/share/javascript/proxmox-widget-toolkit/proxmoxlib.js   # expect 2
-systemctl restart proxmox-backup-proxy
-```
-
-Then reload the page with the cache bypassed (Cmd-Shift-R). It changes only the two
-"status is not active" checks (verified on toolkit 5.2.6). **To undo:**
-`rm /etc/apt/apt.conf.d/no-nag-script && apt-get install --reinstall -y proxmox-widget-toolkit`.
-The same lines work on a Proxmox VE host.
 
 ## 11. Login with Pocket ID (SSO)
 
-Same as Proxmox VE's `Pocket` realm. PBS sends you back to the address you opened, so register and
-use **https://pbs.hughboi.cc**.
+Same as Proxmox VE's `Pocket` realm. PBS sends you back to the address you opened, so register and use **https://pbs.hughboi.cc**.
 
-The playbook `ansible/playbooks/backup/pbs-sso/` does all of it (the run command is at the top of its `main.yaml`): the Pocket ID client "Proxmox Backup Server" for the group `admin`, the realm `Pocket` on PBS, and the user `Hughboi@Pocket` with the role Admin. The same by hand:
+The playbook `ansible/playbooks/backup/pbs-sso/` (template `pbs-sso`) does all of it: the Pocket ID client "Proxmox Backup Server" for the group `admin`, the realm `Pocket` on PBS (the login screen's default) and the user `Hughboi@Pocket` with the role Admin. The scheduled jobs run it with `rotate=true` every quarter for a new client secret. By hand: [MANUAL.md](MANUAL.md#pocket-id-login).
 
-1. Pocket ID admin → *OIDC Clients → Add*: name `Proxmox Backup Server`, callback URLs `https://pbs.hughboi.cc` and `https://pbs.hughboi.cc:8007`.
-   Keep the page with the client ID and secret open.
-2. PBS → *Administration → Shell*, paste (it asks for the ID, then the secret, hidden, so the secret
-   never lands in shell history):
-   ```sh
-   read -rp "Pocket ID client ID: " CID; read -rsp "Pocket ID client secret: " CSEC; echo
-   proxmox-backup-manager openid create Pocket --issuer-url https://pocket.hughboi.cc \
-     --client-id "$CID" --client-key "$CSEC" --username-claim username --autocreate true
-   unset CSEC
-   proxmox-backup-manager user create Hughboi@Pocket
-   proxmox-backup-manager acl update / Admin --auth-id Hughboi@Pocket
-   ```
-3. Log out, open https://pbs.hughboi.cc, realm **Pocket**, log in with your passkey.
+`root@pam` keeps working (pick realm *Linux PAM*) for when Pocket ID is down; it is the only password login on PBS. The userid must match what Proxmox VE got from the same claim (`Hughboi@Pocket`); if the first login creates a different name, give that one the ACL instead and delete the pre-created user.
 
-`root@pam` keeps working (pick realm *Linux PAM*) for when Pocket ID is down; it is the only password login on PBS. The userid must match
-what Proxmox VE got from the same claim (`Hughboi@Pocket`); if the first login creates a different
-name, give that one the ACL instead and delete the pre-created user.
+## 12. Restore drill (weekly)
 
----
-
-## Testing restores (monthly)
-
-> A backup you've never restored from is not a backup — it's a hope.
-
-1. Restore a non-critical VM to a new temporary VM ID from PBS.
-2. Confirm it boots and works.
-3. Delete the test VM.
+A backup that verifies but doesn't restore is found within a week: every Wednesday at 12:00, pve-srv-1 restores the newest backup of Athena to the scratch VM 9900, boots it with the network unplugged, waits for the guest agent and deletes it (`ansible/playbooks/backup/pbs-restore-drill/`). It reports as `restore-drill-pbs`: a failure is an urgent ntfy on `pbs`, no success in 8 days a critical alert. VM ID 9900 must stay free.

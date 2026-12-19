@@ -1,0 +1,23 @@
+# Kyverno chart values (argocd/apps/kyverno.yaml). Audit phase (docs/9-talos/18-Policy.md).
+features:
+  # Every webhook Kyverno registers says failurePolicy: Ignore. While the policies only audit, a
+  # Kyverno that is down or slow must never stop a deploy: the API server skips it. Turn this off
+  # only together with the first policy that blocks (validationActions: [Deny]).
+  forceFailurePolicyIgnore:
+    enabled: true
+
+# Metrics for the cluster's Prometheus (kube-prometheus-stack picks up every ServiceMonitor) and,
+# through its remote write, the central one. Kyverno sends nothing anywhere else: its OpenTelemetry
+# export is off by default and stays off.
+admissionController:
+  serviceMonitor:
+    enabled: true
+backgroundController:
+  serviceMonitor:
+    enabled: true
+cleanupController:
+  serviceMonitor:
+    enabled: true
+reportsController:
+  serviceMonitor:
+    enabled: true

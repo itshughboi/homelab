@@ -18,14 +18,6 @@
       memory: true
       showLabel: true
 
-# Longhorn: one tile per worker disk (w1 disk, w2 disk) and one for the whole pool, each with
-# free and total space
-- longhorn:
-    expanded: true
-    total: true
-    labels: true
-    nodes: true
-
 - datetime:
     text_size: sm
     format:

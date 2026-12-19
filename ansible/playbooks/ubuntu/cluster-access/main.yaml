@@ -1,0 +1,166 @@
+---
+# Athena as the way in to the Talos cluster (the bastion): the tools, the SSH path to dock-prod and
+# the two admin credentials, so cluster work runs on the lab's own network and not through a laptop.
+# Decided 2026-12-14 (docs/9-talos/13-Rebuild-DR.md, docs/5-security/Secrets-Inventory.md).
+#
+# What it sets up on Athena:
+#   - talosctl and kubectl, at the versions the cluster runs (read from talos/lab/env.sh and
+#     opentofu/talos/variables.tf: no second place to bump)
+#   - ksops and kustomize, taken from the image Argo CD itself uses (platform/argocd/values.yaml)
+#   - "ssh dock-prod" for the login user: a config entry and dock-prod's host key, read from
+#     dock-prod itself through Ansible's login, so the first connection is not a blind trust
+#   - the talosconfig and kubeconfig in ~/homelab/talos/lab/rendered (talos/lab/scripts/credentials.sh:
+#     from the OpenTofu state and the cluster, nothing copied from another machine). Written when
+#     missing; -e renew=true writes fresh ones.
+#
+# Afterwards, from anywhere:  ssh -t athena 'cd ~/homelab && source talos/lab/env.sh && <command>'
+#
+# Semaphore template "cluster-access", or from the Mac:
+#   (cd ansible && ansible-playbook playbooks/ubuntu/cluster-access/main.yaml -e ansible_ssh_private_key_file=~/.ssh/homelab-mac_id_ed25519)
+# Athena's checkout must be on a main that has talos/lab/scripts/credentials.sh (merge first).
+- name: The SSH key of dock-prod (for Athena's known_hosts)
+  hosts: docker_host
+  gather_facts: false
+  tasks:
+    - name: The host's own SSH key
+      ansible.builtin.slurp:
+        src: /etc/ssh/ssh_host_ed25519_key.pub
+      register: host_key
+
+- name: Cluster tools, SSH to dock-prod and the cluster credentials on Athena
+  hosts: athena
+  become: true
+  gather_facts: false
+  vars:
+    bastion_user: hughboi
+    repo: "/home/{{ bastion_user }}/homelab"
+    root: "{{ playbook_dir }}/../../../.."
+    renew: false
+    talos_version: >-
+      {{ lookup('ansible.builtin.file', root ~ '/talos/lab/env.sh') | regex_search('TALOS_VERSION="([^"]+)"', '\1') | first }}
+    kubernetes_version: >-
+      {{ lookup('ansible.builtin.file', root ~ '/opentofu/talos/variables.tf')
+         | regex_search('variable "kubernetes_version"[^}]*default *= *"([^"]+)"', '\1') | first }}
+    ksops_image: >-
+      {{ lookup('ansible.builtin.file', root ~ '/apps/kubernetes/talos/platform/argocd/values.yaml')
+         | regex_search('image: *(viaductoss/ksops:[^ \n]+)', '\1') | first }}
+    dock_prod_ip: "{{ hostvars[groups['docker_host'][0]].ansible_host }}"
+  tasks:
+    - name: The versions this run installs
+      ansible.builtin.debug:
+        msg: "talosctl {{ talos_version }}, kubectl v{{ kubernetes_version }}, {{ ksops_image }}"
+
+    # With a checksum, get_url leaves a file that already matches alone and replaces one that doesn't.
+    - name: Install talosctl, the cluster's Talos version
+      ansible.builtin.get_url:
+        url: "https://github.com/siderolabs/talos/releases/download/{{ talos_version }}/talosctl-linux-amd64"
+        checksum: "sha256:https://github.com/siderolabs/talos/releases/download/{{ talos_version }}/sha256sum.txt"
+        dest: /usr/local/bin/talosctl
+        mode: "0755"
+        force: true
+
+    - name: Install kubectl, the cluster's Kubernetes version
+      ansible.builtin.get_url:
+        url: "https://dl.k8s.io/release/v{{ kubernetes_version }}/bin/linux/amd64/kubectl"
+        checksum: "sha256:https://dl.k8s.io/release/v{{ kubernetes_version }}/bin/linux/amd64/kubectl.sha256"
+        dest: /usr/local/bin/kubectl
+        mode: "0755"
+        force: true
+
+    - name: Folder for ksops and kustomize
+      ansible.builtin.file:
+        path: /usr/local/lib/ksops-tools
+        state: directory
+        mode: "0755"
+
+    - name: Which ksops image the installed tools came from
+      ansible.builtin.command: cat /usr/local/lib/ksops-tools/.image
+      register: ksops_now
+      changed_when: false
+      failed_when: false
+
+    # The image holds only the two binaries; its own "install" command copies them out, the same
+    # call Argo CD's init container makes.
+    - name: Take ksops and kustomize out of Argo CD's ksops image
+      ansible.builtin.command: >-
+        docker run --rm --user 0 --entrypoint /usr/local/bin/ksops
+        -v /usr/local/lib/ksops-tools:/custom-tools {{ ksops_image }}
+        install --with-kustomize /custom-tools
+      when: ksops_now.stdout | trim != ksops_image
+      changed_when: true
+
+    - name: Record the ksops image
+      ansible.builtin.copy:
+        dest: /usr/local/lib/ksops-tools/.image
+        content: "{{ ksops_image }}\n"
+        mode: "0644"
+
+    - name: Put ksops and kustomize on PATH
+      ansible.builtin.file:
+        src: "/usr/local/lib/ksops-tools/{{ item }}"
+        dest: "/usr/local/bin/{{ item }}"
+        state: link
+      loop: [ksops, kustomize]
+
+    - name: Make ssh dock-prod work for the login user
+      ansible.builtin.blockinfile:
+        path: "/home/{{ bastion_user }}/.ssh/config"
+        create: true
+        owner: "{{ bastion_user }}"
+        group: "{{ bastion_user }}"
+        mode: "0600"
+        marker: "# {mark} dock-prod (ansible/playbooks/ubuntu/cluster-access)"
+        block: |
+          Host dock-prod
+            HostName {{ dock_prod_ip }}
+            User {{ bastion_user }}
+            IdentityFile ~/.ssh/homelab-athena_id_ed25519
+            IdentitiesOnly yes
+
+    - name: Add dock-prod's host key, from dock-prod itself
+      ansible.builtin.known_hosts:
+        path: "/home/{{ bastion_user }}/.ssh/known_hosts"
+        name: "{{ dock_prod_ip }}"
+        key: "{{ dock_prod_ip }} {{ (hostvars[groups['docker_host'][0]].host_key.content | b64decode).split(' ')[0:2] | join(' ') }}"
+      become: true
+      become_user: "{{ bastion_user }}"
+
+    - name: Check that ssh dock-prod works without a prompt
+      ansible.builtin.command: ssh -o BatchMode=yes -o ConnectTimeout=10 dock-prod true
+      become: true
+      become_user: "{{ bastion_user }}"
+      changed_when: false
+
+    - name: Are the cluster credentials there
+      ansible.builtin.stat:
+        path: "{{ repo }}/talos/lab/rendered/{{ item }}"
+      loop: [talosconfig, kubeconfig]
+      register: creds
+
+    - name: Cluster credentials (talos/lab/scripts/credentials.sh)
+      ansible.builtin.command: "{{ repo }}/talos/lab/scripts/credentials.sh"
+      args:
+        chdir: "{{ repo }}"
+      become: true
+      become_user: "{{ bastion_user }}"
+      when: renew | bool or creds.results | rejectattr('stat.exists') | list | length > 0
+      changed_when: true
+
+    - name: The cluster answers from Athena
+      ansible.builtin.shell: |
+        set -eo pipefail
+        . talos/lab/env.sh
+        kubectl get --raw /readyz
+        kubectl version -o json | jq -r '"kubectl \(.clientVersion.gitVersion), cluster \(.serverVersion.gitVersion)"'
+        talosctl -n "$(cp_ips | head -1)" version --short | tr '\n' ' '
+      args:
+        chdir: "{{ repo }}"
+        executable: /bin/bash
+      become: true
+      become_user: "{{ bastion_user }}"
+      register: answer
+      changed_when: false
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: "{{ answer.stdout_lines }}"

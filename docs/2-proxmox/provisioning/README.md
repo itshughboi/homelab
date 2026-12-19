@@ -62,9 +62,7 @@ with the `homelab-mac` key.
 
 ### Network, then repos and updates
 
-1. **Repos and updates:** switch the new node to the free no-subscription repo and upgrade
-   ([BUILD.md, Phase 3](../../BUILD.md#phase-3--mini-pcs-and-their-proxmox-cluster)). Once the
-   cluster exists, `ansible/playbooks/proxmox/cluster-update/` does rolling updates.
+1. **Repos and updates:** switch the new node to the free no-subscription repo and upgrade ([BUILD.md, Phase 3](../../BUILD.md#phase-3--mini-pcs-and-their-proxmox-cluster)). Once the cluster exists, `talos/lab/scripts/host-update.sh` does rolling updates.
 2. **Network:** `ansible/playbooks/proxmox/network-setup/` writes the node's VLAN-aware bridge
    (it never touches pve-srv-1, whose network is managed by hand). Per-node values (`pve_mgmt_nic`,
    `pve_mgmt_bridge`) are in `ansible/inventories/host_vars/pve-srv-N.yaml`. Layout:
@@ -121,8 +119,8 @@ Host setup and operational best practices live in one place:
 
 Ubuntu VMs on pve-srv-1 are cloned from template **9026** (`ubuntu-2604-cloud`, Ubuntu 26.04 cloud image). OpenTofu builds it: [`opentofu/vms/template.tf`](../../../opentofu/vms/template.tf). (Talos VMs don't use it: they boot a Talos ISO and are built by `opentofu/talos`, see [9-talos/02](../../9-talos/02-Build-From-Code.md).)
 
-- **The image** is Ubuntu's current 26.04 release build. Its checksum is read from Ubuntu's `SHA256SUMS` at plan time and is part of the file name, so when Ubuntu publishes a new build, the next `tofu plan` in `opentofu/vms` shows the image and the template being replaced. Applying that is the refresh; VMs already cloned are full copies and are not touched.
-- **To pin one build** instead of following the newest: set `ubuntu_image_base` to a `release-YYYYMMDD` folder.
+- **The image** is one dated build of Ubuntu 26.04's release image: `ubuntu_image_base` in `opentofu/vms/variables.tf` names its `release-YYYYMMDD` folder. Its checksum is read from that build's `SHA256SUMS` at plan time and is part of the file name. VMs already cloned are full copies and are not touched.
+- **To refresh the template:** set `ubuntu_image_base` to a newer folder from https://cloud-images.ubuntu.com/releases/26.04/, then `scripts/tofu.sh vms apply`: the plan shows the image and the template being replaced. It was pinned on 2026-12-14 so a new Ubuntu build no longer shows as drift.
 - **Upload path:** the image goes from the Mac to pve-srv-1 through the Proxmox API, as content type `import` on the storage `local`, so the OpenTofu token needs no host-wide rights. `scripts/pve-tofu-token.sh --apply vms` gives the token that right and turns the content type on.
 
 Until 2026-12-07 the template came from the `proxmox/vm-template-refresh` playbook (retired: `ansible/playbooks/_sunset/vm-template-refresh/`). The old 24.04 templates are gone (9999 earlier, 3333 deleted the same day).
@@ -169,7 +167,7 @@ Change a VM: edit its folder, `tofu plan` (read it: it must not replace a runnin
 | TrueNAS | 105 | 10/40 | 10.10.10.5 | 4 | 32 GB | 25 GB + 2× 4 TB SSD passed through | pve-srv-1 | by hand (moves to pve-nas) |
 | pbs | 106 | 10/40 | 10.10.10.6 | 2 | 6 GB | 25 GB + 2× 8 TB HDD passed through | pve-srv-1 | by hand (moves to pve-nas) |
 | athena | 108 | 10 | 10.10.10.8 | 2 | 6 GB | 50 GB | pve-srv-1 | by hand; `opentofu/vms` (imported) |
-| dock-prod | 110 | 10 | 10.10.10.10 | 8 | 24 GB | 600 GB | pve-srv-1 | by hand; `opentofu/vms` (imported) |
+| dock-prod | 110 | 10 | 10.10.10.10 | 8 | 12 GB | 600 GB | pve-srv-1 | by hand; `opentofu/vms` (imported) |
 | runner | 111 | 10 | 10.10.10.11 | 4 | 4 GB | 60 GB | pve-srv-1 | `opentofu/vms` |
 | monitor | 112 | 10 | 10.10.10.12 | 4 | 6 GB | 20 GB + 60 GB | pve-srv-1 | `opentofu/vms` |
 | Talos cp1, cp2, cp3 | 901, 902, 903 | 30 | 10.10.30.51, .52, .53 | 2 | 6 GB | 32 GB | pve-srv-2, -3, -4 | `opentofu/talos` |

@@ -1,3 +1,7 @@
+---
+tags: [area/backups, type/history]
+---
+
 # 2026-10-21: Pocket ID login for Vaultwarden, tried and removed
 
 Moved from `apps/docker/vaultwarden/README.md`. Vaultwarden is zero-knowledge: the master password must still decrypt the vault after any login, so SSO only added a dependency on Pocket ID. `compose.yaml` passes no `SSO_*` variable; `.env.sops` still holds the unused `SSO_CLIENT_SECRET`.

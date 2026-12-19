@@ -1,0 +1,15 @@
+# Who may do what when signed in through Pocket ID (the API server's OIDC settings are in
+# talos/lab/patches/controlplane.yaml). Members of the Pocket ID group "admin" get cluster-admin,
+# the same as the admin certificate. Add narrower bindings here for other groups.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: pocket-admins
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: pocket:admin

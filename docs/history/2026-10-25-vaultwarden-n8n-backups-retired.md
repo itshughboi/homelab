@@ -1,3 +1,7 @@
+---
+tags: [area/backups, type/history]
+---
+
 # 2026-10-25: Vaultwarden backups through n8n, retired
 
 Moved from `apps/docker/vaultwarden/README.md`. The n8n workflow ran this backup daily over SSH with a password; it broke when password SSH was turned off (2026-10-22, `ubuntu/ssh-baseline`) and was replaced by the playbook `vaultwarden/backup.yaml`. The workflow as it was:

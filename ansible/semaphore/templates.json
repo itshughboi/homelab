@@ -64,6 +64,21 @@
     "survey_vars": []
   },
   {
+    "name": "bind9-secondary-deploy",
+    "description": "The secondary BIND on ns2 (Le Potato): Unbound, BIND config + zone-transfer key, zone copies, checks. By hand until ns2 is live, then on merges to apps/docker/bind9-secondary/.",
+    "playbook": "ansible/playbooks/docker/bind9-secondary-deploy/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [
+      "--limit",
+      "ns2"
+    ],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
     "name": "check-ssh-config",
     "description": "Monthly (scheduled-jobs.tsv): SSH configuration audit across all hosts.",
     "playbook": "ansible/playbooks/ubuntu/check-ssh-config/main.yaml",
@@ -91,15 +106,52 @@
   },
   {
     "name": "docker-image-prune",
-    "description": "Weekly (scheduled-jobs.tsv): remove unused Docker images on dock-prod. The CI runner VM has its own cleanup timer (ci-cleanup).",
+    "description": "Weekly (scheduled-jobs.tsv): remove unused Docker images and build cache older than a week on dock-prod and Athena. The CI runner VM has its own cleanup timer (ci-cleanup).",
     "playbook": "ansible/playbooks/docker/image-prune/main.yaml",
     "inventory": "homelab",
     "repository": "homelab",
     "environment": null,
     "arguments": [],
     "limit": [
-      "dock-prod"
+      "dock-prod",
+      "athena"
     ],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "vscode-server-cleanup",
+    "description": "Weekly (scheduled-jobs.tsv): on every Ubuntu host, keep the two newest VS Code Remote servers in ~/.vscode-server and remove the older ones (and its cached extension installers).",
+    "playbook": "ansible/playbooks/ubuntu/vscode-server-cleanup/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "setbook-image",
+    "description": "Build the setbook image on Athena from main and push it to Gitea's registry (:commit and :latest). Then: kubectl -n setbook rollout restart deploy/setbook.",
+    "playbook": "ansible/playbooks/docker/setbook-image/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "ci-image",
+    "description": "Build the Ansible Lint job's CI image (.gitea/images/ansible) on Athena from main and push it to Gitea's registry (:commit and :latest). Started by apply-on-merge and weekly.",
+    "playbook": "ansible/playbooks/docker/ci-image/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [],
     "allow_override_limit": false,
     "survey_vars": []
   },
@@ -504,6 +556,24 @@
     ]
   },
   {
+    "name": "restore-canary",
+    "description": "Weekly restore canary on dock-prod: newest dumps back from restic, checked against disk, every Postgres dump loaded into a throwaway container (installs the timer; runs it once unless run_now=false).",
+    "playbook": "ansible/playbooks/backup/restore-canary/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": [
+      {
+        "name": "run_now",
+        "required": false,
+        "description": "false: install the timer without running a drill now"
+      }
+    ]
+  },
+  {
     "name": "repo-mirror-check",
     "description": "Installs the six-hourly check that the private GitHub copy of this repo is current and still private, and runs it once. First run prints a deploy key to add in GitHub.",
     "playbook": "ansible/playbooks/backup/repo-mirror-check/main.yaml",
@@ -625,7 +695,7 @@
   },
   {
     "name": "pocket-id-backup",
-    "description": "Pocket ID snapshots dock-prod -> Athena every 15 min, daily check and test restore (installs the timers).",
+    "description": "Pocket ID snapshots auth VM -> Athena every 15 min, daily check and test restore (installs the timers).",
     "playbook": "ansible/playbooks/docker/pocket-id-backup/main.yaml",
     "inventory": "homelab",
     "repository": "homelab",
@@ -1027,6 +1097,24 @@
     ]
   },
   {
+    "name": "cluster-access",
+    "description": "Athena as the bastion for the Talos cluster: talosctl, kubectl, ksops and kustomize at the cluster's versions, ssh to dock-prod, and the talosconfig and kubeconfig (written when missing).",
+    "playbook": "ansible/playbooks/ubuntu/cluster-access/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": [
+      {
+        "name": "renew",
+        "required": false,
+        "description": "true: write a fresh talosconfig and kubeconfig even when they exist"
+      }
+    ]
+  },
+  {
     "name": "opentofu-install",
     "description": "OpenTofu and jq on Athena from OpenTofu's apt repository.",
     "playbook": "ansible/playbooks/ubuntu/opentofu/main.yaml",
@@ -1075,6 +1163,48 @@
     ]
   },
   {
+    "name": "setup-auth",
+    "description": "The auth VM before its stacks (vm-base, repo-checkout, repo-sync, published-ports-firewall). Re-runs work here; the first run after a build or rebuild is from the Mac (registering the new deploy key needs a Gitea token).",
+    "playbook": "ansible/playbooks/ubuntu/setup-auth/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [
+      "auth"
+    ],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "setup-edge",
+    "description": "The edge VM before Traefik (vm-base, repo-checkout, repo-sync). Re-runs work here; the first run after a build or rebuild is from the Mac (registering the new deploy key needs a Gitea token).",
+    "playbook": "ansible/playbooks/ubuntu/setup-edge/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [
+      "edge"
+    ],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "setup-potato-bind9",
+    "description": "ns2 (Le Potato) before its BIND (vm-base on arm64). The first run after a new SD card is from the Mac (bootstrap/le-potato).",
+    "playbook": "ansible/playbooks/ubuntu/setup-potato-bind9/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [
+      "ns2"
+    ],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
     "name": "setup-monitor",
     "description": "The monitoring VM before its services (vm-base, repo-checkout, repo-sync). Re-runs work here; the first run after a rebuild is from the Mac (registering the new deploy key needs a Gitea token).",
     "playbook": "ansible/playbooks/ubuntu/setup-monitor/main.yaml",
@@ -1112,6 +1242,20 @@
     "arguments": [],
     "limit": [
       "unifi"
+    ],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "setup-torrent",
+    "description": "The torrent VM (Torrent network): updates, guest agent, its TrueNAS share over the Storage card, and the download jobs it runs. After opentofu-apply; also a rebuild.",
+    "playbook": "ansible/playbooks/ubuntu/setup-torrent/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [
+      "torrent"
     ],
     "allow_override_limit": false,
     "survey_vars": []
@@ -1202,7 +1346,7 @@
   },
   {
     "name": "vaultwarden-backup",
-    "description": "The daily Vaultwarden backup timer on dock-prod (copy, age-encrypt, test-restore), then one run.",
+    "description": "The daily Vaultwarden backup timer on the auth VM (copy, age-encrypt, test-restore), then one run; keeps dock-prod's old timer off.",
     "playbook": "ansible/playbooks/vaultwarden/backup.yaml",
     "inventory": "homelab",
     "repository": "homelab",
@@ -1222,6 +1366,35 @@
     "arguments": [],
     "limit": [],
     "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "lab-tls",
+    "description": "Lab CA certificates on every host that talks mutual TLS (Loki first): makes missing keys on the hosts, signs or renews certificates with under 60 days left, restarts their readers. Monthly from scheduled-jobs.",
+    "playbook": "ansible/playbooks/ubuntu/lab-tls/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
+    "name": "ansible-drift",
+    "description": "Nightly (scripts/ansible-drift.sh, timer from ubuntu/config-drift): the check-mode-safe config playbooks with --check --diff, never applied; drift per host -> ConfigDrift.",
+    "playbook": "ansible/playbooks/ubuntu/drift-check/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [
+      "--check",
+      "--diff",
+      "--limit",
+      "all:!dns_secondary"
+    ],
+    "limit": [],
+    "allow_override_limit": false,
     "survey_vars": []
   }
 ]

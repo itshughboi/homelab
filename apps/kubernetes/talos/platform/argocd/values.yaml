@@ -1,7 +1,8 @@
-# Argo CD on the Talos cluster. TLS terminates at Traefik (argocd.talos.hughboi.cc).
+# Argo CD on the Talos cluster. TLS terminates at Traefik (argo.hughboi.cc; the old name argocd.hughboi.cc
+# was retired on 2026-12-18 once Gitea's push webhook pointed at the new one).
 # Self-managed: the "argocd" Application syncs this chart with these values.
 global:
-  domain: argocd.talos.hughboi.cc
+  domain: argo.hughboi.cc   # its own address: login callbacks and links
 
 server:
   ingress:
@@ -40,9 +41,17 @@ configs:
       clientID: $argocd-oidc:client-id
       clientSecret: $argocd-oidc:client-secret
       requestedScopes: [openid, profile, email, groups]
+    # Kyverno's reports (docs/9-talos/18-Policy.md) change all the time and nothing in git owns
+    # them: Argo CD doesn't watch them (Kyverno's own advice for Argo CD).
     resource.exclusions: |
       - apiGroups: ["*"]
         kinds: [Event]
+        clusters: ["*"]
+      - apiGroups: [reports.kyverno.io]
+        kinds: [EphemeralReport, ClusterEphemeralReport]
+        clusters: ["*"]
+      - apiGroups: [wgpolicyk8s.io]
+        kinds: [PolicyReport, ClusterPolicyReport]
         clusters: ["*"]
   rbac:
     policy.default: role:readonly

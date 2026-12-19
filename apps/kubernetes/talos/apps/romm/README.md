@@ -1,6 +1,10 @@
+---
+tags: [area/talos, type/readme]
+---
+
 # romm
 
-RomM at `https://romm.hughboi.cc` (production; `romm.talos.hughboi.cc` still works). Moved from Docker on 2026-12-09: [history](../../../../../docs/history/2026-12-09-romm-to-talos.md); the old Docker files are in `apps/docker/_sunset/romm/`.
+RomM at `https://romm.hughboi.cc`. Moved from Docker on 2026-12-09: [history](../../../../../docs/history/2026-12-09-romm-to-talos.md); the old Docker files are in `apps/docker/_sunset/romm/`.
 
 ## Where things live
 

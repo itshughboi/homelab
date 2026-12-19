@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
 # Proxmox host config backup (pve-config-backup.timer, daily 00:45 Denver). Managed by
-# ansible/playbooks/backup/host-backups. /etc/pve (VM configs, storage, jobs, users, certs) and
-# the host's own config, age-encrypted (homelab + Mac keys) and pushed to dock-prod with a
-# write-only key (/home/hughboi/backups/<host>), where restic ships it to TrueNAS. 14 kept.
-# Restore: age -d -i <key> <file> | tar -xzf - -C /tmp/restore, then copy back what's needed
-# (VM configs: /etc/pve/qemu-server/<id>.conf).
+# ansible/playbooks/backup/host-backups. /etc/pve (VM configs, storage, jobs, users, certs) and the
+# host's own config:
+#   1. to PBS, encrypted on this host (key /etc/host-backups/pbs.key, from SOPS), as the backup group
+#      host/<hostname>, with this installation's backup-only PBS login (the storage "pbs": it can
+#      add backups and read its own, not delete them). Pruned and verified by PBS's own jobs.
+#   2. an age-encrypted tarball (homelab + Mac keys) kept here 14 days, for a quick look without PBS;
+#      pve-srv-1 also pushes it write-only to pve-srv-2, because PBS runs on pve-srv-1 (until PBS
+#      syncs off-site, docs/Backup-Recovery.md).
+# Restore from PBS: proxmox-backup-client restore host/<host>/<time> config.pxar /tmp/restore
+#   --ns <ns> --keyfile <key> (with PBS_REPOSITORY and the login as in this script).
+# Restore the tarball: age -d -i <key> <file> | tar -xzf - -C /tmp/restore.
+# Then copy back what's needed (VM configs: /etc/pve/qemu-server/<id>.conf).
 set -euo pipefail
-. /etc/host-backups.conf     # RECIPIENTS=..., SHIP_DEST=..., SHIP_KEY=...
+. /etc/host-backups.conf     # RECIPIENTS, PBS_NS, PBS_KEY, SHIP_DEST (empty: no push), SHIP_KEY
 NAME=pve-config-$(hostname -s)
 LOCAL=/var/backups/host-backups
 MAX_AGE=$((26 * 3600))
@@ -14,16 +21,37 @@ export NTFY_TOPIC=proxmox   # failures go to the proxmox topic, whichever host
 trap 'backup-report "$NAME" fail "$MAX_AGE" "line $LINENO: $BASH_COMMAND"' ERR
 umask 077
 mkdir -p "$LOCAL"
-f=$LOCAL/$(date +%Y-%m-%dT%H%M)-$NAME.tar.gz.age
 paths=(/etc/pve /etc/network /etc/hosts /etc/hostname /etc/resolv.conf /etc/fstab /etc/modprobe.d
        /etc/default/grub /etc/kernel /etc/apt/sources.list.d /etc/ssh /etc/systemd/system /etc/cron.d
-       /etc/vzdump.conf /etc/corosync /var/lib/pve-cluster/config.db /root/.ssh)
-existing=(); for p in "${paths[@]}"; do [ -e "$p" ] && existing+=("$p"); done
-tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT
-tar -czf "$tmp" --warning=no-file-changed "${existing[@]}" 2>/dev/null || [ $? -eq 1 ]   # 1 = a file changed while read
+       /etc/vzdump.conf /etc/corosync /root/.ssh)
+stage=$(mktemp -d -p /run pve-config.XXXXXX); tmp=$(mktemp)
+trap 'rm -rf "$stage" "$tmp"' EXIT
+
+# One copy of everything in RAM, so PBS and the tarball hold the same files. The cluster database
+# through SQLite's own backup, not the live file (it may be mid-write).
+for p in "${paths[@]}"; do [ -e "$p" ] && cp -a --parents "$p" "$stage/"; done
+mkdir -p "$stage/var/lib/pve-cluster"
+sqlite3 /var/lib/pve-cluster/config.db ".backup '$stage/var/lib/pve-cluster/config.db'"
+[ "$(sqlite3 "$stage/var/lib/pve-cluster/config.db" 'pragma integrity_check')" = ok ]
+
+# 1. PBS
+user=$(awk '$1 == "pbs:" && $2 == "pbs" {f=1; next} /^[a-z]+: /{f=0} f && $1 == "username" {print $2}' /etc/pve/storage.cfg)
+[ -n "$user" ]
+export PBS_REPOSITORY="$user@pbs.hughboi.cc:zfs-backups" PBS_PASSWORD_FILE=/etc/pve/priv/storage/pbs.pw
+proxmox-backup-client backup "config.pxar:$stage" --backup-type host --backup-id "$(hostname -s)" \
+  ${PBS_NS:+--ns "$PBS_NS"} --keyfile "$PBS_KEY" --crypt-mode encrypt >/dev/null
+
+# 2. The tarball
+f=$LOCAL/$(date +%Y-%m-%dT%H%M)-$NAME.tar.gz.age
+tar -czf "$tmp" -C "$stage" .
+# shellcheck disable=SC2046  # one -r per recipient
 age $(printf -- '-r %s ' $RECIPIENTS) -o "$f" "$tmp"
 [ "$(stat -c %s "$f")" -gt 1000 ]
 find "$LOCAL" -maxdepth 1 -type f -name '*.age' -mtime +14 -delete
-rsync -rt --delete -e "ssh -i $SHIP_KEY -o BatchMode=yes -o IdentitiesOnly=yes" "$LOCAL/" "$SHIP_DEST:/"
+where="PBS${PBS_NS:+ (ns $PBS_NS)}, tarball here"
+if [ -n "${SHIP_DEST:-}" ]; then
+  rsync -rt --delete -e "ssh -i $SHIP_KEY -o BatchMode=yes -o IdentitiesOnly=yes" "$LOCAL/" "$SHIP_DEST:/"
+  where="$where and on ${SHIP_DEST#*@}"
+fi
 backup-report "$NAME" ok "$MAX_AGE" >/dev/null
-echo "$NAME: $(basename "$f") pushed to dock-prod"
+echo "$NAME: $where"

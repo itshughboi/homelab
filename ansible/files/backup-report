@@ -24,8 +24,9 @@ name=$1 status=$2 max_age=$3 detail=${4:-}
 dir=/var/lib/prometheus/node-exporter
 f=$dir/backup_$name.prom
 now=$(date +%s)
-conf=/etc/backup-report.conf   # NTFY_BASE=https://ntfy.hughboi.cc
-NTFY_BASE=
+conf=/etc/backup-report.conf   # NTFY_BASE=https://ntfy.hughboi.cc, NTFY_TOKEN=tk_... (sender "ansible")
+NTFY_BASE=""
+NTFY_TOKEN=""
 [ -r "$conf" ] && . "$conf"
 topic=${NTFY_TOPIC:-$name}
 
@@ -51,7 +52,8 @@ PROM
 chmod 0644 "$f" 2>/dev/null || true
 
 if [ "$status" != ok ] && [ -n "$NTFY_BASE" ]; then
-  curl -fsS -m 15 --retry 3 -o /dev/null \
+  # The token goes in a header read from stdin, so it never shows in the process list (none: anonymous).
+  { [ -n "$NTFY_TOKEN" ] && printf 'Authorization: Bearer %s\n' "$NTFY_TOKEN"; true; } | curl -fsS -m 15 --retry 3 -o /dev/null -H @- \
     -H "Title: BACKUP FAILED: $name on $(hostname)" \
     -H "Priority: urgent" -H "Tags: rotating_light,floppy_disk" \
     -d "${detail:-see journalctl on $(hostname)}" "$NTFY_BASE/$topic" \

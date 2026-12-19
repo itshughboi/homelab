@@ -6,7 +6,7 @@
     "hardware",
     "temperature"
   ],
-  "description": "CPU and NVMe temperatures of the bare-metal hosts (pve-srv-1..4), from the node exporter's hwmon collector. One file, loaded by both Grafanas: central on dock-prod, and the Talos fallback (platform/kustomization.yaml), which scrapes the Proxmox hosts itself so this still works when dock-prod is down. Added 2026-11-07 after pve-srv-3 overheated.",
+  "description": "CPU and drive (NVMe and SATA) temperatures of the bare-metal hosts (pve-srv-1..4), from the node exporter's hwmon collector. One file, loaded by both Grafanas: central on dock-prod, and the Talos fallback (platform/kustomization.yaml), which scrapes the Proxmox hosts itself so this still works when dock-prod is down. Added 2026-11-07 after pve-srv-3 overheated.",
   "editable": true,
   "graphTooltip": 1,
   "refresh": "1m",
@@ -161,8 +161,8 @@
     {
       "id": 3,
       "type": "stat",
-      "title": "NVMe (Composite)",
-      "description": "NVMe Composite (temp1), what drives throttle on. Alerts: > 75 C for 10m warning, within 5 C of the drive's own critical limit critical.",
+      "title": "Drives (NVMe and SATA)",
+      "description": "NVMe Composite (temp1), what drives throttle on, and SATA drives (temp1 of the drivetemp module, loaded by ansible/playbooks/proxmox/thermal; pve-srv-4 is SATA). Alerts (NVMe): > 75 C for 10m warning, within 5 C of the drive's own critical limit critical.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROM}"
@@ -225,7 +225,7 @@
             "type": "prometheus",
             "uid": "${DS_PROM}"
           },
-          "expr": "node_hwmon_temp_celsius{instance=~\"$instance\", sensor=\"temp1\"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=\"nvme\"}",
+          "expr": "node_hwmon_temp_celsius{instance=~\"$instance\", sensor=\"temp1\"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~\"nvme|drivetemp\"}",
           "legendFormat": "{{instance}} {{chip}}",
           "instant": false,
           "range": true
@@ -330,8 +330,8 @@
     {
       "id": 6,
       "type": "timeseries",
-      "title": "NVMe temperature",
-      "description": "NVMe Composite (temp1), what drives throttle on. Alerts: > 75 C for 10m warning, within 5 C of the drive's own critical limit critical.",
+      "title": "Drive temperature",
+      "description": "NVMe Composite (temp1), what drives throttle on, and SATA drives (temp1 of the drivetemp module, loaded by ansible/playbooks/proxmox/thermal; pve-srv-4 is SATA). Alerts (NVMe): > 75 C for 10m warning, within 5 C of the drive's own critical limit critical.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROM}"
@@ -403,7 +403,7 @@
             "type": "prometheus",
             "uid": "${DS_PROM}"
           },
-          "expr": "node_hwmon_temp_celsius{instance=~\"$instance\", sensor=\"temp1\"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=\"nvme\"}",
+          "expr": "node_hwmon_temp_celsius{instance=~\"$instance\", sensor=\"temp1\"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~\"nvme|drivetemp\"}",
           "legendFormat": "{{instance}} {{chip}}",
           "range": true
         }

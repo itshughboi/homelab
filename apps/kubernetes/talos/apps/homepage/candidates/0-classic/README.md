@@ -1,3 +1,7 @@
+---
+tags: [area/talos, type/readme]
+---
+
 # 0 · Classic
 
 The Talos Homepage look until 2026-10-22, before Bento went live: the top bar of node and disk tiles,

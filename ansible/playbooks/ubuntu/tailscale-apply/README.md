@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # tailscale-apply: the tailnet follows main
 
 A merge to main that changes `network/tailscale/policy.hujson` or `network/tailscale/dns.json` is applied to the live tailnet by this playbook, started by the pipeline. Nobody runs `--apply` from a laptop any more (it still works there, as the way in when Athena is down).

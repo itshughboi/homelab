@@ -1,6 +1,6 @@
 # Registers DNS for LoadBalancer Services in BIND9 (Athena, 10.10.10.8) with RFC 2136
-# dynamic updates - the same TSIG mechanism scripts/dns-records.sh uses. Scoped to
-# talos.hughboi.cc so it can never touch production records; TXT ownership records
+# dynamic updates, with its own TSIG key (externaldns), which BIND only lets change names under
+# talos.hughboi.cc (apps/docker/bind9/named.conf.local). domainFilters keeps it there too, so it can never touch production records; TXT ownership records
 # (owner talos-lab) mean it only ever deletes what it created.
 provider:
   name: rfc2136
@@ -15,7 +15,7 @@ extraArgs:
   - --rfc2136-host=10.10.10.8
   - --rfc2136-port=53
   - --rfc2136-zone=hughboi.cc
-  - --rfc2136-tsig-keyname=tsig-key
+  - --rfc2136-tsig-keyname=externaldns
   - --rfc2136-tsig-secret-alg=hmac-sha256
   - --rfc2136-axfr
   - --rfc2136-min-ttl=60s

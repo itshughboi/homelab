@@ -1,0 +1,96 @@
+---
+# Build the CI image of the Ansible Lint job (.gitea/images/ansible/Dockerfile: ansible-lint and the
+# collections preinstalled) on Athena and push it to Gitea's registry as
+# gitea.hughboi.cc/hughboi/ci-ansible:<commit> and :latest. The runner checks :latest before every
+# job (force_pull in apps/docker/gitea-runner/config.yaml), so the next CI run uses it.
+#
+#   ansible-playbook playbooks/docker/ci-image/main.yaml        (or Semaphore: ci-image)
+#
+# Started by scripts/apply-on-merge.sh after a merge that changes the Dockerfile or
+# ansible/requirements.yaml, and weekly (ansible/semaphore/scheduled-jobs.tsv) for the base image's
+# updates. Builds main as it is in Gitea, in its own folder on Athena. The registry token is the
+# setbook image's (ansible/playbooks/docker/setbook-image/registry.sops.yaml, write:package): decrypted
+# on the controller, handed to docker login on stdin, logged out again at the end.
+
+- name: Build and push the CI image
+  hosts: athena
+  gather_facts: false
+  become: false
+  vars:
+    ansible_become: false
+    src_dir: /home/hughboi/build/ci-image-src
+    registry: gitea.hughboi.cc
+    image: gitea.hughboi.cc/hughboi/ci-ansible
+    token_file: "{{ playbook_dir }}/../setbook-image/registry.sops.yaml"
+
+  tasks:
+    - name: The registry token (SOPS, on the controller)
+      ansible.builtin.command: sops -d --extract '["gitea_package_token"]' {{ token_file | quote }}
+      delegate_to: localhost
+      register: token
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: The main branch from Gitea, in the build folder
+      ansible.builtin.git:
+        repo: http://10.10.10.8:3000/hughboi/homelab.git
+        dest: "{{ src_dir }}"
+        version: main
+        depth: 1
+        force: true
+      register: checkout
+
+    - name: The commit being built
+      ansible.builtin.set_fact:
+        commit: "{{ checkout.after[:12] }}"
+
+    - name: Build (base image pulled fresh)
+      ansible.builtin.command:
+        cmd: docker build --pull -f {{ src_dir }}/.gitea/images/ansible/Dockerfile -t {{ image }}:{{ commit }} -t {{ image }}:latest {{ src_dir }}
+      changed_when: true
+
+    - name: Push
+      block:
+        - name: Log in to the registry (token on stdin)
+          ansible.builtin.command:
+            cmd: docker login {{ registry }} -u hughboi --password-stdin
+            stdin: "{{ token.stdout }}"
+          no_log: true
+          changed_when: false
+
+        - name: Push both tags
+          ansible.builtin.command: docker push {{ image }}:{{ item }}
+          loop: ["{{ commit }}", latest]
+          changed_when: true
+      always:
+        - name: Log out (no credentials left in ~/.docker on Athena)
+          ansible.builtin.command: docker logout {{ registry }}
+          changed_when: false
+          failed_when: false
+
+    # Athena keeps only :latest of this image (the next build starts from it) and a week of build
+    # cache: every pushed commit tag is in the registry, and stacked up they filled Athena's disk
+    # (2026-12-17: 6 GB of old images and 8 GB of build cache).
+    - name: Remove this image's older tags (each one is in the registry)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        { docker images {{ image }} --format '{{ "{{.Tag}}" }}' | grep -vx latest || true; } | sed 's|^|{{ image }}:|' | xargs -r docker image rm
+      args:
+        executable: /bin/bash
+      register: old_tags
+      changed_when: old_tags.stdout | length > 0
+
+    - name: Build cache older than a week, and untagged images
+      ansible.builtin.shell: |
+        set -euo pipefail
+        docker builder prune -f --filter until=168h
+        docker image prune -f
+      args:
+        executable: /bin/bash
+      register: pruned
+      changed_when: "pruned.stdout is search('reclaimed space: [1-9]')"
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: "pushed {{ image }}:{{ commit }} and :latest; the next Ansible Lint run uses it"

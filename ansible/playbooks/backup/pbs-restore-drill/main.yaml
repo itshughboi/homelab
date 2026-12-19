@@ -33,10 +33,10 @@
     - name: ntfy server for backup-report
       ansible.builtin.copy:
         dest: /etc/backup-report.conf
-        mode: "0644"
-        content: |
-          # Managed by Ansible (ubuntu/backup-report and the backup playbooks)
-          NTFY_BASE={{ ntfy_base_url }}
+        owner: root
+        group: "{{ backup_report_group }}"
+        mode: "0640"   # the ntfy token: root and the jobs' user only
+        content: "{{ backup_report_conf }}"
 
     - name: Settings
       ansible.builtin.copy:

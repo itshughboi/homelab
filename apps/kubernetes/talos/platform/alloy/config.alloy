@@ -87,8 +87,15 @@ loki.source.kubernetes_events "events" {
 // ── LOKI ENDPOINT ────────────────────────────────────────────────────────────
 
 loki.write "loki" {
+  // Tells the cluster's logs apart from the Docker hosts' in the central Loki (the cluster's
+  // Prometheus does the same for metrics).
+  external_labels = { cluster = "talos" }
+
+  // The central Loki on the monitor VM, through the edge's Traefik (loki.hughboi.cc only accepts the
+  // Talos nodes, which is what pod traffic leaves the cluster as): the cluster's pods and events next
+  // to everything else in the central Grafana. Its only destination since 2026-12-16, when the
+  // cluster's own Loki was retired (_sunset/loki); Alloy queues and retries while the monitor is down.
   endpoint {
-    // "loki" matches the Helm release name for the loki chart
-    url = "http://loki-gateway.monitoring.svc.cluster.local/loki/api/v1/push"
+    url = "https://loki.hughboi.cc/loki/api/v1/push"
   }
 }

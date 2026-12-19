@@ -13,10 +13,16 @@ iptables -A DOCKER-USER -s 172.16.0.0/12 -j RETURN
 {% for rule in published_ports_allow %}
 # {{ rule.what }}
 {% for src in rule.from %}
-iptables -A DOCKER-USER -p {{ rule.proto | default('tcp') }} -s {{ src }} -m conntrack --ctorigdst "$HOST" --ctorigdstport {{ rule.port }} -j RETURN
+iptables -A DOCKER-USER -p {{ rule.proto | default('tcp') }}{% if src != 'any' %} -s {{ src }}{% endif %} -m conntrack --ctorigdst "$HOST" --ctorigdstport {{ rule.port }} -j RETURN
 {% endfor %}
 {% endfor %}
+{% if (published_ports_mode | default('enforce')) == 'watch' %}
+# Watch mode (published_ports_mode: watch): what the rules would drop is only logged, nothing is
+# dropped. Run it like this for a day, read the log, fix the list, then switch to enforce.
+iptables -A DOCKER-USER -m conntrack --ctstate NEW --ctorigdst "$HOST" -m limit --limit 30/min -j LOG --log-prefix "published-ports-would-drop: "
+{% else %}
 # Everything else that is new and aimed at a published port here: logged (rate-limited), dropped.
 iptables -A DOCKER-USER -m conntrack --ctstate NEW --ctorigdst "$HOST" -m limit --limit 6/min -j LOG --log-prefix "published-ports-drop: "
 iptables -A DOCKER-USER -m conntrack --ctstate NEW --ctorigdst "$HOST" -j DROP
+{% endif %}
 iptables -A DOCKER-USER -j RETURN

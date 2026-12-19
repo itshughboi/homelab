@@ -1,8 +1,10 @@
 ---
 # Self-hosted docs site at https://docs.hughboi.cc: the Gitea-side twin of the GitHub Pages site
-# (Gitea has no Pages feature). Deployed by deploy-on-merge whenever docs/ or this folder changes:
-# sops-deploy (plain) on dock-prod builds the image from its repo checkout (pull_policy: build) and
-# Compose replaces the container when the image changed. By hand, on dock-prod:
+# (Gitea has no Pages feature). Runs on Athena (since 2026-12-15; dock-prod before), port 3003, which
+# the edge VM's Traefik routes docs.hughboi.cc to (apps/docker/edge/dynamic/routes.yaml).
+# Deployed by deploy-on-merge whenever docs/ or this folder changes: sops-deploy (plain) on Athena
+# builds the image from its repo checkout (pull_policy: build) and Compose replaces the container
+# when the image changed. By hand, on Athena:
 #   cd ~/homelab && git pull && docker compose -f apps/docker/docs/compose.yaml up -d --build
 # The build only sees docs/ (Dockerfile.dockerignore): the repo checkout also holds live app data.
 services:
@@ -26,23 +28,5 @@ services:
         max-file: "3"
         tag: "{{.Name}}"
         labels: "com.docker.compose.project,com.docker.compose.service"
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.docs.entrypoints=http"
-      - "traefik.http.routers.docs.rule=Host(`docs.hughboi.cc`)"
-      - "traefik.http.middlewares.docs-https-redirect.redirectscheme.scheme=https"
-      - "traefik.http.routers.docs.middlewares=docs-https-redirect"
-      - "traefik.http.routers.docs-secure.entrypoints=https"
-      - "traefik.http.routers.docs-secure.rule=Host(`docs.hughboi.cc`)"
-      - "traefik.http.routers.docs-secure.tls=true"
-      - "traefik.http.routers.docs-secure.tls.certresolver=cloudflare"
-      - "traefik.http.routers.docs-secure.service=docs"
-      - "traefik.http.services.docs.loadbalancer.server.port=80"
-      - "traefik.docker.network=proxy"
-    networks:
-      - proxy
-
-
-networks:
-  proxy:
-    external: true
+    ports:
+      - "3003:80"   # for the edge's Traefik (docs.hughboi.cc)

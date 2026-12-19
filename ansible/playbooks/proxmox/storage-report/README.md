@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # storage-report
 
 Reports disk usage per storage pool across all Proxmox nodes and flags pools over a warning threshold.

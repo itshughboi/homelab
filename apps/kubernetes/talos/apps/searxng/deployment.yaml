@@ -5,6 +5,13 @@ metadata:
   namespace: searxng
 spec:
   replicas: 1
+  # One ReadWriteOnce volume: the old pod must let go of it before the new one starts. A rolling
+  # update hangs with the new pod in ContainerCreating (seen 2026-12-18 after #759).
+  # Switching a live Deployment to Recreate needs a one-time patch first (Argo's server-side apply
+  # can't clear the rollingUpdate defaults): kubectl -n searxng patch deployment searxng
+  #   --type=json -p '[{"op":"replace","path":"/spec/strategy","value":{"type":"Recreate"}}]'
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: searxng

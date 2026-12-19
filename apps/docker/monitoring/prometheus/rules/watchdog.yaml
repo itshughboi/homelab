@@ -9,4 +9,5 @@ groups:
         labels:
           severity: none
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#watchdog
           summary: Central monitoring heartbeat (dead man's switch); always firing on purpose

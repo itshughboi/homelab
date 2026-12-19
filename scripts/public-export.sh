@@ -8,9 +8,14 @@
 # public/allowlist.txt (a new folder stays private until it is listed there). The export is refused (exit 1,
 # nothing to publish) when: gitleaks finds a secret, a file name looks like a secret (.sops, .age, .env, keys,
 # state), or a file contains a line of public/forbidden.txt (work and personal details, key material).
+# Inside a published file, the lines from a comment line "private:start" through the next comment line
+# "private:end" are left out (a route or a tile for something personal in an otherwise public file).
+# Names in public/rename.txt are replaced in every published text file (a private name for something
+# that is otherwise fine to show); the forbidden list then proves none is left.
 # The README gets public/banner.md on top. public/ itself is never published.
-# Run weekly by .gitea/workflows/public-mirror.yaml; run it by hand to see exactly what would be public.
-# Needs git and gitleaks.
+# Run every 6 hours by .gitea/workflows/public-mirror.yaml, and on every PR by CI (public-copy), so a
+# private name is caught before the merge; run it by hand to see exactly what would be public.
+# Needs git, gitleaks and perl.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 check_only=false
@@ -40,6 +45,23 @@ if ! $check_only; then
   done < <(git ls-tree -r --name-only HEAD)
   [[ -s $list ]] || { echo "nothing matched public/allowlist.txt"; exit 1; }
   tr '\n' '\0' < "$list" | xargs -0 git archive --format=tar HEAD -- | tar -xf - -C "$out"
+  # Private blocks: comment lines (# or //) that say private:start ... private:end, and everything between
+  marker='^[[:space:]]*(#|//)[[:space:]]*private:'
+  while IFS= read -r f; do
+    awk -v m="$marker" '$0 ~ m "start" {skip=1} !skip {print} $0 ~ m "end" {skip=0}' "$out/$f" > "$out/$f.strip"
+    cat "$out/$f.strip" > "$out/$f"; rm -f "$out/$f.strip"       # cat keeps the file's mode
+  done < <(cd "$out" && grep -rlIE "${marker}start" . || true)
+  # Renames: public/rename.txt, one rule per line, "pattern<TAB>replacement". The pattern is a Perl
+  # regular expression, matched without regard to case; the replacement is plain text. In file order.
+  if [[ -f public/rename.txt ]]; then
+    command -v perl >/dev/null || { echo "perl is not installed (public/rename.txt needs it)"; exit 1; }
+    while IFS=$'\t' read -r from to || [[ -n $from ]]; do
+      [[ -z $from || $from == \#* ]] && continue
+      while IFS= read -r f; do
+        FROM=$from TO=$to perl -pi -e 's/$ENV{FROM}/$ENV{TO}/gi' "$out/$f"
+      done < <(cd "$out" && find . -type f -exec env FROM="$from" perl -ne 'BEGIN { $/ = undef } print "$ARGV\n" if -T $ARGV && /$ENV{FROM}/i' {} +)
+    done < public/rename.txt
+  fi
   sha=$(git rev-parse --short=8 HEAD); day=$(git log -1 --format=%cs HEAD)
   if [[ -f $out/README.md ]]; then
     { sed -e "s/@SHA@/$sha/" -e "s/@DATE@/$day/" public/banner.md; cat "$out/README.md"; } > "$out/README.md.new"

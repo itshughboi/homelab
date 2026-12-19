@@ -14,23 +14,36 @@ repo_checkout_managed: true
 # Who may reach the ports the monitoring stack publishes on 10.10.10.12 (apps/docker/monitoring):
 # everything else is dropped (playbooks/docker/published-ports-firewall; Audit-2026-12 S-40).
 # Sources: 10.10.10.10 = dock-prod (Traefik, its Alloy, Homepage, the Vaultwarden vacuum playbook),
-# 10.10.10.8 = Athena (its Alloy), 10.10.10.11 = runner and 10.10.10.13 = unifi (their native Alloy,
+# 10.10.10.8 = Athena (its Alloy), 10.10.10.14 = the edge VM (its Traefik, apps/docker/edge, and its
+# native Alloy), 10.10.10.16 = the auth VM, 10.10.10.11 = runner and 10.10.10.13 = unifi (their native Alloy,
 # playbooks/ubuntu/log-shipper), 10.10.80.10 = the Tailscale gateway, which is how your Mac
 # arrives (subnet routes with SNAT), the Talos nodes = the Talos Alertmanager (pod traffic leaves
 # the cluster as its node's address).
 published_ports_allow:
-  - what: "Grafana: Traefik (grafana.hughboi.cc)"
+  - what: "Grafana: Traefik (grafana.hughboi.cc), on dock-prod and on the edge VM"
     port: 3000
-    from: [10.10.10.10]
+    from: [10.10.10.10, 10.10.10.14]
   - what: "Loki: the Alloys on Athena, dock-prod, runner and unifi, Traefik (loki.hughboi.cc, the Talos nodes), the Vaultwarden vacuum playbook"
     port: 3100
-    from: [10.10.10.8, 10.10.10.10, 10.10.10.11, 10.10.10.13]
+    from: [10.10.10.8, 10.10.10.10, 10.10.10.11, 10.10.10.13, 10.10.10.14, 10.10.10.16]
+  - what: "Loki over mutual TLS (loki-gate): the same senders, each with its lab CA certificate"
+    port: 3101
+    from: [10.10.10.8, 10.10.10.10, 10.10.10.11, 10.10.10.13, 10.10.10.14, 10.10.10.16]
   - what: "Prometheus: the Alloys on dock-prod, runner and unifi (remote write), Traefik (metrics.hughboi.cc, the Talos nodes), Homepage; you, over Tailscale"
     port: 9090
-    from: [10.10.10.10, 10.10.10.11, 10.10.10.13, 10.10.80.10]
+    from: [10.10.10.10, 10.10.10.11, 10.10.10.13, 10.10.10.14, 10.10.10.16, 10.10.80.10]
+  - what: "Prometheus over mutual TLS (loki-gate 9091): the same senders with their lab CA certificates, and Traefik"
+    port: 9091
+    from: [10.10.10.10, 10.10.10.11, 10.10.10.13, 10.10.10.14, 10.10.10.16]
   - what: "Alertmanager API: Traefik (alertmanager.hughboi.cc); you, over Tailscale"
     port: 9093
-    from: [10.10.10.10, 10.10.80.10]
+    from: [10.10.10.10, 10.10.10.14, 10.10.80.10]
+  - what: "Alertmanager API over mutual TLS (loki-gate 9095): Traefik with its lab CA certificate"
+    port: 9095
+    from: [10.10.10.10, 10.10.10.14]
+  - what: "ntfy: the edge VM's Traefik (ntfy.hughboi.cc); everyone else goes through it"
+    port: 2586
+    from: [10.10.10.14]
   - what: "Alertmanager gossip with the Talos Alertmanager (TCP)"
     port: 9094
     from: &talos_nodes [10.10.30.51, 10.10.30.52, 10.10.30.53, 10.10.30.61, 10.10.30.62, 10.10.30.63]

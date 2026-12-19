@@ -18,7 +18,7 @@ images:
   - name: rommapp/romm
     newTag: "5.5.2"
   - name: mariadb
-    newTag: "11.8.6"
+    newTag: "11.8.9"
 patches:
   # Default for every workload: no legacy service-link env vars (FOO_PORT=tcp://...). Apps here
   # reach each other by DNS, and several read <APP>_PORT as their own setting and crash.
@@ -37,3 +37,5 @@ generators:
 components:
   - ../../components/default-deny-ingress
   - ../../components/keep-volumes   # volume claims are never pruned (R-22)
+  - ../../components/reload-on-change   # restart when its secrets change (Reloader)
+  - ../../components/fast-failover   # off a dead node in 60 s, not 300 (#215)

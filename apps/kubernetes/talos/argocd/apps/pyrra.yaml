@@ -1,0 +1,35 @@
+# Pyrra: SLOs as code (docs/9-talos/19-SLOs.md). Turns each ServiceLevelObjective in
+# platform/pyrra/slos into recording and burn-rate alert rules for the cluster's Prometheus
+# (PrometheusRule), and serves a page of every SLO and its error budget at pyrra.hughboi.cc.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: pyrra
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"   # before slos (wave 2): it brings the ServiceLevelObjective CRD
+spec:
+  project: talos
+  sources:
+    - repoURL: https://pyrra-dev.github.io/helm-charts
+      chart: pyrra
+      targetRevision: 1.16.0
+      helm:
+        releaseName: pyrra
+        valueFiles:
+          - $values/apps/kubernetes/talos/platform/pyrra/values.yaml
+    - repoURL: http://10.10.10.8:3000/hughboi/homelab.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: pyrra
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: restricted   # docs/9-talos/16-Pod-Security.md
+    retry:
+      limit: 5
+      backoff: {duration: 30s, factor: 2, maxDuration: 10m}

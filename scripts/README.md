@@ -1,3 +1,7 @@
+---
+tags: [area/ci, type/readme]
+---
+
 # Scripts
 
 Every script the homelab is run with lives in this folder and is listed in the index below. CI fails if a script here is missing from the index (`ci/scripts-index.sh`), so the index cannot go stale. A script that was written for one occasion is deleted after it ran; it does not stay here.
@@ -27,10 +31,11 @@ The third column says what a script can change. "with `--apply`" means: without 
 | Script | What it is for | Changes |
 |---|---|---|
 | `unifi-login.sh` | Shared login for the scripts below (sourced, not run): read-only to look, admin to apply | nothing |
-| `unifi-firewall.sh` | Firewall zones and policies vs `firewall.yaml`: export, diff, apply | UniFi, with `apply --apply` |
+| `unifi-firewall.sh` | Firewall zones and policies vs `firewall.yaml`: export, diff, apply, delete-policy (one that is not in the file) | UniFi, with `apply --apply` or `delete-policy <name> --apply` |
 | `unifi-networks.sh` | Networks (VLAN, subnet, mDNS, isolation) vs `networks.tsv` | UniFi, with `--apply` |
 | `unifi-dhcp.sh` | DHCP pools and DNS per network vs `dhcp.tsv`; three unused features off | UniFi, with `--apply` |
 | `unifi-wifi.sh` | Wi-Fi networks vs `wifi.tsv` | UniFi, with `--apply` |
+| `unifi-telemetry.sh` | UniFi's analytics and crash reporting off, from `telemetry.tsv`; `find` lists the settings that look like reporting | UniFi, with `--apply` |
 | `unifi-clients.sh` | Client names, fixed addresses and forgotten devices vs `clients.tsv` | UniFi, with `--apply` |
 | `unifi-portforwards.sh` | Port forwards and UPnP on the gateway vs `network/unifi/port-forwards.tsv` (none): reads only, hourly in the drift check | nothing |
 | `unifi-ports.sh` | One-off: gateway ports 2 and 3 onto Management, mDNS off on OOB | UniFi, with `--apply` |
@@ -57,16 +62,22 @@ The third column says what a script can change. "with `--apply`" means: without 
 
 | Script | What it is for | Changes |
 |---|---|---|
+| `pbs-host-key.sh` | PBS encryption keys for the Proxmox hosts' config backups, into SOPS (create-only) | a file in git, with `--apply` |
+| `key-copies.sh` | The keys that decrypt the lab's data (PBS keys, TrueNAS dataset keys) for Vaultwarden and paper: show (owner, in a terminal), `--print`, `--check` a saved copy | nothing |
 | `pve-monitor-token.sh` | Read-only Proxmox tokens for the exporter on dock-prod, into SOPS | Proxmox and a file in git, with `--apply` |
 | `pve-backup-jobs.sh` | Proxmox backup jobs vs `proxmox/backup-jobs.json`: diff, apply, export. Applied on merge by `ansible/playbooks/proxmox/jobs-apply` (runs it on the host with `LOCAL=1`) | Proxmox, with `--apply` |
 | `pbs-jobs.sh` | PBS's own schedule (how long backups are kept, verify, garbage collection) vs `proxmox/pbs-jobs.json`: diff, apply, export. Applied on merge by `ansible/playbooks/proxmox/jobs-apply` | PBS, with `--apply` |
 | `truenas-apps.sh` | TrueNAS custom apps vs `storage/truenas/apps/<app>/compose.yaml` (secrets filled from SOPS): diff, apply, and `copy-in` to move an app's data from another host into its dataset (over SSH, TrueNAS's own API) | TrueNAS, with `--apply` / `copy-in` |
-| `truenas-datasets.sh` | TrueNAS datasets vs `storage/truenas/datasets.tsv`: creates missing ones (encryption, owner of the top folder), never deletes; `keys` saves the dataset keys with SOPS (over SSH, TrueNAS's own API) | TrueNAS, with `--apply` |
+| `truenas-users.sh` | TrueNAS service users vs `storage/truenas/users.tsv`: creates a missing user with its group (fixed number, no password, no SMB, no shell), never deletes or changes one (over SSH, TrueNAS's own API) | TrueNAS, with `--apply` |
+| `truenas-datasets.sh` | TrueNAS datasets vs `storage/truenas/datasets.tsv`: creates missing ones (encryption, owner and access entries of the top folder), never deletes; `reown` gives the files already in one dataset the file's owner; `export` prints the live datasets in the file's format; `keys` saves the key of every encryption root (the pool's top dataset too) with SOPS (over SSH, TrueNAS's own API; 64-character hex keys only); `encryption` lists every dataset with what encrypts it, or NOT ENCRYPTED | TrueNAS, with `--apply` |
+| `truenas-snapshots.sh` | TrueNAS periodic snapshot tasks vs `storage/truenas/snapshots.tsv`: diff, apply (creates and updates, never deletes), export (adopt a task made by hand) | TrueNAS, with `--apply` |
+| `truenas-settings.sh` | TrueNAS system settings vs `storage/truenas/settings.tsv` (usage statistics and crash reports off): diff, apply; a key the running version lacks is reported and skipped (over SSH, TrueNAS's own API) | TrueNAS, with `--apply` |
 | `truenas-nfs.sh` | TrueNAS's NFS shares vs `storage/truenas/nfs-shares.tsv`: which hosts may mount each share and who its clients act as; diff, apply, export (over SSH, TrueNAS's own API) | TrueNAS, with `--apply` |
 | `pve-tofu-token.sh` | Proxmox tokens for OpenTofu on pve-srv-1 (`vms`, `pbs`, and the read-only `vms-plan`), into SOPS | Proxmox and a file in git, with `--apply` |
 | `tofu-state-secrets.sh` | The password of OpenTofu's state database and the state encryption key, made at random, into SOPS (once) | Two files in git |
 | `tofu.sh` | OpenTofu for `opentofu/bootstrap`, `vms`, `talos` or `pbs`: the state's secrets and the Proxmox token from SOPS (read-only for plans), an SSH tunnel to the state database on Athena, `tofu fmt`, a plan with a short summary of what changes, and the apply of that exact plan after a yes; `drift` for the hourly check; non-interactive apply for Semaphore | The VMs, with `apply` |
 | `pocket-id-client.sh` | Create or reuse a Pocket ID client for a Docker service, into its `.env.sops` | Pocket ID and a file in git |
+| `pocket-id-logos.sh` | Give each Pocket ID client its app's logo (from the dashboard-icons set); shows the plan first | Pocket ID, with `--apply` |
 | `homepage-secret.sh` | Set one login value (API key, token) in the Talos Homepage's secret, from a hidden prompt or a pipe | a file in git |
 
 ### Pipeline and checks
@@ -78,15 +89,18 @@ The third column says what a script can change. "with `--apply`" means: without 
 | `merge-watch.sh` | Every minute on Athena: when main moved and CI passed, run `deploy-on-merge.sh` and `apply-on-merge.sh` for the new commits (plan only until switched to live); replaces CI's deploy jobs so CI holds no Semaphore token | starts Semaphore tasks (live) |
 | `merge-watch-token.sh` | Store the Semaphore token `merge-watch.sh` uses in `ansible/semaphore/merge-watch.sops.yaml` (hidden prompt) | a file in git |
 | `config-drift.sh` | Hourly on Athena: does live configuration still match git | nothing |
+| `ansible-drift.sh` | Nightly on Athena: do the hosts still match their playbooks? Runs the Semaphore template `ansible-drift` (`--check --diff`, never applied) and writes each host's result as `homelab_config_drift{check="ansible-<host>"}` for the ConfigDrift alerts | nothing (`--metrics FILE` writes the metrics) |
 | `root-tfa.sh` | Does `root@pam` still have TOTP and recovery keys on Proxmox and PBS (read-only; part of the hourly drift check) | nothing |
 | `schedules.sh` | Everything that runs on a timer, in one table: Gitea workflows, systemd timers and cron on the hosts, Proxmox and PBS jobs, Kubernetes CronJobs | nothing (`--write` updates `docs/Schedules.md`) |
+| `alerts-doc.py` | One runbook page for every alert, from the rule files (summary, description, the comment above the rule): `docs/runbooks/alerts.md`. `--check` (CI) fails when an alert has no `runbook_url` or the page is stale; `--add-urls` gives new alerts their link | nothing (`--write` updates `docs/runbooks/alerts.md`; `--add-urls` edits the rule files) |
 | `ci/compose-check.sh` | Run by CI: `docker compose config` on every Docker service | nothing |
+| `ci/js-check.sh` | Run by CI: the browser JavaScript we serve (Homepage's custom.js) parses and uses no undefined name (ESLint, pinned, those two checks only) | nothing |
 | `ci/scripts-index.sh` | Run by CI: every script here is listed in this table | nothing |
 | `ci/notify-deploy.sh` | Run by merge-watch on Athena after a deploy or config apply on main succeeded: ntfy topic `ci` says it is live (every deploy, whoever merged) | nothing |
 | `ci/docs-check.sh` | Run by CI: links and repo paths in changed Markdown exist, no history sections in READMEs, no hard-wrapped paragraphs, no doc names a deleted path (`docs/Writing-Docs.md`); `--all` reports the whole repo | nothing |
 | `docs-staleness.sh` | READMEs whose folder changed since the README did, worst first (monthly to ntfy from `scheduled.yaml`) | nothing |
 | `ci/playbooks-index.sh` | Run by CI: every playbook under `ansible/playbooks/` has a row in its index (`ansible/playbooks/README.md`), and every row exists | nothing |
-| `public-export.sh` | Builds and checks the public copy of this repo (github.com/itshughboi/homelab) through `public/allowlist.txt`; refuses on secrets, key material or anything in `public/forbidden.txt`. Weekly by `.gitea/workflows/public-mirror.yaml`; by hand to see what would be public | nothing (writes a folder you name) |
+| `public-export.sh` | Builds and checks the public copy of this repo (github.com/itshughboi/homelab) through `public/allowlist.txt`; refuses on secrets, key material or anything in `public/forbidden.txt`. Every 6 hours by `.gitea/workflows/public-mirror.yaml`, on every PR by CI (`public-copy`); by hand to see what would be public | nothing (writes a folder you name) |
 
 ### Semaphore
 
@@ -94,6 +108,8 @@ The third column says what a script can change. "with `--apply`" means: without 
 |---|---|---|
 | `semaphore-export.sh` | Read-only look at Semaphore's templates, schedules, inventories and variable names (never values) | nothing |
 | `semaphore-templates.sh` | Semaphore's task templates vs `ansible/semaphore/templates.json`: compare, apply, export | Semaphore, with `--apply` |
+| `known-hosts.sh` | The SSH host keys Semaphore's Ansible trusts: scans every inventory host into `ansible/known_hosts` (after a host is rebuilt or added; read the diff) | the file, you commit it |
+| `lab-ca.sh` | Makes the lab CA once: the certificate (ansible/files/lab-ca.crt) and its key, encrypted (ansible/lab-ca.sops.yaml) | the two files, you commit them |
 | `semaphore-run.sh` | Start one Semaphore template by name, wait, fail if it fails (used by `scheduled-jobs.sh`) | whatever that template does |
 | `scheduled-jobs.sh` | Start the templates of one cadence (weekly, monthly, quarterly) from `ansible/semaphore/scheduled-jobs.tsv`, or one by name; run by the timers on Athena (`ansible/playbooks/ubuntu/scheduled-jobs`), ntfy on a failure | whatever those templates do |
 
@@ -104,8 +120,10 @@ The third column says what a script can change. "with `--apply`" means: without 
 | `gitea-lib.sh` | Shared token and API helper for the scripts below (sourced, not run) | nothing |
 | `gitea-issue.sh` | Create, comment on or close an issue from a file or stdin | Gitea issues |
 | `gitea-labels.sh` | Labels as code: compare or apply `.gitea/labels.tsv`, delete labels not in it (`--prune`, asks first), export every issue with its labels, add labels to issues from a file | Gitea labels |
+| `gitea-webhooks.sh` | Webhooks as code: compare or apply `.gitea/webhooks.tsv` (today the push webhook that tells Argo CD about every push to main) | Gitea, with `--apply` |
 | `gitea-export.sh` | Read-only snapshot of issues, pull requests and repo settings for a review | nothing |
 | `github-mirror-token.sh` | Swap a new GitHub token into every push mirror to GitHub (yearly rotation; make before break); `--list` shows the mirrors and their last sync | Gitea push mirrors |
+| `ntfy-senders.sh` | The ntfy senders' users and tokens (`apps/docker/ntfy/senders.tsv`): make, rotate, check; writes the SOPS copies and the `NTFY_TOKEN` Actions secret | files in git, one Gitea secret |
 | `gitea-actions-secret.sh` | Set one Actions secret from stdin or a hidden prompt | one Gitea secret |
 
 ### Hosts and dashboards
@@ -371,6 +389,14 @@ See "Deploying from Semaphore" in [docs/8-gitops/sops-secrets.md](../docs/8-gito
 ### `tailscale-policy.sh` — the Tailscale access policy as a file in git
 
 `scripts/tailscale-policy.sh` checks `network/tailscale/policy.hujson` with Tailscale and shows how it differs from the live policy; `--apply` makes it the live policy; `export` overwrites the file from the live policy. Details: `network/tailscale/README.md`.
+
+### `pbs-host-key.sh` — PBS encryption keys for the Proxmox hosts' config backups
+
+`scripts/pbs-host-key.sh` shows whether `ansible/playbooks/backup/host-backups/pbs-keys.sops.yaml` exists; `--apply` makes one key per Proxmox installation (`pve-srv-1`, `minipc`) with `proxmox-backup-client` on pve-srv-2 and pipes them straight into SOPS. Create-only: a new key could not read the backups made with the old one, so it refuses when the file exists. The SOPS file is the recovery copy. Details in the script's header.
+
+### `key-copies.sh` — the keys that decrypt the lab's data, for Vaultwarden and paper
+
+`scripts/key-copies.sh` shows the PBS encryption keys (`pve-srv-1`, `minipc`; each key file for a Vaultwarden secure note, with a QR code) and the TrueNAS dataset keys (one JSON for a secure note "TrueNAS dataset keys", also the key file TrueNAS takes in Datasets > Unlock). It shows secrets, so the owner runs it in their own terminal; it refuses when its output is not a terminal. `--print` sends a page per PBS key and one for TrueNAS straight to the printer with `lp` (no file). `pbpaste | scripts/key-copies.sh --check` says which keys a saved copy matches, and which TrueNAS keys it lacks, without showing them. A TrueNAS entry that is not a 64-character hex key is reported and skipped (save the real ones with `scripts/truenas-datasets.sh keys`). Nothing is written to disk. Details in the script's header.
 
 ### `pve-monitor-token.sh` — read-only Proxmox tokens for the exporter on dock-prod
 

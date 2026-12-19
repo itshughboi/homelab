@@ -1,0 +1,96 @@
+---
+# Build the setbook image (apps/setbook) on Athena and push it to Gitea's container registry as
+# gitea.hughboi.cc/hughboi/setbook:<commit> and :latest. The Talos Deployment pulls :latest on
+# every restart (apps/kubernetes/talos/apps/setbook).
+#
+#   ansible-playbook playbooks/docker/setbook-image/main.yaml        (or Semaphore: setbook-image)
+#
+# Builds main as it is in Gitea, in its own folder on Athena (never a deploy checkout). The
+# registry token (a Gitea token with write:package) is decrypted on the controller, handed to
+# docker login on stdin, and logged out again at the end: it is never written on Athena.
+# Make the token file once: ansible/playbooks/docker/setbook-image/token.sh
+
+- name: Build and push the setbook image
+  hosts: athena
+  gather_facts: false
+  become: false
+  vars:
+    ansible_become: false
+    src_dir: /home/hughboi/build/setbook-src
+    registry: gitea.hughboi.cc
+    image: gitea.hughboi.cc/hughboi/setbook
+    token_file: "{{ playbook_dir }}/registry.sops.yaml"
+
+  tasks:
+    - name: The registry token (SOPS, on the controller)
+      ansible.builtin.command: sops -d --extract '["gitea_package_token"]' {{ token_file | quote }}
+      delegate_to: localhost
+      register: token
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: The main branch from Gitea, in the build folder
+      ansible.builtin.git:
+        repo: http://10.10.10.8:3000/hughboi/homelab.git
+        dest: "{{ src_dir }}"
+        version: main
+        depth: 1
+        force: true
+      register: checkout
+
+    - name: The commit being built
+      ansible.builtin.set_fact:
+        commit: "{{ checkout.after[:12] }}"
+
+    - name: Build (web app, then the Go binary with it embedded)
+      ansible.builtin.command:
+        cmd: docker build --pull -t {{ image }}:{{ commit }} -t {{ image }}:latest {{ src_dir }}/apps/setbook
+      changed_when: true
+
+    - name: Push
+      block:
+        - name: Log in to the registry (token on stdin)
+          ansible.builtin.command:
+            cmd: docker login {{ registry }} -u hughboi --password-stdin
+            stdin: "{{ token.stdout }}"
+          no_log: true
+          changed_when: false
+
+        - name: Push both tags
+          ansible.builtin.command: docker push {{ image }}:{{ item }}
+          loop: ["{{ commit }}", latest]
+          changed_when: true
+      always:
+        - name: Log out (no credentials left in ~/.docker on Athena)
+          ansible.builtin.command: docker logout {{ registry }}
+          changed_when: false
+          failed_when: false
+
+    # Athena keeps only :latest of this image (the next build starts from it) and a week of build
+    # cache: every pushed commit tag is in the registry, and stacked up they filled Athena's disk
+    # (2026-12-17: 6 GB of old images and 8 GB of build cache).
+    - name: Remove this image's older tags (each one is in the registry)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        { docker images {{ image }} --format '{{ "{{.Tag}}" }}' | grep -vx latest || true; } | sed 's|^|{{ image }}:|' | xargs -r docker image rm
+      args:
+        executable: /bin/bash
+      register: old_tags
+      changed_when: old_tags.stdout | length > 0
+
+    - name: Build cache older than a week, and untagged images
+      ansible.builtin.shell: |
+        set -euo pipefail
+        docker builder prune -f --filter until=168h
+        docker image prune -f
+      args:
+        executable: /bin/bash
+      register: pruned
+      changed_when: "pruned.stdout is search('reclaimed space: [1-9]')"
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: >-
+          pushed {{ image }}:{{ commit }} and :latest. To run it now:
+          kubectl -n setbook rollout restart deploy/setbook

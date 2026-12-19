@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # ssl-cert-expiry
 
 Checks TLS certificate expiry on all homelab HTTPS endpoints and alerts before they expire.

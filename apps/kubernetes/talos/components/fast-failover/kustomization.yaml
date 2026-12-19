@@ -1,0 +1,27 @@
+# Kustomize component: the app's pods leave a node that has stopped answering after 60 s instead of
+# Kubernetes' default 300 s (#215). With Longhorn's nodeDownPodDeletionPolicy
+# (platform/longhorn/values.yaml) the volumes are then released and the app starts on another
+# worker: about 2 minutes from failure to back, instead of 5 to 6 (the 2026-11-07 outage).
+# The trade-off: a node that is only unreachable for a minute or two (a network hiccup) now has its
+# pods moved. Use it from an app's kustomization.yaml:
+#   components:
+#     - ../../components/fast-failover
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      kind: Deployment
+    patch: |-
+      - op: add
+        path: /spec/template/spec/tolerations
+        value:
+          - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+          - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+  - target:
+      kind: StatefulSet
+    patch: |-
+      - op: add
+        path: /spec/template/spec/tolerations
+        value:
+          - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+          - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 60}

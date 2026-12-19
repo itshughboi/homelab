@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # mtu-discovery
 
 Discovers the path MTU (maximum transmission unit) between each host and a set of targets by probing at multiple packet sizes with the Don't Fragment (DF) bit set. Essential for diagnosing silent packet loss that only affects large transfers — a symptom of MTU mismatches that is easy to misdiagnose as application or TCP issues.

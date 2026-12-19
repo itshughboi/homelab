@@ -1,7 +1,10 @@
+---
+tags: [area/talos, type/guide]
+---
+
 # 6. Storage: Longhorn and backups
 
-Goal: `kubectl` can create PVCs that survive a worker dying, every volume is backed up nightly to
-TrueNAS, and you have **proved** a backup restores.
+Goal: `kubectl` can create PVCs that survive a worker dying, every volume is backed up nightly to TrueNAS, and you have **proved** a backup restores.
 
 > [!NOTE] **Paused 2026-11-30 to 2026-12-08.** The backups failed because the nodes, since their move to VLAN 30, had no path to TrueNAS's storage network (not because the pool was full). Each node now has a second card on VLAN 40 (`net1`), and only Longhorn's pods may send to that network (`platform/network/storage-vlan-egress.yaml`). The daily PBS backup of the six Talos VMs (`proxmox/backup-jobs.json`, job `talos-nodes`) runs as a second copy.
 
@@ -14,16 +17,13 @@ pod ──► PVC (StorageClass "longhorn") ──► Longhorn volume (iSCSI blo
 nightly 09:00 UTC ──► snapshot ──► backup (incremental) ──► NFS 10.10.40.5:/mnt/The Archive/talos  (over net1, VLAN 40)
 ```
 
-- Each worker has a **dedicated 100 GB data disk** (`scsi1`, made by OpenTofu, [chapter 2](02-Build-From-Code.md)) that Talos mounts at
-  `/var/mnt/longhorn` (`UserVolumeConfig` in `talos/lab/patches/worker.yaml`). OS and data never share a disk.
+- Each worker has a **dedicated 100 GB data disk** (`scsi1`, made by OpenTofu, [chapter 2](02-Build-From-Code.md)) that Talos mounts at `/var/mnt/longhorn` (`UserVolumeConfig` in `talos/lab/patches/worker.yaml`). OS and data never share a disk.
 - **2 replicas** on three workers (one worker per Proxmox host): any one host can die without losing data (`defaultReplicaCount: 2` in the values).
-- The Talos image carries `iscsi-tools` and `util-linux-tools`: Longhorn presents volumes over iSCSI
-  and uses `fstrim`/`nsenter`.
+- The Talos image carries `iscsi-tools` and `util-linux-tools`: Longhorn presents volumes over iSCSI and uses `fstrim`/`nsenter`.
 
 ## 6.2 Install
 
-Longhorn's pods need host access, so its namespace must allow privileged pods (Talos enforces
-`baseline` by default):
+Longhorn's pods need host access, so its namespace must allow privileged pods (Talos enforces `baseline` by default):
 
 ```bash
 kubectl create namespace longhorn-system
@@ -57,7 +57,7 @@ kubectl get storageclass                            # longhorn (default)
 kubectl -n longhorn-system get nodes.longhorn.io    # w1, w2, w3: Ready, Schedulable
 ```
 
-UI: **https://longhorn.talos.hughboi.cc** (after chapter 7), showing volumes, replicas, backups.
+UI: **https://longhorn.hughboi.cc** (after chapter 7), showing volumes, replicas, backups.
 
 Quick test:
 
@@ -78,28 +78,20 @@ kubectl delete namespace pvc-test
 On TrueNAS (`10.10.10.5`), once:
 
 1. **Dataset:** `The Archive/talos` (mounted at `/mnt/The Archive/talos`).
-2. **User:** a local user `talos` that **cannot log in** (no password, shell `nologin`, no SMB).
-   It only exists to own the files. Tracked in issue #79.
-3. **NFS share** on the dataset, *Advanced*: **Mapall User = `talos`**, Mapall Group = `talos`.
-   Every write from any client becomes `talos`, so Longhorn (root on the nodes) can write, and
-   nothing on the share is owned by root.
-4. **Networks/Hosts:** only the workers' addresses (the share is mounted at `10.10.40.5`, TrueNAS on the storage VLAN). NFS
-   trusts the client's IP address: this list *is* the access control.
+2. **User:** a local user `talos` that **cannot log in** (no password, shell `nologin`, no SMB). It only exists to own the files. Tracked in issue #79.
+3. **NFS share** on the dataset, *Advanced*: **Mapall User = `talos`**, Mapall Group = `talos`. Every write from any client becomes `talos`, so Longhorn (root on the nodes) can write, and nothing on the share is owned by root.
+4. **Networks/Hosts:** only the workers' addresses (the share is mounted at `10.10.40.5`, TrueNAS on the storage VLAN). NFS trusts the client's IP address: this list *is* the access control.
 5. Dataset permissions: owner `talos`, read/write.
 
 > [!NOTE]
-> NFS needs **no password**. With AUTH_SYS NFS doesn't authenticate users; it maps each request
-> to the Mapall user based on the client IP.
+> NFS needs **no password**. With AUTH_SYS NFS doesn't authenticate users; it maps each request to the Mapall user based on the client IP.
 
-Point Longhorn at it: the Helm value above, or by hand
-`kubectl -n longhorn-system patch backuptarget default --type merge -p '{"spec":{"backupTargetURL":"nfs://10.10.40.5:/mnt/The Archive/talos"}}'`.
+Point Longhorn at it: the Helm value above, or by hand `kubectl -n longhorn-system patch backuptarget default --type merge -p '{"spec":{"backupTargetURL":"nfs://10.10.40.5:/mnt/The Archive/talos"}}'`.
 
 *Verify:* `kubectl -n longhorn-system get backuptarget default` shows `AVAILABLE true`.
 
 > [!WARNING]
-> `AVAILABLE true` only means Longhorn could **mount** the share, not that it can **write** to it.
-> The first restore drill here failed with `mkdir …/backupstore: permission denied` while the
-> target said "available". Only a real backup proves it: 6.5.
+> `AVAILABLE true` only means Longhorn could **mount** the share, not that it can **write** to it. The first restore drill here failed with `mkdir …/backupstore: permission denied` while the target said "available". Only a real backup proves it: 6.5.
 
 ## 6.4 Nightly backups
 
@@ -110,13 +102,10 @@ Point Longhorn at it: the Helm value above, or by hand
 | `backup-daily` | Snapshot + incremental backup to the target | 09:00 daily (3 AM Denver) | 7 | Group `default` = every volume without its own job labels |
 | `trim-weekly` | `fstrim` inside the volume | Sundays 10:00 | – | Groups `default` and `no-backup` (volumes not worth backing up: Prometheus) |
 
-The first run (2026-10-20) backed up all 42 attached volumes, 8.7 GiB in total, in under 9 minutes.
-Later runs only send changed blocks.
+The first run (2026-10-20) backed up all 42 attached volumes, 8.7 GiB in total, in under 9 minutes. Later runs only send changed blocks.
 
 > [!IMPORTANT]
-> **Detached volumes are skipped.** A parked app (replicas 0) is only protected by the backups taken
-> while it was running. Before parking an app that holds real data, back it up manually
-> (Longhorn UI → Volume → *Create Backup*).
+> **Detached volumes are skipped.** A parked app (replicas 0) is only protected by the backups taken while it was running. Before parking an app that holds real data, back it up manually (Longhorn UI → Volume → *Create Backup*).
 
 Check the last run:
 
@@ -127,9 +116,7 @@ kubectl -n longhorn-system get backups.longhorn.io \
 
 ## 6.5 Restore drill (do this, regularly)
 
-A backup you haven't restored is a hope, not a backup. The drill writes known data, backs it up,
-restores it into a **new** volume and compares checksums. The shortcut
-`apps/kubernetes/talos/restore-drill.sh` does exactly this; by hand:
+A backup you haven't restored is a hope, not a backup. The drill writes known data, backs it up, restores it into a **new** volume and compares checksums. The shortcut `apps/kubernetes/talos/restore-drill.sh` does exactly this; by hand:
 
 ```bash
 kubectl create namespace restore-drill
@@ -212,24 +199,15 @@ kubectl -n longhorn-system delete backups.longhorn.io/drill snapshots.longhorn.i
 ## 6.6 Restoring a real app's volume
 
 1. Scale the app to 0 (`kubectl -n <ns> scale deploy --all --replicas=0`), so nothing writes.
-2. Longhorn UI → **Backup** → the volume → pick a backup → **Restore**. Name the new volume, e.g.
-   `<app>-restored`.
-3. Either swap the data in (mount both volumes in a temporary pod and copy), or point the app's
-   PVC at the restored volume: in the Longhorn UI, *Create PV/PVC* on the restored volume with the
-   app's PVC name, after deleting the old PVC.
+2. Longhorn UI → **Backup** → the volume → pick a backup → **Restore**. Name the new volume, e.g. `<app>-restored`.
+3. Either swap the data in (mount both volumes in a temporary pod and copy), or point the app's PVC at the restored volume: in the Longhorn UI, *Create PV/PVC* on the restored volume with the app's PVC name, after deleting the old PVC.
 4. Scale the app back up and check it.
 
-For databases, an application-level dump (e.g. `pg_dump`) is a better restore point than a
-block-level copy taken while the database was running.
+For databases, an application-level dump (e.g. `pg_dump`) is a better restore point than a block-level copy taken while the database was running.
 
 ## 6.7 A second target (S3, planned)
 
-Longhorn supports several **BackupTarget** objects. A volume backs up to the target named by its
-`backupTargetName` (a StorageClass parameter; `default` otherwise). For S3 on TrueNAS: create the
-bucket and an access key, store them with
-`secret.sh put platform longhorn-system longhorn-s3 AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINTS`,
-add a `BackupTarget` named `s3` with `backupTargetURL: s3://<bucket>@us-east-1/` and
-`credentialSecret: longhorn-s3`, then prove it with `restore-drill.sh s3`.
+Longhorn supports several **BackupTarget** objects. A volume backs up to the target named by its `backupTargetName` (a StorageClass parameter; `default` otherwise). For S3 on TrueNAS: create the bucket and an access key, store them with `secret.sh put platform longhorn-system longhorn-s3 AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINTS`, add a `BackupTarget` named `s3` with `backupTargetURL: s3://<bucket>@us-east-1/` and `credentialSecret: longhorn-s3`, then prove it with `restore-drill.sh s3`.
 
 ## Problems you may hit
 

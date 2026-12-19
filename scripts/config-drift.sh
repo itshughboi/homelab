@@ -130,8 +130,9 @@ done
 out=$(SSH_KEY=$DRIFT_KEY scripts/root-tfa.sh 2>&1 </dev/null); rc=$?
 case $rc in 0) record root-tfa 0 "";; 1) record root-tfa 1 "$(grep MISSING <<<"$out")";; *) record root-tfa 2 "$out";; esac
 
-# OpenTofu: a plan per folder (tofu.sh drift: 0 in sync, 1 a change planned, 2 failed). A new Ubuntu
-# release of the template's cloud image shows here too: a change waiting to be applied.
+# OpenTofu: a plan per folder (tofu.sh drift: 0 in sync, 1 a change planned, 2 failed). The
+# template's Ubuntu image is pinned to one build (opentofu/vms/variables.tf), so a new build from
+# Ubuntu does not show here.
 for f in bootstrap vms talos; do
   out=$(scripts/tofu.sh "$f" drift 2>&1 </dev/null); rc=$?
   if (( rc == 0 )); then record "opentofu-$f" 0 ""

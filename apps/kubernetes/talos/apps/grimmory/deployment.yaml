@@ -1,0 +1,89 @@
+# Grimmory (a Java app, port 6060). Its entrypoint starts as root and switches to USER_ID:GROUP_ID,
+# so the pod is not locked down to a fixed user. 3203 is the TrueNAS service user grimmory, which
+# owns the books share (storage/truenas/users.tsv): files written there belong to it either way.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grimmory
+  namespace: grimmory
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: grimmory
+  template:
+    metadata:
+      labels:
+        app: grimmory
+    spec:
+      initContainers:
+        # The app data came from Docker, where the app ran as user 1000. Does nothing once the
+        # files are owned correctly.
+        - name: own-data
+          image: busybox:1.36
+          command: ["sh", "-c", "chown -R 3203:3203 /app/data"]
+          volumeMounts:
+            - name: data
+              mountPath: /app/data
+        - name: wait-for-mariadb
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z grimmory-mariadb 3306; do sleep 2; done"]
+      containers:
+        - name: grimmory
+          image: ghcr.io/grimmory-tools/grimmory:v3.1.0
+          ports:
+            - containerPort: 6060
+              name: http
+          env:
+            - name: USER_ID
+              value: "3203"
+            - name: GROUP_ID
+              value: "3203"
+            - name: TZ
+              value: America/Denver
+            - name: DATABASE_URL
+              value: jdbc:mariadb://grimmory-mariadb:3306/grimmory
+            - name: DATABASE_USERNAME
+              value: grimmory
+            - name: SWAGGER_ENABLED
+              value: "false"
+            - name: FORCE_DISABLE_OIDC
+              value: "false"
+          envFrom:
+            - secretRef:
+                name: grimmory-env      # DATABASE_PASSWORD (Docker's .env)
+          # A Java start plus database migrations: up to 5 minutes before it must answer.
+          startupProbe:
+            tcpSocket:
+              port: 6060
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket:
+              port: 6060
+            periodSeconds: 15
+          volumeMounts:
+            - name: data
+              mountPath: /app/data
+            - name: files
+              mountPath: /books
+              subPath: books
+            - name: files
+              mountPath: /bookdrop
+              subPath: bookdrop
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: grimmory-data
+        - name: files
+          persistentVolumeClaim:
+            claimName: grimmory-files

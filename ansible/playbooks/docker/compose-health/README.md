@@ -1,3 +1,8 @@
+---
+tags: [area/ansible, type/readme]
+reviewed: 2026-12-18
+---
+
 # compose-health
 
 Checks the health of every Docker Compose project on dock-prod and alerts if any container is stopped, unhealthy, or restarting.
@@ -14,7 +19,7 @@ Searches `/home/hughboi/code` for `compose.yaml` files, inspects every container
 
 ## Schedule
 
-Not scheduled: there is no Semaphore template for it and it is not in `ansible/semaphore/scheduled-jobs.tsv`; run it by hand. Continuous "is everything up" checks are the job of the central Prometheus and Alertmanager on dock-prod (`apps/docker/monitoring`); this is a manual complement.
+Not scheduled: there is no Semaphore template for it and it is not in `ansible/semaphore/scheduled-jobs.tsv`; run it by hand. Continuous "is everything up" checks are the job of the central Prometheus and Alertmanager on the monitor VM (`apps/docker/monitoring`: `ContainerDown` and the uptime checks); this is a manual complement.
 
 ## Target
 

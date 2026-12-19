@@ -1,4 +1,7 @@
 ---
+# ntfy on the monitor VM (10.10.10.12), beside the Alertmanager that sends it most messages. Its name,
+# ntfy.hughboi.cc, is routed by the edge VM's Traefik (apps/docker/edge/dynamic/routes.yaml) to port
+# 2586 here; the host firewall lets only the edge in (ansible/inventories/host_vars/monitor.yaml).
 services:
   ntfy:
     container_name: ntfy
@@ -17,30 +20,17 @@ services:
         labels: "com.docker.compose.project,com.docker.compose.service"
     environment:
       - TZ=America/Denver
+    # NTFY_AUTH_USERS / _ACCESS / _TOKENS: the senders' users and tokens (scripts/ntfy-senders.sh)
+    env_file: .env
     volumes:
       - cache:/var/cache/ntfy
-      # accounts (user.db): under /home/hughboi/data so restic backs it up
+      # accounts (user.db): on the data disk, which the VM's nightly backup (PBS) covers
       - /home/hughboi/data/ntfy:/var/lib/ntfy
       - ./server.yaml:/etc/ntfy/server.yml:ro   # server.yaml in git; ntfy reads /etc/ntfy/server.yml
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.ntfy.entrypoints=http"
-      - "traefik.http.routers.ntfy.rule=Host(`ntfy.hughboi.cc`)"
-      - "traefik.http.middlewares.ntfy-https-redirect.redirectscheme.scheme=https"
-      - "traefik.http.routers.ntfy.middlewares=ntfy-https-redirect"
-      - "traefik.http.routers.ntfy-secure.entrypoints=https"
-      - "traefik.http.routers.ntfy-secure.rule=Host(`ntfy.hughboi.cc`)"
-      - "traefik.http.routers.ntfy-secure.tls=true"
-      - "traefik.http.services.ntfy.loadbalancer.server.port=80"
-      - "traefik.docker.network=proxy"
-    networks:
-      - proxy
+    ports:
+      - "2586:80"   # for the edge's Traefik only (host firewall)
 
 
 volumes:
   cache:
     name: ntfy_cache
-
-networks:
-  proxy:
-    external: true

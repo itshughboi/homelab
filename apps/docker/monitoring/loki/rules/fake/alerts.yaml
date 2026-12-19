@@ -1,0 +1,87 @@
+# Alerts on what the logs say, evaluated by Loki's ruler (loki/config.yaml, "ruler") and sent to the
+# central Alertmanager. "fake" is the tenant Loki uses with auth_enabled: false; the ruler reads every
+# file in this folder. Each alert has a runbook (scripts/alerts-doc.py writes docs/runbooks/alerts.md
+# from these rules too). Labels: {job="docker", container_name, host} for containers, {job="journal",
+# host, unit, level} for the journals the log-shipper VMs send.
+groups:
+  - name: logs-security
+    rules:
+      # The last step of audit S-23 is ntfy's auth-default-access: deny-all, safe only once nothing
+      # publishes without its sender token. ntfy logs every publish with its user; an empty user is
+      # an anonymous publish. A week without this alert means deny-all can go in.
+      - alert: NtfyAnonymousPublish
+        expr: |
+          sum(count_over_time({container_name="ntfy"} |= `"tag":"publish"` | json | user_name = `` [1h])) > 0
+        labels:
+          severity: info
+        annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#ntfyanonymouspublish
+          summary: 'Something published to ntfy without a sender token ({{ $value }} in the last hour)'
+          description: 'Find it in Grafana, Explore, Loki: {container_name="ntfy"} |= `"tag":"publish"` | json | user_name = `` (the topic and client address show who). Give it its token (apps/docker/ntfy/senders.tsv, scripts/ntfy-senders.sh). When this stays quiet for a week, set auth-default-access: deny-all in apps/docker/ntfy/server.yaml (#214, S-23).'
+      # The last step of audit S-03: the monitoring ports without a client certificate (Loki 3100,
+      # Prometheus 9090, Alertmanager 9093 on the loki-gate) close once nothing uses them. The
+      # stack's own services talk to Loki directly, so a request through these entrypoints is a
+      # client outside it still on the old way in.
+      - alert: MonitoringPlainPortUsed
+        expr: |
+          sum by (ClientHost, entryPointName) (count_over_time({container_name="loki-gate"} | json | entryPointName =~ "loki|prom|am" [1h])) > 0
+        labels:
+          severity: info
+        annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#monitoringplainportused
+          summary: '{{ $labels.ClientHost }} still uses the plain {{ $labels.entryPointName }} port on the monitor VM'
+          description: 'Move that client to the mutual-TLS port (Loki 3101, Prometheus 9091, Alertmanager 9095) with its lab CA certificate (ansible/playbooks/ubuntu/lab-tls). When this stays quiet for a week, set LOKI_PLAIN=off and METRICS_PLAIN=off in apps/docker/monitoring/compose.yaml (#214, S-03).'
+      # Keys only everywhere, so failures are scanners or a misconfigured client, never a person
+      # guessing. A burst from inside the lab is worth a look. Only the hosts that ship their
+      # journal (the log-shipper VMs) are covered.
+      - alert: SshAuthFailures
+        expr: |
+          sum by (host) (count_over_time({job="journal", unit="ssh.service"} |~ "Invalid user|Connection closed by authenticating user|maximum authentication attempts" [15m])) > 20
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#sshauthfailures
+          summary: '{{ $labels.host }}: {{ $value }} failed SSH logins in 15 minutes'
+          description: 'Logins are keys only, so these are not a person typing a password. Grafana, Explore, Loki: {job="journal", host="{{ $labels.host }}", unit="ssh.service"} shows the source addresses. Something on the LAN or the tailnet is scanning or misconfigured.'
+  - name: logs-hosts
+    rules:
+      - alert: KernelOomKill
+        expr: |
+          sum by (host) (count_over_time({job="journal"} |= "Out of memory: Killed process" [10m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#kerneloomkill
+          summary: '{{ $labels.host }}: the kernel killed a process for memory'
+          description: 'Not a container hitting its own limit (ContainerOutOfMemory covers that): the whole VM ran out. Grafana, Explore, Loki: {job="journal", host="{{ $labels.host }}"} |= "Out of memory" names the process. Give the VM more memory (opentofu/vms) or cap the process.'
+  # Tetragon in the Talos cluster (apps/kubernetes/talos/platform/tetragon) exports a line for every
+  # shell or network tool started in an app container; the kubelet's exec probes and the platform's
+  # namespaces are left out there. Someone (or something) running a shell in an app is worth a look.
+  # Apps whose entrypoint is a shell script match at every start: they are the known noise, listed in
+  # docs/9-talos/21-Runtime-Security.md, and the rule leaves them out by namespace once known.
+  - name: logs-talos-runtime
+    rules:
+      - alert: ShellInAppContainer
+        # The app's namespace and pod are app_ns and app_pod: the stream's own pod label (the
+        # Tetragon pod) would win over a parsed "pod". Known noise is matched by exact command line,
+        # never by whole namespace: Homepage's resources widget (df, /proc via /bin/sh) and
+        # FreshRSS's Apache log pipe and its crontab (feed refresh, cron.hourly..monthly, PHP
+        # session cleanup: /etc/crontab in the image), and a database image's entrypoint script as its
+        # pod starts (bash running docker-entrypoint.sh with the server as its argument; any namespace,
+        # since every app's database starts this way). Add a line here for a new one, as narrow as these.
+        expr: |
+          sum by (app_ns, app_pod, binary) (count_over_time({cluster="talos", namespace="kube-system", container="export-stdout"} |= `process_exec`
+            | json app_ns="process_exec.process.pod.namespace", app_pod="process_exec.process.pod.name", binary="process_exec.process.binary", args="process_exec.process.arguments", parent="process_exec.parent.binary"
+            | app_ns != ""
+            | app_ns != "homepage" or binary != "/bin/sh" or args !~ `-c "(export LC_ALL=C; df -kPTx squashfs; unset LC_ALL|df -kPT 2>/dev/null|cat /proc/(mounts|stat) 2>/dev/null( \| grep cpu)?)"`
+            | app_ns != "freshrss" or parent != "/usr/sbin/apache2" or args !~ `/var/www/FreshRSS/cli/sensitive-log\.sh( .*)?`
+            | binary !~ `/(usr/)?bin/bash` or args !~ `/usr/local/bin/docker-entrypoint\.sh (postgres|mysqld|mariadbd)`
+            | app_ns != "freshrss" or binary != "/bin/sh" or args !~ `-c "(php /var/www/FreshRSS/app/actualize_script\.php|\. /var/www/FreshRSS/Docker/env\.txt;\s+su www-data -s /bin/sh -c 'php /var/www/FreshRSS/app/actualize_script\.php'\s+2>> /proc/1/fd/2 > /tmp/FreshRSS\.log|cd / && run-parts --report /etc/cron\.hourly|test -x /usr/sbin/anacron \|\| \{ cd / && run-parts --report /etc/cron\.(daily|weekly|monthly); \}|\s*\[ -x /usr/lib/php/sessionclean \] && if \[ ! -d /run/systemd/system \]; then /usr/lib/php/sessionclean; fi)"`
+            [10m])) > 0
+        labels:
+          severity: info
+        annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#shellinappcontainer
+          summary: '{{ $labels.binary }} started in {{ $labels.app_ns }}/{{ $labels.app_pod }}'
+          description: 'Tetragon saw a shell or network tool start inside an app container. Grafana, Explore, Loki: {cluster="talos", container="export-stdout"} |= `{{ $labels.app_pod }}` | json shows the full command line, its parent and the user. Expected: you ran kubectl exec, or the app starts through a shell script (then add its exact command line to the known noise in loki/rules/fake/alerts.yaml). Unexpected: treat the pod as compromised: look at what it ran, then delete it and check its image.'

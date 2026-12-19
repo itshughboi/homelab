@@ -1,0 +1,54 @@
+---
+# The front door: Traefik and nothing else, on the edge VM (10.10.10.14, opentofu/vms). README.md.
+# No Docker socket is mounted: every route comes from dynamic/routes.yaml in git, so this
+# container cannot see, start or read another container.
+
+# Cloudflare DNS-challenge token (the same one as dock-prod's Traefik). Stored encrypted as
+# cf_api_token.txt.sops; the deploy decrypts it to cf_api_token.txt (gitignored) before `up`.
+secrets:
+  cf_api_token:
+    file: ./cf_api_token.txt
+
+services:
+  traefik:
+    container_name: edge-traefik
+    image: traefik:v3.6.6
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    # To the journal, not a json file: this VM has no Alloy container, its native Alloy
+    # (ansible/playbooks/ubuntu/log-shipper) ships the journal to Loki, access log included.
+    logging:
+      driver: journald
+      options:
+        tag: "{{.Name}}"
+    environment:
+      - CF_DNS_API_TOKEN_FILE=/run/secrets/cf_api_token
+    secrets:
+      - cf_api_token
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ./traefik.yaml:/traefik.yml:ro
+      # A folder, not a single file: git replaces a file on pull, and a single-file mount would keep
+      # showing the old one. Traefik watches the folder, so a merged route is live without a restart.
+      - ./dynamic:/dynamic:ro
+      - /etc/lab-tls:/etc/lab-tls:ro   # the edge's certificate for backends that ask (lab-tls playbook)
+      # The certificate (and the ACME account). A volume, so Traefik creates the file itself with
+      # the permissions it insists on. Lost volume = a new certificate from Let's Encrypt, nothing else.
+      - acme:/acme
+    ports:
+      - "80:80"
+      - "443:443"
+      - "8082:8082"   # metrics and /ping: only the monitor VM gets through (host_vars/edge.yaml)
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8082/ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    dns:
+      - 10.10.10.8   # BIND only (docs/1-networking/DNS-Design.md)
+
+volumes:
+  acme:
+    name: edge_acme

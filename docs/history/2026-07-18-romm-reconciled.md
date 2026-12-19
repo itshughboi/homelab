@@ -1,3 +1,7 @@
+---
+tags: [area/talos, type/history]
+---
+
 # 2026-07-18: RomM reconciled with what was running
 
 Moved from `apps/docker/romm/README.md`. The rule that came out of it (named volumes need an explicit `name:`) is in that README.

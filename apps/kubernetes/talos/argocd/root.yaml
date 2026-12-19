@@ -6,7 +6,7 @@ metadata:
   name: talos-root
   namespace: argocd
 spec:
-  project: default
+  project: talos   # not "default", which allows any repo and anything (audit S-09)
   source:
     repoURL: http://10.10.10.8:3000/hughboi/homelab.git
     targetRevision: main

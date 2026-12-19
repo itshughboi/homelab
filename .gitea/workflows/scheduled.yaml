@@ -28,11 +28,13 @@ jobs:
         with:
           fetch-depth: 0
       - name: List stale READMEs, tell ntfy if there are any
+        env:
+          NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}   # sender "ci" (apps/docker/ntfy/senders.tsv)
         run: |
           list=$(bash scripts/docs-staleness.sh)
           [ -n "$list" ] || { echo "Every README is current."; exit 0; }
           echo "$list"
-          curl -sf \
+          printf 'Authorization: Bearer %s\n' "$NTFY_TOKEN" | curl -sf -H @- \
             -H "Title: READMEs to read again" \
             -H "Tags: memo" \
             -H "Click: https://gitea.hughboi.cc/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_NUMBER}" \

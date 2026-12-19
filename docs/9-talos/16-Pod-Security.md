@@ -1,3 +1,8 @@
+---
+tags: [area/talos, type/guide]
+reviewed: 2026-12-18
+---
+
 # 16 · Pod security
 
 Goal (2026-12-02): nothing in the cluster runs privileged unless it has to, and every exception is written down here with its reason. Kubernetes' built-in Pod Security admission checks each pod against one of three levels, set per namespace with the label `pod-security.kubernetes.io/enforce`:
@@ -47,8 +52,10 @@ spec:
 | Namespace | Level | Why / state |
 |---|---|---|
 | adguard, argocd, cert-manager, external-dns, oauth2-proxy, storage-exporters, traefik, kubelet-serving-cert-approver | restricted | Pass; enforced since 2026-12-02 |
+| kyverno, policy-reporter | restricted | From the start (2026-12-17): both charts set the restricted settings themselves |
+| pyrra | restricted | From the start (2026-12-17). If its chart doesn't set the restricted settings, the pod is refused and Argo CD shows it; then they go into `platform/pyrra/values.yaml` |
 | cilium-secrets, default, kube-node-lease, kube-public | (Talos default) | No pods; covered when the cluster default becomes restricted |
-| kube-system | exempt | Talos exempts it (CoreDNS, the API server's helpers, Cilium) |
+| kube-system | exempt | Talos exempts it (CoreDNS, the API server's helpers, Cilium, Tetragon, which needs the host's PID namespace and BPF to watch processes) |
 | longhorn-system | privileged | Longhorn manages block devices and iSCSI on the nodes: that is what storage is |
 | monitoring | privileged | Only for node-exporter, which reads the host on purpose (host network and PID, hostPath). Grafana, Alloy and blackbox-exporter in the same namespace are hardened anyway |
 | headlamp, homepage, ezbookkeeping (with its MySQL as uid 999), fasten-health | settings in place (PR psa-2), label after the check | Homepage runs as 1000 directly instead of the root entrypoint's PUID/PGID. (ntfy was retired from the cluster the same day, `_sunset/ntfy`) |

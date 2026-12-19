@@ -1,0 +1,54 @@
+# Trivy's version check and usage telemetry off in every pod of trivy-system (docs/5-security/Telemetry.md).
+# Both call check.trivy.dev, and Trivy needs both switches: either alone still sends the request.
+# The server gets them from its own env (platform/trivy-operator/manifests/trivy-env.yaml), but the
+# operator builds each scan job's env itself and has no setting for extra variables, so this policy
+# adds them when the pod is created. Mutating, not audit: it changes nothing else and only here.
+# Kyverno's webhooks fail open (values.yaml): a scan job created while Kyverno is down would run
+# without the two variables. Check: docs/9-talos/20-Vulnerability-Scanning.md.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: trivy-no-telemetry
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    policies.kyverno.io/title: Trivy without telemetry
+    policies.kyverno.io/category: Privacy
+    policies.kyverno.io/severity: low
+spec:
+  # Pods only: the scan jobs' pods are what needs it, and the operator recreates them every day.
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: trivy-system
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+  variables:
+    - name: names
+      expression: '["TRIVY_SKIP_VERSION_CHECK", "TRIVY_DISABLE_TELEMETRY"]'
+    - name: vars
+      expression: '[{"name": "TRIVY_SKIP_VERSION_CHECK", "value": "true"}, {"name": "TRIVY_DISABLE_TELEMETRY", "value": "true"}]'
+  # Each container's env list is replaced by itself without the two names, plus the two set to
+  # "true": the same result whether the container had an env list, had none, or already had them.
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          object.spec.containers.map(c, object.spec.containers.indexOf(c)).map(i, JSONPatch{
+            op: has(object.spec.containers[i].env) ? "replace" : "add",
+            path: "/spec/containers/" + string(i) + "/env",
+            value: (has(object.spec.containers[i].env) ?
+              object.spec.containers[i].env.filter(e, !(e.name in variables.names)) : []) + variables.vars
+          }) +
+          (has(object.spec.initContainers) ?
+            object.spec.initContainers.map(c, object.spec.initContainers.indexOf(c)).map(i, JSONPatch{
+              op: has(object.spec.initContainers[i].env) ? "replace" : "add",
+              path: "/spec/initContainers/" + string(i) + "/env",
+              value: (has(object.spec.initContainers[i].env) ?
+                object.spec.initContainers[i].env.filter(e, !(e.name in variables.names)) : []) + variables.vars
+            }) : [])

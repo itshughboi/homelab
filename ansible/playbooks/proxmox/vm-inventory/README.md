@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # vm-inventory
 
 Generates a full VM and container inventory report across all Proxmox nodes as a markdown table.

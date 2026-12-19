@@ -39,6 +39,7 @@
             url: "{{ ntfy_url }}"
             method: POST
             headers:
+              Authorization: "Bearer {{ ntfy_token }}"
               Title: "Snapshot prune: {{ inventory_hostname }}{{ ' [DRY RUN]' if (dry_run | bool) else '' }}"
               Priority: low
               Tags: scissors
@@ -59,6 +60,7 @@
             url: "{{ ntfy_url }}"
             method: POST
             headers:
+              Authorization: "Bearer {{ ntfy_token }}"
               Title: "Snapshot prune FAILED: {{ inventory_hostname }}"
               Priority: high
               Tags: warning

@@ -1,0 +1,19 @@
+# grimmory.hughboi.cc, with its own certificate. Its old grimmory.talos.hughboi.cc alias was dropped
+# on 2026-12-16 (one name per app). DNS: grimmory.hughboi.cc is a record in
+# network/dns/hughboi.cc.tsv pointing at Traefik (10.10.30.71).
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: grimmory
+  namespace: grimmory
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`grimmory.hughboi.cc`)
+      kind: Rule
+      services:
+        - name: grimmory
+          port: 6060
+  tls:
+    secretName: grimmory-hughboi-tls

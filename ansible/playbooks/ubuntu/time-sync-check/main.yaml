@@ -160,6 +160,7 @@
             url: "{{ ntfy_url }}"
             method: POST
             headers:
+              Authorization: "Bearer {{ ntfy_token }}"
               Title: "Time Sync WARNING: {{ inventory_hostname }}"
               Priority: high
               Tags: clock1
@@ -178,6 +179,7 @@
             url: "{{ ntfy_url }}"
             method: POST
             headers:
+              Authorization: "Bearer {{ ntfy_token }}"
               Title: "Time sync check FAILED: {{ inventory_hostname }}"
               Priority: high
               Tags: warning

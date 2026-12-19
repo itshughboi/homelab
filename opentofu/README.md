@@ -1,3 +1,7 @@
+---
+tags: [area/opentofu, type/readme]
+---
+
 # OpenTofu
 
 Every live folder here is run with OpenTofu (`tofu`) through `scripts/tofu.sh <folder> [plan|apply]`: it gets the state's secrets from SOPS, connects to the state, formats the code and shows a short plan. CI checks every live folder (`tofu fmt` and `validate`).
@@ -5,7 +9,7 @@ Every live folder here is run with OpenTofu (`tofu`) through `scripts/tofu.sh <f
 | Folder | What it does | State | Status |
 |---|---|---|---|
 | [`bootstrap/`](bootstrap/README.md) | Athena (VM 108), which runs the state database | Encrypted file in git | Live |
-| [`vms/`](vms/README.md) | pve-srv-1: the Ubuntu 26.04 cloud-init template (9026), the VMs cloned from it (runner, monitor), and the VMs built by hand long ago, imported (dock-prod, tailscale-gateway) | Postgres, schema `vms` | Live |
+| [`vms/`](vms/README.md) | pve-srv-1: the Ubuntu 26.04 cloud-init template (9026), the VMs cloned from it (runner, monitor, unifi, edge, auth), and the VMs built by hand long ago, imported (dock-prod, tailscale-gateway) | Postgres, schema `vms` | Live |
 | [`talos/`](talos/README.md) | The six Talos VMs on the mini-PC cluster (pve-srv-2/3/4) and the Talos install on them | Postgres, schema `talos` | Live: the cluster was built from it |
 | [`pbs/`](pbs/README.md) | A Proxmox Backup Server VM from code, installed unattended | Postgres, schema `pbs` | Tested on a throwaway VM; the real PBS gets built with it on pve-nas |
 | [`_sunset/`](_sunset/README.md) | The old stateless Athena/dock-prod descriptions (`proxmox/`), the k3s VMs (never built), the old PBS VM file, the BIND9 DNS workspace and UniFi as code | — | Retired |

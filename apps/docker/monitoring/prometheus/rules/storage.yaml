@@ -18,6 +18,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#truenaspoolnotonline
           summary: 'TrueNAS pool {{ $labels.pool }} is not online'
           description: 'The pool is degraded, faulted or gone: a disk has probably failed. Every backup and every NFS app sits on it. In TrueNAS: Storage, then the pool, or zpool status on its shell.'
       # TrueNAS does not export the pool's free space. The datasets have no quotas, so the free space
@@ -28,6 +29,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#truenaspoolspacelow
           summary: 'The TrueNAS pool has {{ $value | humanize1024 }}B free'
           description: 'Seen from the NFS mounts on {{ $labels.instance }}. Below 150 GB: restic, the database dumps, the Talos backups and the NFS apps all write here, and a full pool stops them together. docs/Backup-Recovery.md, "Data retention".'
       - alert: TrueNASPoolSpaceCritical
@@ -36,6 +38,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#truenaspoolspacecritical
           summary: 'The TrueNAS pool has only {{ $value | humanize1024 }}B free'
           description: 'Seen from the NFS mounts on {{ $labels.instance }}. Free space now: a full pool fails every backup and every app that writes to a share.'
       # Synology's own codes: 1 normal, 2 repairing, 3 migrating, 4 expanding, 5 deleting, 6 creating,
@@ -46,6 +49,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#synologyraiddegraded
           summary: 'Synology {{ $labels.raidName }} is {{ if eq $value 12.0 }}crashed{{ else }}degraded{{ end }}'
           description: 'A disk has failed or dropped out (raidStatus {{ $value }}). The PBS datastore and the concert library are on it. In DSM: Storage Manager.'
       - alert: SynologyRaidBusy
@@ -54,6 +58,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#synologyraidbusy
           summary: 'Synology {{ $labels.raidName }} has not been in its normal state for a day (status {{ $value }})'
           description: '2 repairing, 7 syncing, 8 parity check: fine for some hours, not for a day. In DSM: Storage Manager.'
       - alert: SynologyDiskHot
@@ -62,6 +67,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#synologydiskhot
           summary: 'A Synology disk is at {{ $value }} °C'
           description: 'Disk {{ $labels.diskID }} on {{ $labels.instance }} has been above 50 °C for 30 minutes (normal here: mid 30s).'
       - alert: PBSExporterCannotReachPBS
@@ -70,6 +76,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#pbsexportercannotreachpbs
           summary: 'The PBS exporter cannot reach Proxmox Backup Server'
           description: 'PBS is down or refuses the exporter''s token. The backups have their own alerts (BackupStale); this one says the datastore numbers are blind.'
       # Only datastores that still receive backups: a retired one that is full is not a problem.
@@ -81,6 +88,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#pbsdatastorealmostfull
           summary: 'PBS datastore {{ $labels.datastore }} is {{ $value | humanizePercentage }} full'
           description: 'It still receives backups. Prune or garbage-collect before it fills: a full datastore fails every backup job.'
       - alert: PBSDatastoreFull
@@ -91,6 +99,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#pbsdatastorefull
           summary: 'PBS datastore {{ $labels.datastore }} is {{ $value | humanizePercentage }} full'
           description: 'It still receives backups and the next ones will fail. Prune and run garbage collection now.'
       # The verify job runs daily (proxmox/pbs-jobs.json). 1 = the newest snapshot verified fine.
@@ -103,6 +112,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#pbsbackupnotverified
           summary: 'PBS: the newest backup of {{ if $labels.vm_name }}{{ $labels.vm_name }}{{ else }}guest {{ $labels.vm_id }}{{ end }} has not verified for 3 days'
           description: 'Datastore {{ $labels.datastore }}. Either the daily verify job is not running or the snapshot is damaged. In PBS: the datastore, Verify Jobs, and the snapshot''s verify state.'
       # Physical disks only: a VM's virtual disk (type scsi) has no SMART and always reports 0.
@@ -112,6 +122,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#disksmartfailing
           summary: '{{ $labels.instance }}: {{ $labels.disk }} fails its SMART health check'
           description: 'The drive itself says it is failing. Replace it. On the host: smartctl -a {{ $labels.disk }}.'
       - alert: DiskBadSectors
@@ -122,6 +133,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#diskbadsectors
           summary: '{{ $labels.instance }}: {{ $labels.disk }} has {{ $value }} unreadable sectors'
           description: 'Pending or uncorrectable sectors are the usual first sign of a dying disk, before the health check fails. On the host: smartctl -a {{ $labels.disk }}; plan a replacement.'
       # These series come through the cluster. While the cluster still pushes other things, one of
@@ -138,5 +150,6 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#storagemetricsmissing
           summary: 'No {{ $labels.job }} metrics for 30 minutes: the storage alerts for it are blind'
           description: 'The exporter in the storage-exporters namespace stopped, or (truenas) TrueNAS no longer sends: after a TrueNAS upgrade its netdata export has to be set again (docs/9-talos/10-Observability.md).'

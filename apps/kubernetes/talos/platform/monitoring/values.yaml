@@ -5,8 +5,11 @@
 # Watchdog (always firing) -> healthchecks.io every ~50s: if pings stop, healthchecks.io alerts you
 # that the monitoring itself is broken. Credentials are files from the alertmanager-receivers Secret.
 # Monitors/rules/probes are selected cluster-wide (not only release-labelled ones).
+# The cluster's Grafana was retired on 2026-12-16: the central Grafana (grafana.hughboi.cc) has every
+# dashboard and, since the logs move, the cluster's logs ({cluster="talos"}). The settings below are
+# kept for reference; enabled: false is what turns it off.
 grafana:
-  enabled: true
+  enabled: false
   admin:
     existingSecret: grafana-admin
     userKey: admin-user
@@ -82,11 +85,13 @@ grafana:
       maxLines: 1000
 prometheus:
   prometheusSpec:
-    # 15 days so the Uptime dashboard can show 7-day availability. ~0.9 GB/day at ~250k series;
-    # retentionSize caps it below the volume size if series grow. (Resizing an existing volume:
-    # patch the PVC to the new size - Longhorn expands it online - then change it here.)
-    retention: 15d
-    retentionSize: 17GB
+    # Slim (2026-12-16): the history that is read lives in the central Prometheus (remote write
+    # below, cluster="talos"); this one keeps two days, enough for its own rules and its alerts page.
+    # ~0.9 GB/day at ~250k series; retentionSize caps it below the volume if series grow. It still
+    # evaluates the cluster's rules and alerts on its own, so the cluster is watched while the
+    # monitor VM is down (docs/9-talos/10-Observability.md, "Why not agent mode").
+    retention: 2d
+    retentionSize: 3500MB
     # Without a memory request Prometheus is BestEffort: Talos' OOM controller kills it first when
     # a worker runs low, and the scheduler may pack it onto the fullest worker. That crash-looped it
     # on w1 on 2026-10-23 (killed mid WAL replay, each restart left more WAL to replay). The limit
@@ -132,6 +137,9 @@ prometheus:
         #   kubectl -n monitoring label pvc prometheus-kube-prometheus-stack-prometheus-db-prometheus-kube-prometheus-stack-prometheus-0 \
         #     recurring-job.longhorn.io/source=enabled recurring-job-group.longhorn.io/no-backup=enabled
         metadata:
+          # A new name for the 5 Gi volume (2026-12-16): a claim can't shrink, and with a new name the
+          # operator rolls the pod onto a new claim; the old 20 Gi one is left unused, to delete by hand.
+          name: prometheus-db-slim
           labels:
             recurring-job.longhorn.io/source: enabled
             recurring-job-group.longhorn.io/no-backup: enabled
@@ -141,7 +149,7 @@ prometheus:
           - ReadWriteOnce
           resources:
             requests:
-              storage: 20Gi
+              storage: 5Gi   # was 20Gi (docs/9-talos/10-Observability.md, "Moving to a smaller volume")
     additionalScrapeConfigs:
     # bind_exporter runs next to bind9 on Athena (apps/docker/bind9/compose.yaml)
     - job_name: bind9

@@ -1,5 +1,8 @@
-# Web UIs on the Talos lab, all served with Traefik's default wildcard cert.
-# Grafana and Argo CD log in with Pocket ID themselves; Prometheus, Longhorn, Hubble and Headlamp
+# Web UIs on the Talos lab, all served with Traefik's default certificate (*.hughboi.cc and
+# *.talos.hughboi.cc). Names: the cluster's own tools are on plain names (argocd, headlamp, longhorn,
+# hubble, pyrra); *.talos.hughboi.cc is only for what also runs outside the cluster (Prometheus). The
+# cluster's Grafana was retired on 2026-12-16 (central Grafana: grafana.hughboi.cc).
+# Argo CD logs in with Pocket ID itself; Prometheus, Longhorn, Hubble and Headlamp
 # have no login, so the "sso" middleware (routes/sso.yaml, oauth2-proxy) puts Pocket ID in front.
 ---
 apiVersion: traefik.io/v1alpha1
@@ -10,7 +13,7 @@ metadata:
 spec:
   entryPoints: [websecure]
   routes:
-    - match: Host(`argocd.talos.hughboi.cc`)
+    - match: Host(`argo.hughboi.cc`)
       kind: Rule
       services:
         - name: argocd-server
@@ -19,7 +22,7 @@ spec:
     # right away instead of polling every ~3 min. The webhook is unsigned (a signed one needs the
     # secret inside the Helm-managed argocd-secret) and it can only trigger a refresh, so it's
     # locked to Gitea's address instead: anyone else gets 403.
-    - match: Host(`argocd.talos.hughboi.cc`) && PathPrefix(`/api/webhook`)
+    - match: Host(`argo.hughboi.cc`) && PathPrefix(`/api/webhook`)
       kind: Rule
       middlewares:
         - name: webhook-from-gitea
@@ -37,21 +40,6 @@ spec:
   ipAllowList:
     sourceRange:
       - 10.10.10.8/32   # Athena (Gitea)
----
-apiVersion: traefik.io/v1alpha1
-kind: IngressRoute
-metadata:
-  name: grafana
-  namespace: monitoring
-spec:
-  entryPoints: [websecure]
-  routes:
-    - match: Host(`grafana.talos.hughboi.cc`)
-      kind: Rule
-      services:
-        - name: kube-prometheus-stack-grafana
-          port: 80
-  tls: {}
 ---
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
@@ -78,7 +66,7 @@ metadata:
 spec:
   entryPoints: [websecure]
   routes:
-    - match: Host(`longhorn.talos.hughboi.cc`)
+    - match: Host(`longhorn.hughboi.cc`)
       kind: Rule
       middlewares:
         - name: sso   # Pocket ID login (routes/sso.yaml)
@@ -95,7 +83,7 @@ metadata:
 spec:
   entryPoints: [websecure]
   routes:
-    - match: Host(`hubble.talos.hughboi.cc`)
+    - match: Host(`hubble.hughboi.cc`)
       kind: Rule
       middlewares:
         - name: sso   # Pocket ID login (routes/sso.yaml)
@@ -112,11 +100,30 @@ metadata:
 spec:
   entryPoints: [websecure]
   routes:
-    - match: Host(`headlamp.talos.hughboi.cc`)
+    - match: Host(`headlamp.hughboi.cc`)
       kind: Rule
       middlewares:
         - name: sso   # Pocket ID login (routes/sso.yaml)
       services:
         - name: headlamp
           port: 80
+  tls: {}
+---
+# Pyrra: every SLO with its error budget and burn rate (docs/9-talos/19-SLOs.md). No login of its
+# own, so Pocket ID in front.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: pyrra
+  namespace: pyrra
+spec:
+  entryPoints: [websecure]
+  routes:
+    - match: Host(`pyrra.hughboi.cc`)
+      kind: Rule
+      middlewares:
+        - name: sso   # Pocket ID login (routes/sso.yaml)
+      services:
+        - name: pyrra
+          port: 9099
   tls: {}

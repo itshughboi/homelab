@@ -1,0 +1,15 @@
+# cloud-init network config for ns2 (bootstrap/le-potato/prepare-sd.sh copies it to the card).
+# A fixed address, not DHCP: the DNS server must not depend on the DHCP server. Below .100, so the
+# DHCP pool (.100-.200, network/unifi/dhcp.tsv) never hands it out.
+version: 2
+ethernets:
+  lan:
+    match:
+      name: "e*"
+    addresses: [10.10.10.9/24]
+    routes:
+      - to: default
+        via: 10.10.10.254
+    nameservers:
+      addresses: [10.10.10.8]
+      search: [hughboi.cc]

@@ -25,7 +25,10 @@
     "github-actions",
     "kubernetes",
     "terraform",
-    "terraform-version"
+    "terraform-version",
+    "dockerfile",
+    "gomod",
+    "npm"
   ],
   "kubernetes": {
     "managerFilePatterns": [
@@ -62,6 +65,12 @@
     ]
   },
   "customManagers": [
+    {
+      "description": "Versions pinned in CI image Dockerfiles with a '# renovate: datasource=... depName=...' line above an ARG",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.gitea/images/[^/]+/Dockerfile$/"],
+      "matchStrings": ["# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+)\\nARG [A-Z_]+=(?<currentValue>[^\\s]+)"]
+    },
     {
       "description": "Talos version (lab env, Proxmox VM script, installer image in the machine-config patch)",
       "customType": "regex",
@@ -169,10 +178,20 @@
         "docker.io/valkey/valkey",
         "getmeili/meilisearch",
         "ghcr.io/immich-app/postgres",
-        "bbilly1/tubearchivist-es",
         "influxdb"
       ],
       "automerge": false
+    },
+    {
+      "description": "MariaDB: stay on each app's LTS line (11.4 or 11.8). A jump between lines is a database upgrade (dump first, MARIADB_AUTO_UPGRADE), done by hand, not by a Renovate PR (#576 moved Grimmory 11.4 -> 11.8 on 2026-12-16)",
+      "matchPackageNames": [
+        "mariadb"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "major"
+      ],
+      "enabled": false
     },
     {
       "description": "Group all monitoring stack updates (prometheus, grafana, loki, alloy) into one PR",
@@ -248,6 +267,17 @@
       "groupName": "immich"
     },
     {
+      "description": "ghcr.io gives Renovate no release dates, and since Renovate 42 an update without one waits forever under Pending Status Checks: Mealie, Karakeep, Grimmory and Paperless sat there while Trivy counted dozens of fixed critical CVEs in the running images (2026-12-18). Raise them anyway, but never merge one by itself: without the 3-day wait, a person is the guard against a bad release.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "ghcr.io/**"
+      ],
+      "minimumReleaseAgeBehaviour": "timestamp-optional",
+      "automerge": false
+    },
+    {
       "description": "Critical apps: always a PR for a person, even for a patch. Passwords and logins (Vaultwarden, Pocket ID), DNS (AdGuard, Unbound), the automation itself (Semaphore), backups (restic), alert delivery (ntfy), the network controller (UniFi), and apps whose data would hurt to lose or migrate (Immich, Paperless, Home Assistant). Keep this rule last so nothing after it turns automerge back on.",
       "matchPackageNames": [
         "vaultwarden/server",
@@ -266,6 +296,17 @@
       "addLabels": [
         "needs-approval"
       ]
+    },
+    {
+      "description": "setbook (apps/setbook): its Go and Node images, Go modules and web packages in one PR, never merged by itself (a merge builds the image through Semaphore setbook-image, but the pod runs it only after a restart by hand). Keeps the Go image and modules like pgx moving together; go mod tidy keeps go.sum in step.",
+      "matchFileNames": [
+        "apps/setbook/**"
+      ],
+      "groupName": "setbook",
+      "automerge": false,
+      "postUpdateOptions": [
+        "gomodTidy"
+      ]
     }
   ],
   "description": "Renovate for the homelab, run by .gitea/workflows/renovate.yaml as renovate-bot. Policy and how to steer it: docs/Renovate.md",
@@ -281,6 +322,22 @@
   "github-actions": {
     "managerFilePatterns": [
       "/^\\.gitea/workflows/.+\\.ya?ml$/"
+    ]
+  },
+  "dockerfile": {
+    "managerFilePatterns": [
+      "/^apps/setbook/Dockerfile$/",
+      "/^\\.gitea/images/[^/]+/Dockerfile$/"
+    ]
+  },
+  "gomod": {
+    "managerFilePatterns": [
+      "/^apps/setbook/api/go\\.mod$/"
+    ]
+  },
+  "npm": {
+    "managerFilePatterns": [
+      "/^apps/setbook/web/package\\.json$/"
     ]
   }
 }

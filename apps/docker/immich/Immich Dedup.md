@@ -1,3 +1,8 @@
+---
+tags: [area/docker, type/reference]
+reviewed: 2026-12-18
+---
+
 # Immich Duplicate Cleanup
 
 ## Overview
@@ -16,16 +21,7 @@ The `/api/duplicates` endpoint takes several minutes to respond on large librari
 
 This is already in place in `apps/docker/traefik/data/traefik.yaml` under the `https` entrypoint (the CrowdSec middleware in the original snippet is retired and no longer there):
 
-\```yaml
-entryPoints:
-  https:
-    address: ":443"
-    transport:
-      respondingTimeouts:
-        readTimeout: "0s"
-        writeTimeout: "0s"
-        idleTimeout: "0s"
-\```
+\```yaml entryPoints: https: address: ":443" transport: respondingTimeouts: readTimeout: "0s" writeTimeout: "0s" idleTimeout: "0s" \```
 
 A change to that file reaches Traefik through deploy on merge (Semaphore `sops-deploy`, service `traefik`), which recreates the container when a mounted file changed.
 
@@ -45,25 +41,13 @@ Uses Immich's own duplicate detection (`GET /api/duplicates`). For each duplicat
 
 ### Usage
 
-**Dry run (safe, no deletions):**
-\```bash
-python3 immich_dedup.py --url https://eros.hughboi.cc --key YOUR_API_KEY
-\```
+**Dry run (safe, no deletions):** \```bash python3 immich_dedup.py --url https://immich-2.hughboi.cc --key YOUR_API_KEY \```
 
-**Test on first 20 groups (sent to Trash, recoverable):**
-\```bash
-python3 immich_dedup.py --url https://eros.hughboi.cc --key YOUR_API_KEY --execute --limit 20
-\```
+**Test on first 20 groups (sent to Trash, recoverable):** \```bash python3 immich_dedup.py --url https://immich-2.hughboi.cc --key YOUR_API_KEY --execute --limit 20 \```
 
-**Full run (sent to Trash):**
-\```bash
-python3 immich_dedup.py --url https://eros.hughboi.cc --key YOUR_API_KEY --execute
-\```
+**Full run (sent to Trash):** \```bash python3 immich_dedup.py --url https://immich-2.hughboi.cc --key YOUR_API_KEY --execute \```
 
-**Full run, permanent delete (skip Trash):**
-\```bash
-python3 immich_dedup.py --url https://eros.hughboi.cc --key YOUR_API_KEY --execute --force --yes
-\```
+**Full run, permanent delete (skip Trash):** \```bash python3 immich_dedup.py --url https://immich-2.hughboi.cc --key YOUR_API_KEY --execute --force --yes \```
 
 ### Flags
 
@@ -91,13 +75,13 @@ python3 immich_dedup.py --url https://eros.hughboi.cc --key YOUR_API_KEY --execu
 
 \```bash
 # 1. Dry run — verify what it would do
-python3 immich_dedup.py --url https://eros.hughboi.cc --key YOUR_KEY
+python3 immich_dedup.py --url https://immich-2.hughboi.cc --key YOUR_KEY
 
 # 2. Small live test — first 20 groups to Trash
-python3 immich_dedup.py --url https://eros.hughboi.cc --key YOUR_KEY --execute --limit 20
+python3 immich_dedup.py --url https://immich-2.hughboi.cc --key YOUR_KEY --execute --limit 20
 
 # 3. Check Immich Trash looks right, then full run
-python3 immich_dedup.py --url https://eros.hughboi.cc --key YOUR_KEY --execute
+python3 immich_dedup.py --url https://immich-2.hughboi.cc --key YOUR_KEY --execute
 
 # 4. Once happy, empty Trash in Immich UI or re-run with --force
 \```
@@ -105,6 +89,6 @@ python3 immich_dedup.py --url https://eros.hughboi.cc --key YOUR_KEY --execute
 ### Notes
 
 - The fetch step will look frozen for several minutes on large libraries — this is normal
-- Monitor with `docker stats immich_server_eros` to confirm server activity during fetch
+- Monitor with `docker stats immich_server-2` to confirm server activity during fetch
 - After cleanup, run **Administration → Jobs → Duplicate Detection** again to verify clean
 - Revoke the API key after use if it was generated specifically for this task

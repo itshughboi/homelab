@@ -9,7 +9,7 @@
 # 1. Intel Arc A380 (transcoding for Jellyfin, machine learning for Immich): the two modprobe
 #    option files and the VA-API driver packages. A CHANGE to a modprobe file needs a reboot.
 # 2. Kernel settings: moved out of the hand-edited /etc/sysctl.conf into /etc/sysctl.d.
-# 3. systemd-resolved's stub listener off (AdGuard owns port 53): moved out of the hand-edited
+# 3. systemd-resolved's stub listener off (it was AdGuard's port 53 until 2026-12-15; nothing here needs a local stub): moved out of the hand-edited
 #    /etc/systemd/resolved.conf into a drop-in, next to dns.conf from playbooks/ubuntu/dns-client.
 # 4. Checks: the GPU's render device exists and VA-API answers, the kernel settings are live,
 #    nothing of resolved listens on port 53.
@@ -67,7 +67,7 @@
         dest: /etc/systemd/resolved.conf.d/no-stub.conf
         mode: "0644"
         content: |
-          # Managed by ansible/playbooks/docker/host-settings. AdGuard (container) listens on port 53.
+          # Managed by ansible/playbooks/docker/host-settings. Port 53 was AdGuard's until it was retired (2026-12-15); the stub stays off, this host asks BIND.
           [Resolve]
           DNSStubListener=no
 

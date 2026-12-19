@@ -1,3 +1,12 @@
+---
+tags: [area/network, type/reference]
+reviewed: 2026-12-18
+---
+
+# Threat management
+
+Recommended settings, set in the UI (CyberSecure); they are not in git, so whether each one is on today is in `scripts/unifi-audit.sh`'s dump, not on this page.
+
 ## Intrusion Prevention (IPS)
 
 Settings → Cyber Secure → Intrusion Prevention

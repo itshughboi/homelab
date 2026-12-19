@@ -1,7 +1,11 @@
+---
+tags: [area/talos, type/guide]
+reviewed: 2026-12-18
+---
+
 # 7. Ingress, certificates and DNS
 
-Goal: `https://<app>.talos.hughboi.cc` works from any device on the LAN, with a trusted
-certificate, and nobody ever creates a DNS record by hand.
+Goal: `https://<app>.talos.hughboi.cc` works from any device on the LAN, with a trusted certificate, and nobody ever creates a DNS record by hand.
 
 ```text
 ExternalDNS ──(RFC 2136 + TSIG)──► BIND9 10.10.10.8:  *.talos.hughboi.cc  A  10.10.30.71
@@ -9,9 +13,7 @@ cert-manager ──(DNS-01 via Cloudflare API)──► Let's Encrypt ──► 
 browser ──► 10.10.30.71:443 (Cilium L2) ──► Traefik (wildcard cert) ──► IngressRoute ──► app Service
 ```
 
-Install order matters: each tool brings **CRDs** (new object types) that later objects use. By
-hand: install the three charts first, then apply the platform manifests (issuers, certificate,
-routes). Argo CD does the same with sync waves (chapter 9).
+Install order matters: each tool brings **CRDs** (new object types) that later objects use. By hand: install the three charts first, then apply the platform manifests (issuers, certificate, routes). Argo CD does the same with sync waves (chapter 9).
 
 ## 7.1 cert-manager
 
@@ -37,10 +39,7 @@ helm install cert-manager jetstack/cert-manager -n cert-manager --create-namespa
 | `letsencrypt-staging` | Let's Encrypt staging (untrusted, generous limits) | Testing changes |
 | `letsencrypt-production` | Let's Encrypt | The real wildcard |
 
-Both Let's Encrypt issuers use **DNS-01**: cert-manager creates a TXT record
-`_acme-challenge.talos.hughboi.cc` in the **public** `hughboi.cc` zone at Cloudflare, Let's Encrypt
-checks it, and issues. That's the only way to get a wildcard, and nothing needs to be reachable from
-the internet.
+Both Let's Encrypt issuers use **DNS-01**: cert-manager creates a TXT record `_acme-challenge.talos.hughboi.cc` in the **public** `hughboi.cc` zone at Cloudflare, Let's Encrypt checks it, and issues. That's the only way to get a wildcard, and nothing needs to be reachable from the internet.
 
 ### The Cloudflare token
 
@@ -53,8 +52,7 @@ Cloudflare dashboard → **My Profile → API Tokens → Create Token → Custom
 | Client IP filtering | Optional: your WAN IP |
 | TTL | Optional; put a calendar reminder to rotate it |
 
-Use a token for this cluster only, not the one production Traefik uses, so you can revoke one
-without breaking the other. Store it encrypted (chapter 8 shows the manual way):
+Use a token for this cluster only, not the one production Traefik uses, so you can revoke one without breaking the other. Store it encrypted (chapter 8 shows the manual way):
 
 ```bash
 apps/kubernetes/talos/secret.sh put platform cert-manager cloudflare-token-secret cloudflare-token
@@ -69,25 +67,22 @@ kind: Certificate
 metadata: {name: talos-wildcard, namespace: traefik}
 spec:
   secretName: talos-wildcard-tls
-  dnsNames: [talos.hughboi.cc, "*.talos.hughboi.cc"]
+  dnsNames: ["*.talos.hughboi.cc", "*.hughboi.cc"]
   issuerRef: {name: letsencrypt-production, kind: ClusterIssuer}
 ```
 
-Test with **staging first** (Let's Encrypt production allows 5 duplicate certificates a week):
-set `issuerRef.name: letsencrypt-staging`, apply, wait for `READY True`, then switch to
-production.
+Test with **staging first** (Let's Encrypt production allows 5 duplicate certificates a week): set `issuerRef.name: letsencrypt-staging`, apply, wait for `READY True`, then switch to production.
 
 *Verify:*
 
 ```bash
 kubectl -n traefik get certificate talos-wildcard            # READY True
 kubectl get certificaterequests,orders,challenges -A         # while it's issuing
-openssl s_client -connect 10.10.30.71:443 -servername home.talos.hughboi.cc </dev/null 2>/dev/null \
+openssl s_client -connect 10.10.30.71:443 -servername prometheus.talos.hughboi.cc </dev/null 2>/dev/null \
   | openssl x509 -noout -issuer -dates                        # issuer: Let's Encrypt
 ```
 
-cert-manager renews 30 days before expiry. Alerts fire if a certificate is not ready for 10
-minutes or expires within 14 days (chapter 10).
+cert-manager renews 30 days before expiry. Alerts fire if a certificate is not ready for 10 minutes or expires within 14 days (chapter 10).
 
 ## 7.2 Traefik
 
@@ -118,23 +113,21 @@ A route (every app has one, `apps/<app>/ingressroute.yaml`):
 ```yaml
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
-metadata: {name: grafana, namespace: monitoring}
+metadata: {name: prometheus, namespace: monitoring}
 spec:
   entryPoints: [websecure]
   routes:
-    - match: Host(`grafana.talos.hughboi.cc`)
+    - match: Host(`prometheus.talos.hughboi.cc`)
       kind: Rule
       services:
-        - name: kube-prometheus-stack-grafana
-          port: 80
+        - name: kube-prometheus-stack-prometheus
+          port: 9090
   tls: {}          # = the default certificate (the wildcard)
 ```
 
 ## 7.3 ExternalDNS
 
-ExternalDNS watches Services (here: the Traefik Service's hostname annotation) and writes DNS
-records into BIND9 with signed dynamic updates. Records under `talos.hughboi.cc` only, so it can
-never touch production names.
+ExternalDNS watches Services (here: the Traefik Service's hostname annotation) and writes DNS records into BIND9 with signed dynamic updates. Records under `talos.hughboi.cc` only, so it can never touch production names.
 
 The TSIG secret (same key BIND9 trusts, [2.2](02-Build-From-Code.md#22-what-must-exist-first)), stored encrypted:
 
@@ -152,7 +145,7 @@ helm install external-dns external-dns/external-dns -n external-dns --create-nam
 
 | Setting | Why |
 |---|---|
-| `provider: rfc2136`, `--rfc2136-host=10.10.10.8`, zone `hughboi.cc`, key `tsig-key` / `hmac-sha256` | BIND9 dynamic updates, the same mechanism `scripts/dns-records.sh` uses for the other records (`opentofu/bind9` is retired: `opentofu/_sunset/bind9`) |
+| `provider: rfc2136`, `--rfc2136-host=10.10.10.8`, zone `hughboi.cc`, key `tsig-key` / `hmac-sha256` | BIND9 dynamic updates, the same mechanism `scripts/dns-records.sh` uses for the other records (`opentofu/_sunset/bind9` is retired: `opentofu/_sunset/bind9`) |
 | `domainFilters: [talos.hughboi.cc]` | Can't write outside the lab subdomain |
 | `policy: sync`, `registry: txt`, `txtOwnerId: talos-lab`, `txtPrefix: extdns-` | Deletes records it no longer needs, but **only** records it created (TXT ownership markers) |
 | `--rfc2136-axfr` | Reads the zone to see current records (BIND allows AXFR **only with the key**) |
@@ -172,16 +165,18 @@ kubectl -n external-dns logs deploy/external-dns | tail -3   # "All records are 
 
 | URL | Service |
 |---|---|
-| https://argocd.talos.hughboi.cc | Argo CD |
-| https://grafana.talos.hughboi.cc | Grafana |
+| https://argo.hughboi.cc | Argo CD |
 | https://prometheus.talos.hughboi.cc | Prometheus (Pocket ID login through oauth2-proxy) |
-| https://longhorn.talos.hughboi.cc | Longhorn UI (Pocket ID login through oauth2-proxy) |
-| https://hubble.talos.hughboi.cc | Hubble UI (Pocket ID login through oauth2-proxy) |
-| https://headlamp.talos.hughboi.cc | Headlamp, cluster UI (Pocket ID login through oauth2-proxy) |
-| https://home.talos.hughboi.cc | Homepage dashboard (its route is in `apps/homepage/ingressroute.yaml`) |
+| https://longhorn.hughboi.cc | Longhorn UI (Pocket ID login through oauth2-proxy) |
+| https://hubble.hughboi.cc | Hubble UI (Pocket ID login through oauth2-proxy) |
+| https://headlamp.hughboi.cc | Headlamp, cluster UI (Pocket ID login through oauth2-proxy) |
+| https://home.hughboi.cc | Homepage dashboard (its route is in `apps/kubernetes/talos/apps/homepage/ingressroute.yaml`) |
+| https://adguard.hughboi.cc | AdGuard web UI (Pocket ID login through oauth2-proxy; its route is in `apps/kubernetes/talos/apps/adguard/ingressroute.yaml`) |
+
+Names (2026-12-16): the cluster's own tools and every app have one plain name, `<name>.hughboi.cc`, with a record in `network/dns/hughboi.cc.tsv` pointing at 10.10.30.71. `*.talos.hughboi.cc` is only for what also runs outside the cluster: its Prometheus (the central one is on the monitor VM) and its oauth2-proxy (`auth.talos`; the auth VM has `auth.hughboi.cc`). The default certificate covers both `*.hughboi.cc` and `*.talos.hughboi.cc`.
 
 > [!NOTE]
-> Prometheus, Longhorn, Hubble and Headlamp have no login of their own, so their routes carry the `sso` middleware (`platform/routes/sso.yaml`): Traefik forward-auth to **oauth2-proxy + Pocket ID**. Argo CD and Grafana log in with Pocket ID themselves. Details: [chapter 15](15-SSO.md).
+> Prometheus, Longhorn, Hubble and Headlamp have no login of their own, so their routes carry the `sso` middleware (`platform/routes/sso.yaml`): Traefik forward-auth to **oauth2-proxy + Pocket ID**. Argo CD logs in with Pocket ID itself. Details: [chapter 15](15-SSO.md).
 
 ## 7.5 Until Let's Encrypt works: trust the lab CA
 

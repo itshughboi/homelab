@@ -1,0 +1,20 @@
+# Pyrra chart values (argocd/apps/pyrra.yaml). One pod with the operator (SLO objects ->
+# PrometheusRule) and the API/UI (port 9099, pyrra.hughboi.cc behind Pocket ID: routes/ui-routes.yaml).
+# It only talks to the cluster's own Prometheus; nothing leaves the cluster.
+
+# Where the UI reads the SLO numbers, and where its graph links point
+prometheusUrl: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+prometheusExternalUrl: https://prometheus.talos.hughboi.cc
+
+# Generic rules (pyrra_objective, pyrra_availability, pyrra_errors_total ...): one set of series for
+# every SLO, which the central Grafana can graph (they reach it through the remote write).
+genericRules:
+  enabled: true
+
+# Pyrra's own metrics for the cluster's Prometheus (kube-prometheus-stack picks up every ServiceMonitor)
+serviceMonitor:
+  enabled: true
+
+# Its Grafana dashboards are ConfigMaps for a Grafana sidecar; the cluster's Grafana is retired.
+dashboards:
+  enabled: false

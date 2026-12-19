@@ -1,3 +1,7 @@
+---
+tags: [area/opentofu, type/readme]
+---
+
 # bootstrap
 
 Athena (VM 108) on pve-srv-1. It has its own folder because it runs the database that holds every other folder's state ([`apps/docker/tofu-state`](../../apps/docker/tofu-state/README.md)): its own state can't live there (../README.md, State).

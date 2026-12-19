@@ -52,10 +52,6 @@ voltar() {      # voltar <file> <volume>...: archive named volumes, then list th
   for v in "$@"; do args+=(-C "$VOL/$v" --transform "s|^\\./|$v/|" .); done
   tar -czf "$f" "${args[@]}" && tar -tzf "$f" >/dev/null
 }
-paperless_export() {   # Paperless's own, version-independent export (documents + metadata)
-  docker exec paperless-webserver document_exporter ../export --delete --no-progress-bar &&
-  tar -czf "$1" -C "$VOL/paperless-ngx_export/_data" . && tar -tzf "$1" | grep manifest.json >/dev/null
-}
 sqlite_all() {         # every SQLite db under /home/hughboi/data, copied with SQLite's online backup
   python3 - "$out/sqlite" <<'PY'
 import os, sqlite3, sys
@@ -86,15 +82,10 @@ if bad:
 PY
 }
 
-run paperless      "postgres dump"     pg paperless-db "$out/paperless.pgdump"
+# Paperless, Grimmory, ezBookkeeping, Mealie and Karakeep left for Talos on 2026-12-14: their volumes
+# are backed up by Longhorn there, Paperless's documents and Grimmory's books are on TrueNAS.
 run immich-home    "postgres dump"     pg immich_postgres "$out/immich-home.pgdump"
-run immich-eros    "postgres dump"     pg immich_postgres-eros "$out/immich-eros.pgdump"
-run paperless      "document export"   paperless_export "$out/paperless-export.tar.gz"
-run paperless      "volumes"           voltar "$out/paperless-volumes.tar.gz" paperless-ngx_data paperless-ngx_media
-run grimmory       "mariadb dump"      mariadb grimmory-db mariadb-dump "$out/grimmory.sql.gz"
-run ezbookkeeping  "mysql dump"        mariadb ezbookkeeping-mysql mysqldump "$out/ezbookkeeping.sql.gz"
-run mealie         "volume"            voltar "$out/mealie.tar.gz" mealie_data
-run hoarder        "volume"            voltar "$out/hoarder.tar.gz" hoarder_data
+run immich-2    "postgres dump"     pg immich_postgres-2 "$out/immich-2.pgdump"
 run sqlite-dock-prod "sqlite copies"   sqlite_all
 
 failed=()

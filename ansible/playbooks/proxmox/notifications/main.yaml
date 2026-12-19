@@ -8,9 +8,11 @@
 # values after "body" and "value=" are base64, the way Proxmox stores them: ntfy gets the message
 # as body and the title and severity as headers). One member of a cluster is enough: /etc/pve is
 # shared, so the play runs on pve-srv-1 and on pve-srv-2 for the mini PCs.
-# The one secret, Discord's webhook id and token, lives in /etc/pve/priv/notifications.cfg. Its
-# source is ansible/playbooks/proxmox/baseline-secrets.sops.yaml (scripts/proxmox-secrets.sh),
-# decrypted on the controller and written to every installation, pve-srv-1 included, never logged.
+# The secrets live in /etc/pve/priv/notifications.cfg: Discord's webhook id and token, from
+# ansible/playbooks/proxmox/baseline-secrets.sops.yaml (scripts/proxmox-secrets.sh), and the ntfy
+# token of sender "proxmox" (ansible/ntfy-senders.sops.yaml, scripts/ntfy-senders.sh), which the Ntfy
+# target sends as "Authorization: Bearer {{ secrets.token }}" (the header's base64 in the .cfg).
+# Decrypted on the controller and written to every installation, pve-srv-1 included, never logged.
 # Until 2026-12-01 pve-srv-1 was the reference, so a rebuilt pve-srv-1 needed it re-typed in the UI.
 #
 # PBS has the same notification system and gets the same treatment in the last play, from
@@ -47,9 +49,20 @@
         fail_msg: "no proxmox_notifications_priv with a Discord target in {{ baseline_secrets }} (scripts/proxmox-secrets.sh)"
         quiet: true
 
+    - name: The ntfy token of sender "proxmox"
+      ansible.builtin.command: sops -d --extract '["senders"]["proxmox"]["token"]' {{ ntfy_senders_file | quote }}
+      delegate_to: localhost
+      register: ntfy_secret
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    # The Discord section from SOPS as it is, and a Ntfy section with the token (base64, as
+    # Proxmox and PBS store secret values).
     - name: Kept for the plays below
       ansible.builtin.set_fact:
-        notif_priv: {content: "{{ (notif_secret.stdout ~ '\n') | b64encode }}"}
+        notif_priv:
+          content: "{{ (notif_secret.stdout | regex_search('webhook: Discord\n(?:[ \t]+[^\n]*\n?)+') | trim ~ '\n\nwebhook: Ntfy\n\tsecret name=token,value=' ~ (ntfy_secret.stdout | trim | b64encode) ~ '\n') | b64encode }}"
       no_log: true
 
 - name: Proxmox notifications
@@ -121,16 +134,16 @@
         mode: "0640"
         backup: true
 
-    # The Discord section of the secrets, plus an empty section for Ntfy: a webhook target
-    # only exists for PBS if it has an entry in this file too, even one without secrets. Without
-    # it the target is silently skipped ("endpoint 'Ntfy' does not exist", first run 2026-11-30).
-    - name: Secrets (the Discord webhook, from SOPS)
+    # The same two sections as on Proxmox: Discord's webhook and Ntfy's token. A webhook target only
+    # exists for PBS if it has an entry in this file too ("endpoint 'Ntfy' does not exist" when it
+    # was missing, first run 2026-11-30).
+    - name: Secrets (the Discord webhook and the ntfy token, from SOPS)
       ansible.builtin.copy:
         dest: /etc/proxmox-backup/notifications-priv.cfg
         owner: root
         group: backup
         mode: "0640"   # PBS's own services run as the user "backup" and must read it
-        content: "webhook: Ntfy\n\n{{ priv | regex_search('webhook: Discord\\n(?:[ \\t]+[^\\n]*\\n?)+') }}\n"
+        content: "{{ priv }}"
       no_log: true
 
     - name: PBS reads them back

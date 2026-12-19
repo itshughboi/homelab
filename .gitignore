@@ -120,6 +120,7 @@ apps/docker/monitoring/prometheus/alertmanager.yml
 # Traefik Cloudflare DNS token — decrypted at deploy from cf_api_token.txt.sops.
 # The plaintext must never be committed; only the .sops version is tracked.
 apps/docker/traefik/cf_api_token.txt
+apps/docker/edge/cf_api_token.txt
 
 # ezbookkeeping.ini is NOT used by the container (it reads secrets from env /
 # .env.sops). The old committed copy held stale plaintext secret_key + DB creds.
@@ -144,6 +145,7 @@ stress-reports/
 # Decrypted on deploy from the *.sops files next to them; never commit these.
 apps/docker/monitoring/alertmanager/discord-webhook-url
 apps/docker/monitoring/alertmanager/healthchecks-url
+apps/docker/monitoring/alertmanager/ntfy-token
 apps/docker/monitoring/pve-exporter/pve.yml
 apps/docker/monitoring/pve-exporter/pve.yaml
 
@@ -161,5 +163,11 @@ apps/docker/_sunset/wazuh/config/wazuh_dashboard/wazuh.yml
 
 # Certificates and key bundles (private keys are covered by *.key/*.pem above)
 *.crt
+# The lab CA's certificate is public on purpose: every host trusts it (docs/5-security/Lab-CA.md)
+!ansible/files/lab-ca.crt
 *.p12
 *.pfx
+
+# Python bytecode (a test run on a checkout must never add it)
+__pycache__/
+*.pyc

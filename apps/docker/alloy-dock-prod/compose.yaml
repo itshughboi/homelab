@@ -8,7 +8,7 @@
 #   - intel-gpu-exporter: Intel Arc A380 usage (built here), scraped by alloy.
 #
 # The `metrics` network: the stacks whose exporters Alloy scrapes join it as an external network
-# (adguard's unbound-exporter, jellyfin's jellyfin-exporter). It is created
+# (jellyfin's jellyfin-exporter). It is created
 # here, so this stack comes up before them (it sorts first in deploy-targets.txt).
 
 x-logging: &logging
@@ -22,7 +22,7 @@ x-logging: &logging
 services:
 
   # Ships dock-prod /var/log/*, every container's json-file log, the UniFi gateway's syslog
-  # (:1515, published as 1542) and the AdGuard query log (JSON); scrapes the exporters and pushes
+  # (:1515, published as 1542); scrapes the exporters and pushes
   # their metrics. See config.alloy.
   alloy:
     container_name: alloy
@@ -34,18 +34,19 @@ services:
       - apparmor:unconfined
     command:
       - run
+      - --disable-reporting   # no usage report to stats.grafana.org (docs/5-security/Telemetry.md)
       - --server.http.listen-addr=0.0.0.0:12345
       - --storage.path=/var/lib/alloy/data
       - /etc/alloy/config.alloy
     volumes:
       - ./config.alloy:/etc/alloy/config.alloy:ro
+      - /etc/lab-tls:/etc/lab-tls:ro   # this host's certificate for Loki (lab-tls playbook)
       # File positions and the WAL. Started as a copy of promgraftail's volume (README, "Moved from
       # promgraftail"), so the move neither re-sent old log lines nor skipped new ones.
       - alloy_data:/var/lib/alloy/data
       - /var/log:/var/log:ro
       # Read-only log files of json-file containers; the Docker socket is NOT mounted.
       - /var/lib/docker/containers:/var/lib/docker/containers:ro
-      - /home/hughboi/data/adguard/work/data:/adguard-querylog:ro
     ports:
       - "127.0.0.1:12345:12345"   # Alloy UI (localhost only; alloy.hughboi.cc through Traefik)
       - "1542:1515/udp"           # UniFi gateway syslog (config.alloy, "unifi")

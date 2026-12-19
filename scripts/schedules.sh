@@ -83,7 +83,7 @@ for h in "${HOSTS[@]}"; do
       timer)   [[ $c == enabled || $c == static ]] && st="" || st=" ($c)"
                [[ $f == - ]] && f=""
                row "$name" "$a (systemd timer)$st" "\`$(esc "${b% }")\`" "$d" "$e" "$(esc "$f")"
-               grep -qE "[(|]${a}[)|]" "$RULES" 2>/dev/null || echo "$name: $a.timer" >> "$D/unwatched" ;;
+               grep -qE "([(|]${a}[)|]|\"${a}\\.timer\")" "$RULES" 2>/dev/null || echo "$name: $a.timer" >> "$D/unwatched" ;;
       cron)    echo "$name: $a" >> "$D/cron"
                row "$name" "$a (cron)" "\`$(esc "$(awk '{print $1,$2,$3,$4,$5}' <<<"$b")")\`" "-" "-" "$(esc "$(cut -d' ' -f6- <<<"$b" | cut -c1-90)")" ;;
       pvejob)  [[ $c == 0 ]] && st=" (disabled)" || st=""
@@ -127,4 +127,5 @@ fi
 if [[ -s $D/cron ]]; then
   { echo; echo "Jobs in plain cron (the rule is a systemd timer installed by a playbook):"; sort -u "$D/cron" | sed 's/^/  /'; } >&2
 fi
-if [[ $WRITE == --write ]]; then cp "$D/out.md" "$OUT"; echo; echo "wrote $OUT: commit it"; fi
+# The page gets the front matter every doc has (docs/Writing-Docs.md, "Tags"); the terminal doesn't
+if [[ $WRITE == --write ]]; then { printf -- '---\ntags: [area/ansible, type/reference]\n---\n\n'; cat "$D/out.md"; } > "$OUT"; echo; echo "wrote $OUT: commit it"; fi

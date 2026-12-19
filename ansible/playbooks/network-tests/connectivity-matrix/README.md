@@ -1,3 +1,8 @@
+---
+tags: [area/ansible, type/readme]
+reviewed: 2026-12-18
+---
+
 # connectivity-matrix
 
 Full-mesh ICMP reachability test. Every host in the inventory pings every other host and reports a pass/fail grid. The final play compiles all results into a single summary and fails the run if any pair is unreachable.
@@ -33,22 +38,22 @@ Per-host results are fetched to `/tmp/connectivity-matrix/<hostname>.txt`. A com
 
 ```
 ===== Connectivity Matrix =====
-Source: proxmox-01 (10.10.10.10)
+Source: dock-prod (10.10.10.10)
 Timestamp: 2026-05-19T10:00:00+0000
 
-[ OK ] proxmox-02 (10.10.10.11)
-[ OK ] proxmox-03 (10.10.10.12)
-[ OK ] k3s-node-01 (10.10.20.10)
-[ OK ] k3s-node-02 (10.10.20.11)
+[ OK ] runner (10.10.10.11)
+[ OK ] monitor (10.10.10.12)
+[ OK ] pve-srv-2 (10.10.10.2)
+[ OK ] pve-srv-3 (10.10.10.3)
 ```
 
 **With a failure:**
 
 ```
-[ OK ] proxmox-02 (10.10.10.11)
-[ OK ] proxmox-03 (10.10.10.12)
-[FAIL] k3s-node-01 (10.10.20.10) — 100% packet loss
-[FAIL] k3s-node-02 (10.10.20.11) — 100% packet loss
+[ OK ] runner (10.10.10.11)
+[ OK ] monitor (10.10.10.12)
+[FAIL] pve-srv-2 (10.10.10.2) — 100% packet loss
+[FAIL] pve-srv-3 (10.10.10.3) — 100% packet loss
 ```
 
 **Final summary:**

@@ -1,3 +1,8 @@
+---
+tags: [area/network, type/reference]
+reviewed: 2026-12-18
+---
+
 
 
 | Spec         | Value                     |
@@ -15,5 +20,4 @@
 | wlp4s0 |          | Network Device | No     | No        | No         |              |               |              | WiFi — not used                          |
 
 
-C8FFBF03F350 (Realtek)
-C8FFBF03F351 (Intel I226-V)
+C8FFBF03F350 (Realtek) C8FFBF03F351 (Intel I226-V)

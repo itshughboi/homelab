@@ -1,0 +1,31 @@
+# Tetragon: eBPF runtime security, watching only: which shells and network tools start inside the
+# app containers, as events in the central Loki and an alert (docs/9-talos/21-Runtime-Security.md).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: tetragon
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: talos
+  sources:
+    - repoURL: https://helm.cilium.io
+      chart: tetragon
+      targetRevision: 1.8.0
+      helm:
+        releaseName: tetragon
+        valueFiles:
+          - $values/apps/kubernetes/talos/platform/tetragon/values.yaml
+    - repoURL: http://10.10.10.8:3000/hughboi/homelab.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-system   # Talos exempts kube-system from Pod Security: the agent needs host PID and BPF
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [ServerSideApply=true]
+    retry:
+      limit: 5
+      backoff: {duration: 30s, factor: 2, maxDuration: 10m}

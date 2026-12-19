@@ -1,0 +1,63 @@
+# Where Grimmory keeps things (since its move from Docker, 2026-12-14):
+# - the books and the import folder: TrueNAS, the dataset "The Archive/Grimmory" (owned by the
+#   service user grimmory; storage/truenas), as the folders books/ and bookdrop/ of one share. They
+#   survive a rebuilt cluster untouched: the new cluster mounts the same share.
+# - the app's own data (covers, settings) and the database: Longhorn. A database never goes on NFS.
+# Retain + Prune=false (components/keep-volumes): nothing on the share is ever deleted with these.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: grimmory-files
+spec:
+  capacity:
+    storage: 1Ti                 # a label only: NFS does not enforce it
+  accessModes:
+    - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:                      # bound to this claim only
+    namespace: grimmory
+    name: grimmory-files
+  nfs:
+    server: 10.10.40.5           # TrueNAS on the storage VLAN, through the nodes' net1 (talos/lab/nodes)
+    path: /mnt/The Archive/Grimmory
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: grimmory-files
+  namespace: grimmory
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: ""
+  volumeName: grimmory-files
+  resources:
+    requests:
+      storage: 1Ti
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: grimmory-data
+  namespace: grimmory
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: longhorn
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: grimmory-mariadb
+  namespace: grimmory
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: longhorn
+  resources:
+    requests:
+      storage: 5Gi

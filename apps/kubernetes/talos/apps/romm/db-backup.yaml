@@ -26,7 +26,7 @@ spec:
             seccompProfile: {type: RuntimeDefault}
           initContainers:
             - name: dump
-              image: mariadb:11.8.6           # the tag comes from kustomization.yaml (images:)
+              image: mariadb:11.8.9           # the tag comes from kustomization.yaml (images:)
               env:
                 - name: MYSQL_PWD             # read by the client, so the password is not in the command
                   valueFrom:

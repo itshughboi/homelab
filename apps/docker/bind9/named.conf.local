@@ -1,18 +1,31 @@
-// Authoritative zones. Every client bind9 serves (allow-query in named.conf.options) gets these
-// plus full recursion from the root servers (no forwarders, DNSSEC-validated).
-// The IoT and Guest WiFi networks don't use bind9: their DHCP hands out AdGuard (10.10.10.10)
-// directly. Nothing forwards between AdGuard and bind9 in either direction.
+// Authoritative zones. Every client bind9 serves (allow-query in named.conf.options) gets these,
+// and outside names through the Unbound sidecar (forwarders in named.conf.options, DNSSEC-validated).
+// IoT, Home and Guest don't use bind9: their DHCP hands out Quad9 (network/unifi/dhcp.tsv).
+
+// The secondary BIND on ns2 (10.10.10.9, apps/docker/bind9-secondary) copies both zones: every
+// change sends it a NOTIFY, and it pulls with its own key. Transfers stay key-only: "tsig-key" for
+// ExternalDNS and the deploy checks, "ns2-transfer" for the secondary.
 
 zone "hughboi.cc" {
     type master;
     file "/etc/bind/zones/db.hughboi.cc";
-    update-policy { grant tsig-key zonesub any; }; // dynamic updates (Terraform, ExternalDNS)
+    // Dynamic updates. tsig-key: the whole zone (scripts/dns-records.sh, OpenTofu), only on Athena.
+    // externaldns: only talos.hughboi.cc and the names under it (the Talos cluster's ExternalDNS, audit S-15).
+    update-policy {
+        grant tsig-key zonesub any;
+        grant externaldns subdomain talos.hughboi.cc. any;
+    };
+    // externaldns reads the zone too (--rfc2136-axfr: how it sees what exists); reading changes nothing.
+    allow-transfer { key "tsig-key"; key "ns2-transfer"; key "externaldns"; };
+    also-notify { 10.10.10.9 key "ns2-transfer"; };
 };
 
 // PTR record file. Optional as with my setup the forward lookup resolves already
 zone "10.10.10.in-addr.arpa" {
     type master;
     file "/etc/bind/zones/db.10.10.10";
+    allow-transfer { key "tsig-key"; key "ns2-transfer"; };
+    also-notify { 10.10.10.9 key "ns2-transfer"; };
 };
 
 // zone "10.10.20.in-addr.arpa" — no db.10.10.20 zone file exists yet; add one before uncommenting

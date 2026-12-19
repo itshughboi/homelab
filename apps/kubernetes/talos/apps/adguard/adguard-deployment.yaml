@@ -34,21 +34,30 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       initContainers:
-        # Seeds the initial AdGuardHome.yaml from the ConfigMap if the PVC is empty.
-        # Once AdGuard writes its own config, this is a no-op on subsequent restarts.
+        # Git owns the config: on every start, AdGuardHome.yaml from the ConfigMap (AdGuardHome.yaml
+        # in this folder) replaces the running one, so web UI changes last only until a restart.
+        # The web UI's own login (behind Pocket ID) comes from the Secret adguard-users: the user
+        # "breakglass" with its bcrypt hash. Without the Secret the UI has no login of its own.
         - name: seed-config
           image: busybox:1.36
+          env:
+            - name: BREAKGLASS_HASH
+              valueFrom:
+                secretKeyRef: {name: adguard-users, key: BREAKGLASS_HASH, optional: true}
           command:
             - sh
             - -c
             - |
-              if [ ! -f /conf/AdGuardHome.yaml ]; then
-                echo "Seeding initial AdGuard config from ConfigMap..."
-                cp /seed/AdGuardHome.yaml /conf/AdGuardHome.yaml
-                echo "Done."
+              set -e
+              if [ -n "$BREAKGLASS_HASH" ]; then
+                printf 'users:\n- name: breakglass\n  password: %s\n' "$BREAKGLASS_HASH" > /tmp/users
               else
-                echo "Config already exists, skipping seed."
+                printf 'users: []\n' > /tmp/users
               fi
+              sed -e '/^users: \[\]/{r /tmp/users' -e 'd' -e '}' /seed/AdGuardHome.yaml > /conf/AdGuardHome.yaml.new
+              grep -q '^users:' /conf/AdGuardHome.yaml.new
+              mv /conf/AdGuardHome.yaml.new /conf/AdGuardHome.yaml
+              echo "AdGuardHome.yaml written from git"
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -61,7 +70,7 @@ spec:
               mountPath: /conf
       containers:
         - name: adguard-home
-          image: adguard/adguardhome:v0.107.77
+          image: adguard/adguardhome:v0.107.80
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false

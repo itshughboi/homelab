@@ -11,7 +11,7 @@
   hosts: all
   become: true
   vars:
-    gateway_ip: "10.10.10.1"
+    gateway_ip: "10.10.10.254"   # the UXG on Management (network/unifi/networks.tsv); .1 is pve-srv-1
     results_dir: "/tmp/arp-results"
 
   tasks:

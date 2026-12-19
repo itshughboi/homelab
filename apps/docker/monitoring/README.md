@@ -1,3 +1,8 @@
+---
+tags: [area/monitoring, type/readme]
+reviewed: 2026-12-18
+---
+
 # Monitoring: the central stack
 
 The central metrics, logs and alerting for the whole lab, on the **monitor VM** (`10.10.10.12`, VM 112, `opentofu/vms`). It sits outside the Talos cluster and off the Docker hosts it watches, so a dead cluster or a dead dock-prod can't hide itself. Until 2026-12-07 it was the `promgraftail` stack on dock-prod; InfluxDB and Telegraf were retired in the same move ([`_sunset/telegraf-influxdb`](../_sunset/telegraf-influxdb/README.md)).
@@ -7,21 +12,34 @@ The central metrics, logs and alerting for the whole lab, on the **monitor VM** 
 | Container | Image | Reached at | Purpose |
 |---|---|---|---|
 | `prometheus` | `prom/prometheus` | `http://10.10.10.12:9090` (LAN); `metrics.hughboi.cc` write and query paths for the Talos nodes only | Scrapes, evaluates the alert rules, receives remote write (Talos cluster, dock-prod's Alloy). 30 days, 40 GB cap |
-| `alertmanager` | `quay.io/prometheus/alertmanager` | https://alertmanager.hughboi.cc (LAN + Tailscale) | Routes every alert in the lab: ntfy first, Discord second, Watchdog to healthchecks.io. HA pair with the Talos Alertmanager (gossip on `10.10.10.12:9094`) |
+| `alertmanager` | `quay.io/prometheus/alertmanager` | https://alertmanager.hughboi.cc (LAN + Tailscale, Pocket ID login; the Talos nodes reach `/api/v2/alerts` without one) | Routes every alert in the lab: ntfy first, Discord second, Watchdog to healthchecks.io. HA pair with the Talos Alertmanager (gossip on `10.10.10.12:9094`) |
 | `grafana` | `grafana/grafana` | https://grafana.hughboi.cc | Dashboards. Pocket ID login |
-| `loki` | `grafana/loki` | `http://10.10.10.12:3100`; `loki.hughboi.cc` for the Talos nodes only | Logs of every Docker host, 45 days |
+| `loki` | `grafana/loki` | through `loki-gate`; `loki.hughboi.cc` for the Talos nodes only | Logs of every Docker host, 45 days |
+| `loki-gate` | `traefik` | `https://10.10.10.12:3101` (mutual TLS, lab CA); `http://10.10.10.12:3100` while senders move | Loki's front door: every sender shows its own lab CA certificate |
 | `blackbox` | `quay.io/prometheus/blackbox-exporter` | — | The uptime checks (`prometheus/uptime-targets.yaml`) |
 | `pve-exporter` | `prompve/prometheus-pve-exporter` | — | Proxmox VMs, hosts and storage ([`pve-exporter/README.md`](pve-exporter/README.md)) |
 | `alloy` | `grafana/alloy` | — | This VM's own `/var/log` and container logs to the Loki next to it |
 | `cadvisor` | `ghcr.io/google/cadvisor` | — | This VM's per-container numbers (job `cadvisor`, `host="monitor"`) |
 
-The `*.hughboi.cc` names are file routes in Traefik on dock-prod ([`traefik/data/config.yaml`](../traefik/data/config.yaml)), with the allow lists `lan-and-tailscale`, `loki-senders-only` and `talos-nodes-only` defined there. Grafana and Alertmanager publish their ports on `10.10.10.12` for Traefik only.
+The `*.hughboi.cc` names are routes in the edge VM's Traefik ([`edge/dynamic/routes.yaml`](../edge/dynamic/routes.yaml)), with the allow lists `lan-and-tailscale`, `loki-senders-only` and `talos-nodes-only` defined there. dock-prod's Traefik still has the old routes, but DNS sends the names to the edge. Grafana and Alertmanager publish their ports on `10.10.10.12` for Traefik only.
+
+## Loki's front door
+
+Everything outside this stack reaches Loki through `loki-gate`: port 3101 asks every sender for a certificate from the lab CA (docs/5-security/Lab-CA.md; each host gets its own from `ansible/playbooks/ubuntu/lab-tls`). The old plain port 3100 stays open while the senders move, then `LOKI_PLAIN=off` in `compose.yaml` closes it. This stack's own Grafana, Alloy and Prometheus still use `loki:3100` on the stack's network.
+
+### Who still uses the plain port
+
+On the monitor VM; empty for a day means `LOKI_PLAIN=off` can go in:
+
+```sh
+docker logs --since 12h loki-gate 2>&1 | jq -r 'select(.entryPointName == "loki") | .ClientHost' | sort | uniq -c
+```
 
 ## How data gets in
 
 ```text
 dock-prod   Alloy (apps/docker/alloy-dock-prod) ── logs ───────────────► Loki        10.10.10.12:3100
-            scrapes Traefik, unifi-poller, unbound,
+            scrapes Traefik, unifi-poller,
             GPU, Jellyfin, cAdvisor, itself ────── remote write ───────► Prometheus  10.10.10.12:9090
 Athena      Alloy (apps/docker/alloy-athena) ───── logs ───────────────► Loki
             cAdvisor 10.10.10.8:18080, Alloy :12345 ◄── scraped ──────── Prometheus
@@ -30,7 +48,7 @@ Talos       Prometheus ── remote write via Traefik (metrics.hughboi.cc) ► 
 hosts       node exporters, Proxmox API, blackbox probes ◄── scraped ─── Prometheus
 ```
 
-dock-prod pushes instead of being scraped, so nothing on dock-prod publishes a port for monitoring. The jobs it pushes keep the names they had (`traefik`, `unifipoller`, `unbound`, `intel_gpu`, `jellyfin`, `cadvisor` and `alloy` with `host="dock-prod"`), so dashboards and rules did not change. They are defined in [`../alloy-dock-prod/config.alloy`](../alloy-dock-prod/config.alloy), not in `prometheus/prometheus.yaml`. If that Alloy stops, `LogShipperSilent` fires (its series stop arriving rather than turning 0). It waits until Prometheus has run for 15 minutes: Prometheus refuses pushes while it starts up, so every redeploy of this stack leaves a short hole that is not Alloy's fault. Prometheus scrapes itself (job `prometheus`) for that start time.
+dock-prod pushes instead of being scraped, so nothing on dock-prod publishes a port for monitoring. The jobs it pushes keep the names they had (`traefik`, `unifipoller`, `intel_gpu`, `jellyfin`, `cadvisor` and `alloy` with `host="dock-prod"`), so dashboards and rules did not change. They are defined in [`../alloy-dock-prod/config.alloy`](../alloy-dock-prod/config.alloy), not in `prometheus/prometheus.yaml`. If that Alloy stops, `LogShipperSilent` fires (its series stop arriving rather than turning 0). It waits until Prometheus has run for 15 minutes: Prometheus refuses pushes while it starts up, so every redeploy of this stack leaves a short hole that is not Alloy's fault. Prometheus scrapes itself (job `prometheus`) for that start time.
 
 ## Config files
 
@@ -77,7 +95,11 @@ Scraped here (`prometheus/prometheus.yaml`): `node` (every host's node exporter,
 
 ### Reaching Prometheus
 
-The UI and API are on `http://10.10.10.12:9090`, with no login, but only for you over Tailscale and for dock-prod (Traefik, its Alloy, Homepage): a firewall on this VM drops everyone else ([below](#who-can-reach-the-ports)). If you're on the LAN without Tailscale, use Grafana, or a tunnel: `ssh -N -L 9090:10.10.10.12:9090 hughboi@10.10.10.12`, then `http://localhost:9090`. Rules and their state are also in Grafana → Alerting → Alert rules (data-source-managed section).
+Through `loki-gate`, like Loki: `https://10.10.10.12:9091` (Prometheus: UI, API, remote write) and `https://10.10.10.12:9095` (Alertmanager's API) ask every client for a lab CA certificate (docs/5-security/Lab-CA.md). dock-prod's Alloy and the log-shipper hosts write there with their own; the edge Traefik uses its own for `metrics.hughboi.cc` and `alertmanager.hughboi.cc`. Plain `http://10.10.10.12:9090` and `:9093` still answer through the gate while clients move; `METRICS_PLAIN=off` in `compose.yaml` closes them. To look at Prometheus yourself, use Grafana (Explore), which reaches it inside the stack. Who still uses the plain ports (on the monitor VM; empty for a day means ready to close):
+
+```sh
+docker logs --since 12h loki-gate 2>&1 | jq -r 'select(.entryPointName == "prom" or .entryPointName == "am") | "\(.entryPointName) \(.ClientHost)"' | sort | uniq -c
+```
 
 Alert rules, one file per subject in `prometheus/rules/`:
 
@@ -99,7 +121,7 @@ Policy for where alerts go: [docs/Notifications.md](../../../docs/Notifications.
 
 ## Alertmanager
 
-Every alert in the lab ends up here and in its HA peer in the Talos cluster (`10.10.30.74`). The two gossip on 9094 (TCP and UDP; UniFi allows Talos → `10.10.10.12:9094`) and must share `--cluster.label=monitoring/kube-prometheus-stack-alertmanager`. Check the pair: UI → Status → Cluster shows 2 peers, or `curl -s https://alertmanager.hughboi.cc/api/v2/status | jq .cluster`. ntfy runs on dock-prod: with dock-prod down, Discord and healthchecks.io still reach you.
+Every alert in the lab ends up here and in its HA peer in the Talos cluster (`10.10.30.74`). The two gossip on 9094 (TCP and UDP; UniFi allows Talos → `10.10.10.12:9094`) and must share `--cluster.label=monitoring/kube-prometheus-stack-alertmanager`. Check the pair: UI → Status → Cluster shows 2 peers. ntfy runs on this VM too (`apps/docker/ntfy`): with this VM down, the Talos Alertmanager still reaches Discord, and healthchecks.io notices the missing Watchdog.
 
 ## Who can reach the ports
 
@@ -107,19 +129,20 @@ Grafana, Loki, Prometheus and Alertmanager have no login of their own (Grafana's
 
 | Port | Who | Why |
 |---|---|---|
-| 3000 Grafana | dock-prod | Traefik (grafana.hughboi.cc) |
-| 3100 Loki | dock-prod, Athena | The two Alloys; Traefik (loki.hughboi.cc, the Talos nodes); the Vaultwarden vacuum playbook |
-| 9090 Prometheus | dock-prod, Tailscale | dock-prod's Alloy (remote write), Traefik (metrics.hughboi.cc), Homepage; you |
-| 9093 Alertmanager | dock-prod, Tailscale | Traefik (alertmanager.hughboi.cc); you |
+| 3000 Grafana | edge, dock-prod | Traefik (grafana.hughboi.cc) |
+| 3100 Loki, 3101 over mutual TLS | Athena, dock-prod, runner, unifi, edge, auth | The Alloys; Traefik (loki.hughboi.cc, the Talos nodes); the Vaultwarden vacuum playbook |
+| 9090 Prometheus, 9091 over mutual TLS | dock-prod, runner, unifi, edge, auth; Tailscale on 9090 | The Alloys (remote write), Traefik (metrics.hughboi.cc), Homepage; you |
+| 9093 Alertmanager, 9095 over mutual TLS | edge, dock-prod; Tailscale on 9093 | Traefik (alertmanager.hughboi.cc); you |
+| 2586 ntfy | edge | Traefik (ntfy.hughboi.cc) |
 | 9094 gossip, TCP and UDP | the six Talos nodes | The Talos Alertmanager |
 
 The list is `published_ports_allow` in [`ansible/inventories/host_vars/monitor.yaml`](../../../ansible/inventories/host_vars/monitor.yaml), applied by [`playbooks/docker/published-ports-firewall`](../../../ansible/playbooks/docker/published-ports-firewall/main.yaml) (also part of `ubuntu/setup-monitor`). A new client is a line there and a run of that playbook. Anything dropped is logged: `sudo journalctl -k --grep published-ports-drop` on this VM shows who tried.
 
 ## Known gaps
 
-- Inside those sources there is still no login: anything running on dock-prod can read every log and silence alerts. Loki and Alertmanager authentication is #241.
+- On the plain ports there is still no login: anything running on an allowed host can read every log and silence alerts. The mutual-TLS ports (3101, 9091, 9095) close that once every sender has moved and the plain ones go (`LOKI_PLAIN=off`, `METRICS_PLAIN=off` in `compose.yaml`).
 - Your Mac arrives through the Tailscale gateway with its address replaced by the gateway's (`10.10.80.10`), so every tailnet device the Tailscale policy lets into Management passes too.
-- The Talos cluster still reaches Prometheus and Loki through Traefik on dock-prod, so with dock-prod down the cluster's metrics stop arriving (its own Prometheus keeps 15 days).
+- The Talos cluster reaches Prometheus and Loki through the edge Traefik, so with the edge down the cluster's metrics stop arriving (its own Prometheus keeps two days).
 
 ## Troubleshooting
 

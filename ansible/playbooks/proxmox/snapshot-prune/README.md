@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # snapshot-prune
 
 Deletes old `ansible-*` snapshots across all Proxmox nodes. Companion to `snapshot-all-vms`.

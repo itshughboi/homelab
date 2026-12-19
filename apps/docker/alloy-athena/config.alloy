@@ -17,7 +17,13 @@
 // basic auth + a tenant when Loki's auth is turned on.
 loki.write "default" {
   endpoint {
-    url = "http://10.10.10.12:3100/loki/api/v1/push"
+    url = "https://10.10.10.12:3101/loki/api/v1/push"
+    // Mutual TLS with Loki's gate: this host's own lab CA certificate (ansible/playbooks/ubuntu/lab-tls)
+    tls_config {
+      ca_file   = "/etc/lab-tls/ca.crt"
+      cert_file = "/etc/lab-tls/host.crt"
+      key_file  = "/etc/lab-tls/host.key"
+    }
   }
 }
 

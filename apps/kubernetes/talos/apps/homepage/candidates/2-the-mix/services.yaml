@@ -1,0 +1,340 @@
+# homepage-test (https://home-test.talos.hughboi.cc): "the mix" layout. Tiles are grouped by WHERE
+# they run, not by what they are: a status rail (alerts, backups, storage) on the left, then the
+# rack: the four Proxmox hosts, the VMs on pve-srv-1 with their apps, and the Talos cluster.
+# custom.css ("THE MIX") places the groups; the group names here are what it and settings.yaml key on.
+#
+# 2026-12-15: custom.js draws the page and reads only the four widgets it proxies through (Unifi,
+# Synology, TrueNAS, PBS) plus every siteMonitor. The other widgets and the pod-status keys
+# (namespace/app/podSelector) are gone: the hidden fallback tiles fetched them on every load.
+#
+# The notes below are from the real dashboard's file; those about other widgets are history.
+#
+#
+# - siteMonitor: in-cluster HTTP check (no TLS/DNS dependency) = the card's dot.
+# - namespace + app/podSelector: pod status, CPU and memory from the Kubernetes API (shown on hover,
+#   see custom.css). Cards without a web UI show the pod status as their dot.
+# - Proxmox and Storage are full-width rows with their numbers always shown; the app groups are
+#   columns of 4-7 cards (settings.yaml layout). Storage numbers come from Prometheus
+#   (prometheusmetric), the same data as the Grafana storage dashboards.
+# - pve-srv-2/3/4 are the mini-PC Proxmox cluster the Talos VMs run on: a separate Proxmox
+#   installation from pve-srv-1, so its own read-only token (pve-token.sh homepage-minipc ->
+#   HOMEPAGE_VAR_PROXMOX_MINIPC_*). All three widgets ask ONE host's API (pve-srv-4: any member
+#   answers for every node). Each has its own siteMonitor (status dot). Trade-off: a check
+#   against a host that is frozen or off waits for its timeout; if the page gets slow while a mini
+#   PC is down, that is why (pve-srv-3 froze repeatedly in 2026-11).
+# - Each Proxmox tile has a second widget: CPU and NVMe temperature. Proxmox's API has no
+#   temperatures; these come from the host's node_exporter (hwmon), which this cluster's Prometheus
+#   scrapes (job proxmox-hosts-fallback). "CPU" = the coretemp/k10temp chip, "GPU" = the
+#   graphics chip's sensor, "Disk" = the drive (NVMe, or a SATA drive through the drivetemp module that
+#   playbooks/proxmox/thermal loads; pve-srv-4 has two SATA SSDs). No sensor = "-".
+# - PBS: Homepage's own widget, read-only token homepage@pbs!talos (pbs-token.sh ->
+#   HOMEPAGE_VAR_PBS_*). Needs the firewall rule Talos -> 10.10.10.6:8007 (issue #176).
+# - Paperless-ngx: its tile points at production on Docker until it moves. Tube Archivist is
+#   retired everywhere (Talos 2026-12-12, Docker 2026-12-14).
+
+- Status:
+  # Firing alerts in the central Prometheus on the monitor VM (Docker hosts, VMs, storage, backups),
+  # read through its query-only route like the UniFi tile. Empty when dock-prod (Traefik) is down.
+  - Lab alerts:
+      href: https://alertmanager.hughboi.cc
+      description: Hosts, storage, backups · firing now
+      icon: mdi-bell-alert-outline
+  # Firing alerts in this cluster's Prometheus. Watchdog (always firing by design) and InfoInhibitor
+  # are left out. The alerts for the Docker hosts live in the central Prometheus on the monitor VM.
+  - Cluster alerts:
+      href: https://prometheus.talos.hughboi.cc/alerts
+      description: Talos · firing now
+      icon: mdi-bell-outline
+  # The backups outside the cluster, from the central Prometheus (backup-report's metric): the
+  # oldest of the nightly PBS VM backups, restic on dock-prod, and the weekly PBS restore drill.
+  - Host backups:
+      href: https://pbs.hughboi.cc
+      description: Time since the last good run
+      icon: mdi-backup-restore
+  # Age of the last successful run of the two backup CronJobs (the BackupJobMissing alert uses the
+  # same metric and fires after 26 h). Both run daily, so anything over a day needs a look.
+  - Cluster backups:
+      href: https://longhorn.talos.hughboi.cc/#/backup
+      description: Time since the last good run
+      icon: mdi-backup-restore
+- Storage:
+  - TrueNAS:
+      href: https://truenas.hughboi.cc
+      description: NAS · 10.10.10.5
+      icon: truenas.png
+      siteMonitor: https://10.10.10.5
+      # Two widgets. Homepage's own TrueNAS widget asks TrueNAS directly, with the API key of the
+      # read-only "homepage" user (storage/truenas/README.md), and lists every pool with how full
+      # it is: a new pool shows up by itself. The Prometheus one adds pool health and free RAM
+      # (TrueNAS's Graphite feed has no pool capacity; it needs the custom netdata.conf, TrueNAS README).
+      # version 2 = TrueNAS's WebSocket API. The old REST API (version 1) answers 403 to this key on
+      # 25.10 and is gone in 26.04. (This Homepage is v1.x: the tag is set in kustomization.yaml.)
+      widgets:
+        - type: truenas
+          version: 2
+          url: https://10.10.10.5
+          key: '{{HOMEPAGE_VAR_TRUENAS_KEY}}'
+          enablePools: true
+          nasType: scale
+          fields: ["load", "uptime", "alerts"]
+        - type: prometheusmetric
+          url: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+          refreshInterval: 60000
+          metrics:
+            - label: Pools OK
+              query: count(zfs_pool{job="truenas", state="online"} == 1)
+            - label: Pool issues
+              query: count(zfs_pool{job="truenas", state!="online"} == 1) or vector(0)
+            - label: Free RAM
+              query: max(memory_available{job="truenas"}) * 1024 * 1024
+              format: {type: bytes}
+  - Synology:
+      href: https://synology.hughboi.cc
+      description: NAS · 10.10.10.87
+      icon: synology-dsm.png
+      # Through the edge: the firewall lets Talos reach the edge on 443, not DSM's own ports.
+      siteMonitor: https://synology.hughboi.cc
+      # custom.js's way into the cluster's Prometheus (TALOS there): one cheap metric only.
+      widget:
+        type: prometheusmetric
+        url: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+        refreshInterval: 60000
+        metrics:
+          - label: Used
+            query: max((1 - raidFreeSize{job="synology", raidName="Volume 1"} / raidTotalSize{job="synology", raidName="Volume 1"}) * 100)
+            format: {type: percent, options: {maximumFractionDigits: 1}}
+  - PBS:
+      href: https://pbs.hughboi.cc
+      description: VM backups
+      icon: proxmox.png
+      siteMonitor: https://10.10.10.6:8007
+      widget:
+        type: proxmoxbackupserver
+        url: https://10.10.10.6:8007
+        username: '{{HOMEPAGE_VAR_PBS_USERNAME}}'
+        password: '{{HOMEPAGE_VAR_PBS_PASSWORD}}'
+        fields:
+        - datastore_usage
+        - failed_tasks_24h
+        - cpu_usage
+        - memory_usage
+  - Longhorn:
+      href: https://longhorn.talos.hughboi.cc
+      description: Cluster volumes
+      icon: longhorn.svg
+      siteMonitor: http://longhorn-frontend.longhorn-system.svc.cluster.local:80
+- Proxmox:
+  - pve-srv-1:
+      # by name: valid Let's Encrypt cert (PVE's own ACME) and Pocket ID login; the IP still works
+      href: https://pve-srv-1.hughboi.cc:8006
+      description: TrueNAS, PBS, Athena, dock-prod · 10.10.10.1
+      icon: proxmox.png
+      siteMonitor: https://10.10.10.1:8006
+  - pve-srv-2:
+      href: https://pve-srv-2.hughboi.cc:8006
+      description: Talos cp1 + w1 · 10.10.10.2
+      icon: proxmox.png
+      siteMonitor: https://10.10.10.2:8006
+  - pve-srv-3:
+      href: https://pve-srv-3.hughboi.cc:8006
+      description: Talos cp2 + w2 · 10.10.10.3
+      icon: proxmox.png
+      siteMonitor: https://10.10.10.3:8006
+  - pve-srv-4:
+      href: https://pve-srv-4.hughboi.cc:8006
+      description: Talos cp3 + w3 · 10.10.10.4
+      icon: proxmox.png
+      siteMonitor: https://10.10.10.4:8006
+- dock-prod:
+  - Pocket ID:
+      href: https://pocket.hughboi.cc
+      description: SSO · passkeys · dock-prod
+      icon: pocket-id-light.png
+      siteMonitor: https://pocket.hughboi.cc
+  - Vaultwarden:
+      href: https://vaultwarden.hughboi.cc
+      description: Passwords
+      icon: vaultwarden-light.png
+      siteMonitor: https://vaultwarden.hughboi.cc
+  - Immich:
+      href: https://immich.hughboi.cc
+      description: Photos
+      icon: immich.png
+      siteMonitor: https://immich.hughboi.cc
+  - immich-2:
+      href: https://immich-2.hughboi.cc
+      description: Photos (immich-2)
+      icon: immich.png
+      siteMonitor: https://immich-2.hughboi.cc
+  - Jellyfin:
+      href: https://jellyfin.hughboi.cc
+      description: Movies · TV
+      icon: jellyfin.png
+      siteMonitor: https://jellyfin.hughboi.cc
+  - Ntfy:
+      href: https://ntfy.hughboi.cc
+      description: Push notifications · dock-prod
+      icon: ntfy.png
+      siteMonitor: https://ntfy.hughboi.cc
+  # FileBrowser Quantum, a TrueNAS app since 2026-12-12 (storage/truenas/apps/filebrowser-quantum), Pocket ID login. The old
+  # File Browser in this cluster was retired 2026-11-14 (_sunset/file-browser).
+  - File Quantum:
+      href: https://files.hughboi.cc
+      description: NAS folders · read-only
+      icon: filebrowser.png
+      siteMonitor: https://files.hughboi.cc
+- Athena · monitor · unifi:
+  - Gitea:
+      href: https://gitea.hughboi.cc
+      description: Git · Athena
+      icon: gitea.png
+      siteMonitor: http://10.10.10.8:3000
+  # The real Semaphore, on Athena (the copy in this cluster was retired 2026-11-14, _sunset/).
+  # Checked through Traefik on dock-prod: the firewall allows Talos -> dock-prod 443, not Athena 3001.
+  - Semaphore:
+      href: https://semaphore.hughboi.cc
+      description: Ansible runs · Athena
+      icon: semaphore.png
+      siteMonitor: https://semaphore.hughboi.cc
+  - Uptime:
+      href: https://grafana.hughboi.cc/d/homelab-uptime-central/uptime
+      description: Uptime checks
+      icon: mdi-heart-pulse
+  - Unifi:
+      href: https://unifi.hughboi.cc
+      description: Network controller
+      icon: unifi.png
+      # through Traefik on dock-prod: the firewall allows Talos -> dock-prod 443, not 8443
+      siteMonitor: https://unifi.hughboi.cc
+      # This widget is custom.js's way into the central Prometheus (CENTRAL there): its url is what
+      # the proxy uses. One cheap metric only, since the hidden fallback tile still loads it.
+      widget:
+        type: prometheusmetric
+        url: https://metrics.hughboi.cc
+        refreshInterval: 300000
+        metrics:
+          - label: Down
+            query: sum(unpoller_device_wan_receive_rate_bytes) * 8
+            format: {type: bitrate}
+- Talos · platform:
+  - Argo CD:
+      href: https://argocd.talos.hughboi.cc
+      description: GitOps · syncs main
+      icon: argo-cd.png
+      siteMonitor: http://argocd-server.argocd.svc.cluster.local:80
+  - Headlamp:
+      href: https://headlamp.talos.hughboi.cc
+      description: Cluster UI · logs, exec
+      icon: headlamp.png
+      siteMonitor: http://headlamp.headlamp.svc.cluster.local:80
+  - Grafana:
+      href: https://grafana.talos.hughboi.cc
+      description: Dashboards · logs
+      icon: grafana.png
+      siteMonitor: http://kube-prometheus-stack-grafana.monitoring.svc.cluster.local:80
+  - Prometheus:
+      href: https://prometheus.talos.hughboi.cc
+      description: Metrics · alerts
+      icon: prometheus.png
+      siteMonitor: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+  - Nodes:
+      href: https://grafana.talos.hughboi.cc/d/7d57716318ee0dddbac5a7f451fb7753
+      description: Node exporter
+      icon: mdi-server-outline
+  - Hubble:
+      href: https://hubble.talos.hughboi.cc
+      description: Network flows
+      icon: cilium.png
+      siteMonitor: http://hubble-ui.kube-system.svc.cluster.local:80
+  - Adguard:
+      href: https://adguard.talos.hughboi.cc
+      description: DNS filtering
+      icon: adguard-home.png
+      siteMonitor: http://adguard-web.adguard.svc.cluster.local:80
+  # No Traefik / Cilium tiles: no UI, and if this page loads they're working. cert-manager and
+  # ExternalDNS show a real health number from Prometheus instead of "pod is running".
+  - cert-manager:
+      href: https://grafana.hughboi.cc/d/homelab-uptime-central/uptime
+      description: Let's Encrypt certificates
+      icon: cert-manager.png
+  - ExternalDNS:
+      description: '*.talos → BIND9'
+      icon: kubernetes.png
+- Talos · apps:
+  - Romm:
+      href: https://romm.hughboi.cc
+      description: Game library
+      icon: romm.png
+      siteMonitor: http://romm.romm.svc.cluster.local:8080
+  - Mealie:
+      href: https://mealie.hughboi.cc
+      description: Recipes
+      icon: mealie.png
+      siteMonitor: http://mealie.mealie.svc.cluster.local:9000
+  - FreshRSS:
+      href: https://freshrss.hughboi.cc
+      description: RSS reader
+      icon: freshrss.png
+      siteMonitor: http://freshrss.freshrss.svc.cluster.local:80
+  - Syncthing:
+      href: https://syncthing.talos.hughboi.cc
+      description: File sync
+      icon: syncthing.svg
+      siteMonitor: http://syncthing-ui.syncthing.svc.cluster.local:8384
+  - SearXNG:
+      href: https://search.hughboi.cc
+      description: Private search
+      icon: searxng.png
+      siteMonitor: http://searxng.searxng.svc.cluster.local:8080
+  - ezBookKeeping:
+      href: https://bookkeeping.hughboi.cc
+      description: Finances
+      icon: ezbookkeeping.png
+      siteMonitor: http://ezbookkeeping.ezbookkeeping.svc.cluster.local:8080
+  - Fasten Health:
+      href: https://fastenhealth.hughboi.cc
+      description: Health records
+      icon: fasten-health.svg
+      siteMonitor: http://fasten-health.fasten-health.svc.cluster.local:8080
+  # Moved from dock-prod on 2026-12-14
+  - Paperless-ngx:
+      href: https://paperless.hughboi.cc
+      description: Documents
+      icon: paperless.png
+      siteMonitor: http://paperless-webserver.paperless-ngx.svc.cluster.local:8000
+  - Karakeep:
+      href: https://hoarder.hughboi.cc
+      description: Bookmarks
+      icon: hoarder.png
+      siteMonitor: http://hoarder.hoarder.svc.cluster.local:3000
+  - Grimmory:
+      href: https://grimmory.hughboi.cc
+      description: Books
+      icon: mdi-bookshelf
+      siteMonitor: http://grimmory.grimmory.svc.cluster.local:6060
+# Calendar: off on Talos. The Talos homepage-env secret has no HOMEPAGE_VAR_GOOGLE_CALENDAR /
+# HOMEPAGE_VAR_ICLOUD_CALENDAR, so the card only ever said "No events" and logged "Invalid URL"
+# every poll. To bring it back: add both keys (secret.sh edit apps/homepage/homepage-env.sops.yaml),
+# uncomment this block and add "Calendar: {style: column}" to settings.yaml's layout.
+# - Calendar:
+#   - Agenda:
+#       widget:
+#         type: calendar
+#         firstDayInWeek: sunday
+#         view: agenda
+#         maxEvents: 6
+#         showTime: true
+#         timezone: America/Denver
+#         integrations:
+#         - type: ical
+#           url: ${HOMEPAGE_VAR_GOOGLE_CALENDAR}
+#           name: Google
+#           color: zinc
+#           params:
+#             showName: true
+#         - type: ical
+#           url: ${HOMEPAGE_VAR_ICLOUD_CALENDAR}
+#           name: iCloud
+#           color: zinc
+#           params:
+#             showName: true

@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # snapshot-all-vms
 
 Snapshots every running VM across all 4 Proxmox nodes. Run before any maintenance window.
@@ -22,6 +26,6 @@ ansible-playbook -i ../../../inventories/hosts.ini main.yaml
 
 ## When to run
 
-- Before `cluster-update` (rolling Proxmox upgrade)
+- Before a Proxmox upgrade (`ansible/playbooks/proxmox/repos/`, or `talos/lab/scripts/host-update.sh` for the mini PCs)
 - Before any VM migration or storage reconfiguration
 - Before major OpenTofu changes to existing VMs

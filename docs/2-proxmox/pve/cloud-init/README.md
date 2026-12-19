@@ -1,12 +1,13 @@
+---
+tags: [area/proxmox, type/readme]
+reviewed: 2026-12-18
+---
+
 # cloud-init on cloned VMs
 
-**cloud-init** is a small tool inside the Ubuntu cloud image. On a VM's first boot it reads the
-settings Proxmox attaches as a virtual CD (the *cloud-init drive*) and applies them: user name, SSH
-keys, IP config. That's why a clone of template 9026 comes up ready to SSH into.
+**cloud-init** is a small tool inside the Ubuntu cloud image. On a VM's first boot it reads the settings Proxmox attaches as a virtual CD (the *cloud-init drive*) and applies them: user name, SSH keys, IP config. That's why a clone of template 9026 comes up ready to SSH into.
 
-**Building the template** is documented once, in
-[provisioning/README.md → VM Template](../../provisioning/README.md#vm-template) (built by OpenTofu, `opentofu/vms/template.tf`). This page covers what to set on a VM
-and how to fix SSH when it doesn't work.
+**Building the template** is documented once, in [provisioning/README.md → VM Template](../../provisioning/README.md#vm-template) (built by OpenTofu, `opentofu/vms/template.tf`). This page covers what to set on a VM and how to fix SSH when it doesn't work.
 
 ---
 
@@ -18,16 +19,12 @@ and how to fix SSH when it doesn't work.
 
 **Cloud-Init tab**
 - User: **hughboi**
-- SSH public keys: the `homelab-mac` key and the `homelab-athena` key (see
-  [provisioning → SSH keys](../../provisioning/README.md#ssh-keys)).
-- IP Config: **DHCP** on the template. Otherwise every clone gets the same IP. After a **Full Clone**,
-  give the new VM a DHCP reservation in UniFi (or set a static IP on the clone) and record it in
-  [MAC Reservations](../../../1-networking/Unifi/Assignments/MAC%20Reservations.md).
+- SSH public keys: the `homelab-mac` key and the `homelab-athena` key (see [provisioning → SSH keys](../../provisioning/README.md#ssh-keys)).
+- IP Config: **DHCP** on the template. Otherwise every clone gets the same IP. After a **Full Clone**, give the new VM a DHCP reservation in UniFi (or set a static IP on the clone) and record it in [MAC Reservations](../../../1-networking/Unifi/Assignments/MAC%20Reservations.md).
 
 **Clone:** right-click the template → **Clone**, mode **Full Clone**.
 
-Success looks like: the clone boots, shows its IP in *Summary* (needs the guest agent), and
-`ssh hughboi@<vm-ip>` logs in without a password.
+Success looks like: the clone boots, shows its IP in *Summary* (needs the guest agent), and `ssh hughboi@<vm-ip>` logs in without a password.
 
 ---
 
@@ -43,8 +40,7 @@ Success looks like: the clone boots, shows its IP in *Summary* (needs the guest 
    sudo grep -rn "PubkeyAuthentication\|AuthorizedKeysFile\|PasswordAuthentication" \
      /etc/ssh/sshd_config /etc/ssh/sshd_config.d/
    ```
-   cloud-init writes its own override in `/etc/ssh/sshd_config.d/50-cloud-init.conf`; a setting
-   there wins over `sshd_config`. Fix it there, then `sudo systemctl restart ssh`.
+   cloud-init writes its own override in `/etc/ssh/sshd_config.d/50-cloud-init.conf`; a setting there wins over `sshd_config`. Fix it there, then `sudo systemctl restart ssh`.
 4. Permissions on the VM:
    ```sh
    chmod 700 ~/.ssh
@@ -52,8 +48,7 @@ Success looks like: the clone boots, shows its IP in *Summary* (needs the guest 
    chown -R hughboi:hughboi ~/.ssh
    ```
 
-Hardened SSH settings for Ubuntu hosts come from `ansible/playbooks/ubuntu/ssh-baseline`
-([5-security](../../../5-security/index.md)).
+Hardened SSH settings for Ubuntu hosts come from `ansible/playbooks/ubuntu/ssh-baseline` ([5-security](../../../5-security/index.md)).
 
 ### Adding a key by hand
 

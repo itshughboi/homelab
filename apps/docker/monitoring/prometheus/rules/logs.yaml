@@ -13,6 +13,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#logshipperdown
           summary: 'Alloy on {{ $labels.host }}{{ if $labels.cluster }} ({{ $labels.cluster }} cluster, pod {{ $labels.pod }}){{ end }} is not answering'
           description: 'Logs from there are not being shipped to Loki while it is down.'
       # dock-prod's Alloy is not scraped here: it pushes its own metrics (and those of the exporters
@@ -27,8 +28,9 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#logshippersilent
           summary: 'Alloy on dock-prod has sent no metrics for 10 minutes'
-          description: 'dock-prod''s logs and the metrics of its containers (Traefik, UniFi, Unbound, GPU, Jellyfin, cAdvisor) are not arriving. On dock-prod: docker logs alloy (apps/docker/alloy-dock-prod); is 10.10.10.12:9090 reachable from there?'
+          description: 'dock-prod''s logs and the metrics of its containers (Traefik, UniFi, GPU, Jellyfin, cAdvisor) are not arriving. On dock-prod: docker logs alloy (apps/docker/alloy-dock-prod); is 10.10.10.12:9090 reachable from there?'
       # The native Alloys (playbooks/ubuntu/log-shipper: runner, unifi) push their metrics the same
       # way. One rule per host would be needed with absent_over_time; this one fires for any of them
       # that was sending an hour ago and has stopped.
@@ -43,6 +45,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#logshippersilenthost
           summary: 'Alloy on {{ $labels.host }} has sent no metrics for 10 minutes'
           description: 'Its journal is not reaching Loki either. On the VM: systemctl status alloy; journalctl -u alloy -n 40 (ansible/playbooks/ubuntu/log-shipper). Is 10.10.10.12 reachable from there (host_vars/monitor.yaml, published_ports_allow)?'
       - alert: LogsDropped
@@ -51,5 +54,6 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#logsdropped
           summary: 'Alloy on {{ $labels.host }}{{ if $labels.cluster }} ({{ $labels.cluster }} cluster, pod {{ $labels.pod }}){{ end }} is dropping logs'
           description: '{{ $value | printf "%.0f" }} log lines could not be delivered to Loki in the last 15 minutes. On a Docker host look at: docker logs alloy (is Loki at 10.10.10.12:3100 reachable from there, Loki itself on the monitor VM). On Talos: kubectl -n monitoring logs <pod> and the cluster Loki.'

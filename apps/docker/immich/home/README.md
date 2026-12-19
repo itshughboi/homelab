@@ -1,7 +1,11 @@
+---
+tags: [area/docker, type/readme]
+reviewed: 2026-12-18
+---
+
 # Immich — Home
 
-**URL:** https://immich.hughboi.cc
-**Docs:** https://immich.app/docs/
+**URL:** https://immich.hughboi.cc **Docs:** https://immich.app/docs/
 
 Self-hosted photo and video library. Replaces Google Photos. Used for the main household photo library with automatic backup from phones.
 
@@ -16,7 +20,7 @@ By hand (first run, a fresh install): [MANUAL.md](MANUAL.md).
 | `immich_redis` | `valkey/valkey` | Job queue and session cache |
 | `immich_postgres` | `immich-app/postgres` | Database (PostgreSQL with pgvector for ML search) |
 
-Machine learning uses OpenVINO for Intel GPU acceleration (`SYS_ADMIN` cap + `apparmor=unconfined` required). The server itself also gets GPU access for video transcoding: it extends the `vaapi` service in `hwaccel.transcoding.yaml`, which passes `/dev/dri` through (no `group_add` in the compose file today) — same pattern as `apps/docker/immich/eros`. The ML container extends the `hwaccel` service in `hwaccel.ml.yaml` (also `/dev/dri`). Both files are in this folder now. Fixed 2026-07-18: this was previously broken (`extends: hwaccel.transcoding.yaml`, a file that doesn't exist anywhere in the repo, and the ML service extended a nonexistent `hwaccel` service name instead of the real `openvino` one in `hwaccel.ml.yaml`) — see [Gitea issue #48](https://gitea.hughboi.cc/hughboi/homelab/issues/48).
+Machine learning uses OpenVINO for Intel GPU acceleration (`SYS_ADMIN` cap + `apparmor=unconfined` required). The server itself also gets GPU access for video transcoding: it extends the `vaapi` service in `hwaccel.transcoding.yaml`, which passes `/dev/dri` through (no `group_add` in the compose file today) — same pattern as `apps/docker/immich/immich-2`. The ML container extends the `hwaccel` service in `hwaccel.ml.yaml` (also `/dev/dri`). Both files are in this folder now. Fixed 2026-07-18: this was previously broken (`extends: hwaccel.transcoding.yaml`, a file that doesn't exist anywhere in the repo, and the ML service extended a nonexistent `hwaccel` service name instead of the real `openvino` one in `hwaccel.ml.yaml`) — see [Gitea issue #48](https://gitea.hughboi.cc/hughboi/homelab/issues/48).
 
 ## Network Layout
 
@@ -79,7 +83,7 @@ docker exec immich_postgres pg_dumpall -U $DB_USERNAME > immich-db-$(date +%F).s
 # Restic handles /home/hughboi/data/immich automatically
 ```
 
-The Postgres data is in a named volume, which restic does not see, and the nightly `dock-prod-dumps` job (`ansible/playbooks/docker/db-dumps/`) has no Immich entry. Whether Immich's own scheduled database dumps (written under `upload/backups/`) are on is a setting in the UI, not in git.
+The Postgres data is in a named volume, which restic does not see directly; the nightly `dock-prod-dumps` job (`ansible/playbooks/docker/db-dumps/`) dumps it (`pg_dump -Fc`, checked with `pg_restore --list`) for both instances, and restic ships the dumps. Whether Immich's own scheduled database dumps (written under `upload/backups/`) are on is a setting in the UI, not in git.
 
 ## Troubleshooting
 

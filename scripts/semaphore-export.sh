@@ -11,7 +11,8 @@
 # for the occasion and delete it afterwards). Needs curl and jq.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-URL=${SEMAPHORE_URL:-http://10.10.10.8:3001}; P=${SEMAPHORE_PROJECT_ID:-1}
+# HTTPS through the edge: the API token never crosses the LAN in plain text.
+URL=${SEMAPHORE_URL:-https://semaphore.hughboi.cc}; P=${SEMAPHORE_PROJECT_ID:-1}
 OUT=talos/lab/rendered/semaphore-export
 TOK=${SEMAPHORE_API_TOKEN:-}
 [[ -n $TOK ]] || { printf 'Semaphore API token: ' >&2; read -rs TOK; echo >&2; }

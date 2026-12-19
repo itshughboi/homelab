@@ -1,22 +1,21 @@
-Make sure to give acme.json 600 permissions
-
+---
+tags: [area/docker, type/readme]
+reviewed: 2026-12-18
 ---
 
-# Traefik
+# Traefik on dock-prod
 
-**URL:** https://traefik.hughboi.cc (dashboard, basic auth protected)
 **Docs:** https://doc.traefik.io/traefik/
 
-Reverse proxy and TLS termination for all homelab services. Every service that needs HTTPS goes through Traefik. Traefik reads Docker labels from containers and automatically creates routes.
+Since 2026-12-15 this is no longer the front door. `*.hughboi.cc` points at the edge VM's Traefik (`apps/docker/edge`), which answers most names itself and passes the rest here: today the apps still on dock-prod (Jellyfin, both Immich instances), the torrent VM's web apps (file routes in `data/config.yaml`) and dock-prod's own UIs. It reads Docker labels from the containers on dock-prod. It retires with dock-prod (Roadmap, Phase 4); a new service never gets a route here, it gets one on the edge.
 
 ## Stack
 
 Single container. Mounts:
 - `docker.sock:ro` — to discover containers and read their labels
-- `acme.json` — Let's Encrypt certificate storage (must be `chmod 600`)
+- `acme.json` — Let's Encrypt certificate storage (must be `chmod 600`, or Traefik refuses to use it)
 - `traefik.yaml` and `config.yaml` — static and dynamic config (both `:ro`; mounted as `/traefik.yml` and `/config.yml` in the container)
-  - `config.yaml` also routes things that aren't containers on dock-prod: Gitea/Semaphore (Athena),
-    and TrueNAS (`truenas.hughboi.cc` → 10.10.10.5). PBS is not behind Traefik (own certificate since 2026-11-30)
+  - `config.yaml` holds file routes to other hosts: the two archivers on the torrent VM (in use), and Gitea, Semaphore, TrueNAS and the monitoring names from before the edge (unused: the edge answers those names itself)
 - `/var/log/traefik` — Traefik's own log (`traefik.log`). The access log goes to stdout → Loki (capped locally) since CrowdSec was retired
 
 ## TLS
@@ -46,26 +45,9 @@ echo $(htpasswd -nb username password) | sed -e 's/\$/\$\$/g'
 ```
 Double the `$` signs because Docker Compose interpolates `$`.
 
-## Adding a New Service
+## A container on dock-prod
 
-Add these labels to any service container to expose it via Traefik:
-```yaml
-labels:
-  - "traefik.enable=true"
-  - "traefik.http.routers.myapp.entrypoints=http"
-  - "traefik.http.routers.myapp.rule=Host(`myapp.hughboi.cc`)"
-  - "traefik.http.middlewares.myapp-https-redirect.redirectscheme.scheme=https"
-  - "traefik.http.routers.myapp.middlewares=myapp-https-redirect"
-  - "traefik.http.routers.myapp-secure.entrypoints=https"
-  - "traefik.http.routers.myapp-secure.rule=Host(`myapp.hughboi.cc`)"
-  - "traefik.http.routers.myapp-secure.tls=true"
-  - "traefik.http.routers.myapp-secure.tls.certresolver=cloudflare"
-  - "traefik.http.services.myapp.loadbalancer.server.port=8080"
-  - "traefik.docker.network=proxy"
-```
-Also join the `proxy` network in the service's networks section.
-
-CrowdSec was retired on 2026-10-21; its setup and how to bring it back: [`apps/docker/_sunset/crowdsec/README.md`](../_sunset/crowdsec/README.md).
+The labels that route one of dock-prod's own containers are in its `compose.yaml` (`traefik.enable=true`, a `Host()` rule, `tls.certresolver=cloudflare`, the `proxy` network); copy them from Jellyfin's. New services don't go on dock-prod.
 
 ## Upgrade Notes
 

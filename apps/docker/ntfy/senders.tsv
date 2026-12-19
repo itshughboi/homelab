@@ -1,0 +1,11 @@
+# ntfy senders: one ntfy user with its own access token per thing that publishes (audit S-23 step 2).
+# Read by scripts/ntfy-senders.sh, which makes the users and tokens and writes them where they are used.
+# Tab-separated. Columns: name, topics (ntfy topic pattern it may publish to, * for any), who uses the token.
+# Every sender is write-only: it can publish to its topics and read nothing. You read as hughboi (the
+# phone and the web app), a user made by hand and left alone by the provisioning.
+# Removing a line removes that user and its token from ntfy on the next deploy.
+alertmanager	*	Both Alertmanagers (monitor VM and the Talos HA peer): every alert topic
+ansible	*	Ansible playbooks (Semaphore on Athena, or the Mac) and the scripts they install on the hosts (backup-report, host-backups, pbs-restore-drill)
+proxmox	*	Proxmox and PBS notification targets (ansible/playbooks/proxmox/notifications)
+ci	ci	Gitea Actions workflows (secret NTFY_TOKEN) and merge-watch / scheduled-jobs on Athena
+mac	*	Scripts run from the Mac (talos/lab/scripts)

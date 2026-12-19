@@ -1,6 +1,10 @@
 ---
 auth_enabled: false
 
+# No usage report to stats.grafana.org (on by default; docs/5-security/Telemetry.md).
+analytics:
+  reporting_enabled: false
+
 server:
   http_listen_port: 3100
 
@@ -26,8 +30,6 @@ schema_config:
         prefix: index_
         period: 24h
 
-# No ruler block: log-based alerts are not set up (Audit-2026-12 O-05). The old block pointed the
-# ruler at localhost:9093, which is Loki's own container, so it could never have alerted.
 
 # ── Retention ────────────────────────────────────────────────────────────────
 # Loki keeps logs FOREVER by default — retention only happens if the compactor
@@ -57,3 +59,25 @@ limits_config:
     - selector: '{container_name="bind9"}'
       priority: 1
       period: 168h
+    # The Talos cluster's pod logs and Kubernetes events (its Alloy, cluster="talos"): 14 days.
+    # Enough to look back over two weeks; they are the bulk of the volume, on a 60 GB disk.
+    - selector: '{cluster="talos"}'
+      priority: 2
+      period: 336h
+
+# Alerts on log lines (Audit-2026-12 O-05): rules in loki/rules/fake/ (mounted read-only at
+# /etc/loki/rules), sent to the central Alertmanager on the stack's own network.
+# ruler.storage, not the newer top-level ruler_storage: Loki 3.7 ignores that one unless
+# storage_config.use_thanos_objstore is on (found by running it, 2026-12-18).
+ruler:
+  storage:
+    type: local
+    local:
+      directory: /etc/loki/rules
+  rule_path: /loki/rules-scratch
+  alertmanager_url: http://alertmanager:9093
+  ring:
+    kvstore:
+      store: inmemory
+  enable_api: true
+  evaluation_interval: 1m

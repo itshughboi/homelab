@@ -1,3 +1,7 @@
+---
+tags: [area/talos, type/readme]
+---
+
 # Homepage design candidates
 
 Alternative looks for the Talos Homepage (https://home.talos.hughboi.cc), kept so they can be
@@ -10,11 +14,12 @@ the live page, so they show real data. Screenshots: `screenshots/desktop.jpg` (1
 and `screenshots/phone.jpg` (390 px, real device emulation). All were checked with no sideways
 scrolling at phone, tablet (820), laptop (1280) and desktop (1920) widths.
 
-**Live now: d-matrix** (a-bento with the matrix top bar, since 2026-11-14; a-bento alone since 2026-10-22). The look before it is saved as `0-classic`, so going back
-is one copy (see *Adopt one*).
+**Live now: the mix** (all of `config/`, since 2026-12-15; saved as `2-the-mix`). Before it: d-matrix (since 2026-11-14, saved in `1-before-the-mix`), a-bento (since 2026-10-22). Going back to any of them is one copy (see *Adopt one*).
 
 | Candidate | Idea | Changes settings? |
 |---|---|---|
+| [2-the-mix](2-the-mix/) | The complete dashboard (all of `config/`) as it was on 2026-12-15 after the speed fixes, before the compact rack design: the mix (status rail, matrix, full rack) | everything |
+| [1-before-the-mix](1-before-the-mix/) | The complete dashboard (all of `config/`) as it was until 2026-12-15, before the design from `homepage-test` replaced it: d-matrix with its own services and script | everything |
 | [0-classic](0-classic/) | The look until 2026-10-22: Proxmox and Storage as full-width rows of four, app groups as columns, hover bubbles for CPU/memory | no |
 | [a-bento](a-bento/) | Every group a rounded panel in one even grid; hardware on top, apps three across, tiles two across; powered-off hosts as small "off" chips | no |
 | [b-launcher](b-launcher/) | Apps as icon squares (phone home screen), big headline numbers on the hardware cards, glass panels on an aurora background. Better suited to a tablet | no |

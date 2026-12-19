@@ -1,7 +1,11 @@
+---
+tags: [area/docker, type/readme]
+reviewed: 2026-12-18
+---
+
 # Jellyfin
 
-**URL:** https://jellyfin.hughboi.cc
-**Docs:** https://jellyfin.org/docs/
+**URL:** https://jellyfin.hughboi.cc **Docs:** https://jellyfin.org/docs/
 
 Self-hosted media server. Streams Films, TV Shows, Music, and Concerts from the TrueNAS NFS mount, plus a concert collection on the Synology (SMB). No subscription, no tracking, no telemetry.
 

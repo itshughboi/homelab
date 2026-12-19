@@ -95,17 +95,69 @@ services:
     user: "1000:1000"
     volumes:
       - ./loki/config.yaml:/etc/loki/config.yaml:ro
+      - ./loki/rules:/etc/loki/rules:ro
       - /home/hughboi/data/loki:/loki:rw
-    ports:
-      # Pushes from the Alloys on dock-prod and Athena, the Vaultwarden vacuum playbook's queries,
-      # and Traefik (loki.hughboi.cc, for the Talos nodes). No login yet (#241).
-      - "10.10.10.12:3100:3100"
+    # Not published: everything outside this stack comes in through loki-gate (below).
     deploy:
       resources:
         limits:
           # Loki 3.7 with the whole lab's container logs restart-looped at 512m.
           memory: 1500m
         reservations:
+          memory: 128m
+
+  # The front door of Loki, Prometheus and Alertmanager (audit S-03, #241; named when it was only
+  # Loki's). None of them has a login of its own. For Loki: the gate asks every sender
+  # for a certificate from the lab CA (mutual TLS on 3101; ansible/playbooks/ubuntu/lab-tls gives each
+  # host its own). The old plain port 3100 stays open while senders move, then LOKI_PLAIN=off closes
+  # it (loki-gate/dynamic.yaml). This stack's own Grafana, Alloy and Prometheus still use loki:3100
+  # on the stack's network.
+  loki-gate:
+    container_name: loki-gate
+    image: traefik:v3.6.6   # keep in step with apps/docker/edge
+    restart: unless-stopped
+    logging: *logging
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      - LOKI_PLAIN=on
+      - METRICS_PLAIN=on   # plain 9090 / 9093: off once the access log shows nobody on them
+    command:
+      - --entrypoints.loki.address=:3100
+      - --entrypoints.loki-tls.address=:3101
+      # Prometheus (UI, API, remote write) and Alertmanager's API, the same way (loki-gate/dynamic.yaml)
+      - --entrypoints.prom.address=:9090
+      - --entrypoints.prom-tls.address=:9091
+      - --entrypoints.am.address=:9093
+      - --entrypoints.am-tls.address=:9095
+      - --entrypoints.prom-tls.transport.respondingTimeouts.readTimeout=300s
+      # Large pushes and long Grafana queries: no short read limit
+      - --entrypoints.loki.transport.respondingTimeouts.readTimeout=300s
+      - --entrypoints.loki-tls.transport.respondingTimeouts.readTimeout=300s
+      - --providers.file.filename=/etc/traefik/dynamic.yaml
+      - --accesslog=true
+      - --accesslog.format=json
+      - --accesslog.fields.headers.defaultmode=drop
+      - --global.checkNewVersion=false
+      - --global.sendAnonymousUsage=false   # no telemetry (docs/5-security/Telemetry.md)
+    volumes:
+      - ./loki-gate/dynamic.yaml:/etc/traefik/dynamic.yaml:ro
+      - /etc/lab-tls:/etc/lab-tls:ro   # the lab CA, the gate's certificate (lab-tls playbook)
+    ports:
+      - "10.10.10.12:3100:3100"
+      - "10.10.10.12:3101:3101"
+      - "10.10.10.12:9090:9090"
+      - "10.10.10.12:9091:9091"
+      - "10.10.10.12:9093:9093"
+      - "10.10.10.12:9095:9095"
+    # Recreated after the services whose ports it takes over (they give 9090 / 9093 up first)
+    depends_on:
+      - loki
+      - prometheus
+      - alertmanager
+    deploy:
+      resources:
+        limits:
           memory: 128m
 
   prometheus:
@@ -132,10 +184,7 @@ services:
       - ./prometheus/uptime-targets.yaml:/etc/prometheus/uptime-targets.yaml:ro
       # Runs as nobody (65534): the data dir must be owned by it.
       - /home/hughboi/data/prometheus:/prometheus
-    ports:
-      # The UI and API for the LAN, dock-prod's Alloy (remote write) and Traefik (the Talos routes).
-      # No login (README, "Reaching Prometheus").
-      - "10.10.10.12:9090:9090"
+    # Not published: loki-gate publishes 9091 (mutual TLS, lab CA) and, while clients move, plain 9090.
     deploy:
       resources:
         limits:
@@ -145,7 +194,7 @@ services:
 
   # Central Alertmanager: every alert in the lab ends up here (this stack's rules and the Talos
   # cluster's). Config: alertmanager/alertmanager.yaml; the Discord/healthchecks URLs are decrypted on
-  # deploy from alertmanager/*.sops. UI: https://alertmanager.hughboi.cc (LAN + Tailscale only).
+  # deploy from alertmanager/*.sops. UI: https://alertmanager.hughboi.cc (LAN + Tailscale, Pocket ID login).
   alertmanager:
     container_name: alertmanager
     image: quay.io/prometheus/alertmanager:v0.34.1   # same version as the Talos one
@@ -170,10 +219,12 @@ services:
       # Same path as in the cluster (alertmanagerSpec.secrets), so both use one alertmanager.yaml.
       - ./alertmanager/discord-webhook-url:/etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url:ro
       - ./alertmanager/healthchecks-url:/etc/alertmanager/secrets/alertmanager-receivers/healthchecks-url:ro
+      - ./alertmanager/ntfy-token:/etc/alertmanager/secrets/alertmanager-receivers/ntfy-token:ro
       # Silences + notification log. Runs as nobody (65534): the data dir must be owned by it.
       - /home/hughboi/data/alertmanager:/alertmanager
     ports:
-      - "10.10.10.12:9093:9093"       # for Traefik on dock-prod (alertmanager.hughboi.cc)
+      # 9093 (the API) is not published: loki-gate publishes 9095 (mutual TLS, lab CA) and, while clients
+      # move, plain 9093.
       - "10.10.10.12:9094:9094/tcp"   # gossip with the Talos Alertmanager
       - "10.10.10.12:9094:9094/udp"
     deploy:
@@ -235,6 +286,7 @@ services:
       - no-new-privileges:true
     command:
       - run
+      - --disable-reporting   # no usage report to stats.grafana.org (docs/5-security/Telemetry.md)
       - --server.http.listen-addr=0.0.0.0:12345
       - --storage.path=/var/lib/alloy/data
       - /etc/alloy/config.alloy

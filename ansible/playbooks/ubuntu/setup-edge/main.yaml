@@ -1,0 +1,34 @@
+---
+# Everything the edge VM needs before Traefik, after opentofu/vms created it: the base every VM of
+# opentofu/vms gets (ubuntu/vm-base: SSH, DNS, Docker, node exporter), then a checkout of this repo
+# with a read-only deploy key and repo-sync keeping it on main, so its stack deploys on merge like
+# the monitoring VM's (sops-deploy), and the firewall in front of the ports its stack publishes
+# (docker/published-ports-firewall). Runs from the Mac (the deploy key is added to Gitea with the
+# token in the macOS keychain):
+#   (cd ansible && ansible-playbook playbooks/ubuntu/setup-edge/main.yaml -l edge -e ansible_ssh_private_key_file=~/.ssh/homelab-mac_id_ed25519)
+# The same steps rebuild the VM after `tofu apply` has made a new one: it holds no data but the
+# certificate file, which Traefik gets again from Let's Encrypt.
+- name: Only for the edge VM
+  hosts: all
+  gather_facts: false
+  any_errors_fatal: true
+  # run_once below needs the linear strategy (the default), so it is set rather than left implied.
+  strategy: linear
+  tasks:
+    - name: The run is limited to edge (the imported playbooks also target other hosts)  # noqa: run-once[task]
+      ansible.builtin.assert:
+        that: (ansible_limit | default('')) == 'edge'
+        fail_msg: "add -l edge: the imported playbooks would otherwise run on every host they target"
+      run_once: true
+
+- name: The base every opentofu/vms VM gets
+  ansible.builtin.import_playbook: ../vm-base/main.yaml
+
+- name: This repo, read-only
+  ansible.builtin.import_playbook: ../../docker/repo-checkout/main.yaml
+
+- name: The checkout follows main
+  ansible.builtin.import_playbook: ../../docker/repo-sync/main.yaml
+
+- name: Only the expected sources reach the published ports
+  ansible.builtin.import_playbook: ../../docker/published-ports-firewall/main.yaml

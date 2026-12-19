@@ -6,7 +6,7 @@
 #   add --check --diff to see the change first
 #
 # - Merges into the existing /etc/docker/daemon.json (keeps keys like dock-prod's
-#   default-address-pools, see docs/6-docker/Docker-Network-Pool-Incident.md):
+#   default-address-pools, see docs/incidents/2026-07-16-docker-network-pool.md):
 #     log-driver json-file + log-opts max-size/max-file: the default for containers with no
 #       logging block (CI job containers, `docker run`). Services in apps/docker set their own.
 #     live-restore: containers keep running while dockerd restarts or upgrades.
@@ -21,7 +21,7 @@
 #   A docker.service drop-in restarts exactly those containers right after dockerd (re)starts.
 
 - name: Docker daemon defaults and journald size
-  hosts: docker:runners
+  hosts: docker:runners:dns_secondary
   gather_facts: false
   become: true
   serial: 1   # dockerd reloads and journald restarts on one host at a time
@@ -66,6 +66,7 @@
       ansible.builtin.command: docker info --format '{{ "{{" }}.LiveRestoreEnabled{{ "}}" }}'
       register: live_restore
       changed_when: false
+      check_mode: false   # only reads: runs in --check too, so the drift check sees its result
       failed_when: live_restore.stdout != 'true'
 
     - name: Script that restarts containers holding a stale docker.sock
@@ -147,6 +148,7 @@
       ansible.builtin.command: journalctl --disk-usage
       register: journal_usage
       changed_when: false
+      check_mode: false   # only reads: runs in --check too, so the drift check sees its result
 
     - name: Report
       ansible.builtin.debug:

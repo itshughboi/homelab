@@ -1,0 +1,19 @@
+# setbook.hughboi.cc (DNS: network/dns/hughboi.cc.tsv, the cluster's Traefik at 10.10.30.71) and
+# setbook.talos.hughboi.cc. Every request goes through the Pocket ID sign-in (sso).
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: setbook
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`setbook.hughboi.cc`)
+      kind: Rule
+      middlewares:
+        - name: sso
+      services:
+        - name: setbook
+          port: 8080
+  tls:
+    secretName: setbook-hughboi-tls

@@ -11,7 +11,7 @@
 # Before: /etc/systemd/system/mnt-jellyfin.mount had username/password inline and was world-readable,
 # mounted once at boot (failed on 2026-10-15: "connection refused", no retry), plus a dead fstab line
 # pointing at a credentials file that didn't exist.
-# Now: mnt-jellyfin.automount mounts //10.10.10.15/jellyfin at /mnt/jellyfin on first access and keeps
+# Now: mnt-jellyfin.automount mounts //10.10.10.87/jellyfin at /mnt/jellyfin on first access and keeps
 # it; the mount unit reads the credentials file. Jellyfin binds /mnt/jellyfin/Concerts read-only with
 # create_host_path: false - that path only exists while the share is mounted, so Docker refuses to
 # start the container instead of handing it an empty folder.
@@ -43,12 +43,12 @@
         content: |
           # Managed by ansible/playbooks/docker/synology-mount. Started by mnt-jellyfin.automount.
           [Unit]
-          Description=Synology jellyfin share (//10.10.10.15/jellyfin)
+          Description=Synology jellyfin share (//10.10.10.87/jellyfin)
           After=network-online.target
           Wants=network-online.target
 
           [Mount]
-          What=//10.10.10.15/jellyfin
+          What=//10.10.10.87/jellyfin
           Where=/mnt/jellyfin
           Type=cifs
           Options=credentials={{ cred_file }},iocharset=utf8,file_mode=0777,dir_mode=0777,_netdev
@@ -99,6 +99,7 @@
         executable: /bin/bash
       register: syn_check
       changed_when: false
+      check_mode: false   # only reads: runs in --check too, so the drift check sees its result
 
     - name: Result
       ansible.builtin.debug:

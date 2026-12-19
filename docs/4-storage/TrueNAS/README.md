@@ -1,168 +1,86 @@
+---
+tags: [area/storage, type/readme]
+reviewed: 2026-12-18
+---
+
 # TrueNAS
 
-Primary bulk storage. **Manual appliance — intentionally NOT in OpenTofu** (set-once; this doc is
-the source of truth — see [index.md](../index.md) for the rationale). Runs as a Proxmox VM on
-**pve-srv-1** with the storage SSDs passed through.
+The NAS: one pool, `The Archive`, shared over NFS to dock-prod, the Talos nodes and the torrent VM, and the home of two TrueNAS apps (Syncthing, FileBrowser Quantum). TrueNAS SCALE 25.10 in VM 105 on pve-srv-1.
 
-> [!IMPORTANT]
-> **After every TrueNAS upgrade: re-copy `netdata.conf`.** Upgrades replace
-> `/etc/netdata/netdata.conf` with the stock one, which drops most of the metrics the Grafana
-> **TrueNAS** dashboards use (TrueNAS 25.04+). Graphite keeps sending, so nothing errors; the
-> dashboards just thin out. TrueNAS → **System → Shell**:
-> ```sh
-> curl -fsSL -o /tmp/netdata.conf https://raw.githubusercontent.com/Supporterino/truenas-graphite-to-prometheus/v2.2.1/netdata.conf
-> sudo cp /tmp/netdata.conf /etc/netdata/netdata.conf && sudo systemctl restart netdata
-> ```
-> Keep the `v2.2.1` in the URL matched to the mapping file in
-> `apps/kubernetes/talos/apps/storage-exporters/truenas-graphite-mapping.conf`. Done 2026-10-22.
-> Full setup: [Talos runbook 10.7](../../9-talos/10-Observability.md#107-storage-dashboards).
+**Two halves, built differently:**
+
+- **The VM, the disks, the pool and the network cards** are built once by hand (this page): an appliance, not OpenTofu. Rebuild only after losing the VM.
+- **Everything configured inside it** (service users, datasets and their access entries, NFS shares, snapshot tasks, system settings, the apps) comes from files in git, applied by scripts: [`storage/truenas/README.md`](../../../storage/truenas/README.md). Nothing is made in the web UI; the few things still by hand are listed there.
 
 | | |
 |---|---|
-| **VM** | ID 105 on pve-srv-1 — created by hand in Proxmox (appliance, not IaC) |
-| **OS / admin** | TrueNAS SCALE · admin user `truenas_admin` |
-| **Pool** | **`The Archive`** — single **mirror** vdev (2× Samsung 870 EVO 4TB SSD) |
-| **Mgmt / UI** | `10.10.10.5` (VLAN 10) — web UI + SSH |
-| **Data** | `10.10.40.5` (VLAN 40, **MTU 9000** jumbo) — east-west NFS/SMB, no gateway |
-| **Disks here** | 2× Samsung 870 EVO 4TB SSD. *(The 2× Seagate 8TB HDD go to **PBS**, not here — [../PBS](../PBS/README.md).)* |
+| **VM** | 105 on pve-srv-1, made by hand |
+| **Admin** | `truenas_admin` (web UI); the scripts sign in over SSH as `hughboi` ([how](../../../storage/truenas/README.md#how-it-talks-to-truenas)) |
+| **Pool** | `The Archive`: one mirror of 2× Samsung 870 EVO 4 TB SSD, about 300 GB free (2026-12-08). A 40 TB pool is coming (#497) |
+| **Management** | `10.10.10.5` (VLAN 10): web UI, SSH, the NFS mounts of dock-prod |
+| **Storage** | `10.10.40.5` (VLAN 40, MTU 9000, no gateway): NFS for the Talos nodes and the torrent VM |
+| **Web UI** | https://truenas.hughboi.cc through the edge Traefik (`apps/docker/edge/dynamic/routes.yaml`); https://10.10.10.5 directly when the edge is down |
 
-> [!CAUTION] The pool name contains a space (`The Archive`)
-> ZFS can't rename a pool, so we live with it. The space **must** be escaped as `\040` in
-> `/etc/fstab` (never use quotes there) and **quoted** in other configs (k8s NFS `path:`, etc.).
-> Server-side, datasets live at `/mnt/The Archive/<Dataset>`.
+> [!CAUTION] The pool name has a space
+> ZFS can't rename a pool, so it stays `The Archive`. Escape the space as `\040` in `/etc/fstab` (no quotes there) and quote it everywhere else (Kubernetes NFS `path:`, scripts). On TrueNAS, datasets are at `/mnt/The Archive/<dataset>`.
 
-> [!IMPORTANT] Client mount options
-> dock-prod's fstab NFS lines **must** use `_netdev,nofail,hard` — never bare `defaults`.
-> Bare defaults caused the #44 restic data loss (unmounted share → app writes to an empty
-> local dir). Canonical fstab + rationale: [NFS-Client-Mounts.md](NFS-Client-Mounts.md).
+> [!IMPORTANT] After every TrueNAS upgrade: copy `netdata.conf` again
+> An upgrade replaces `/etc/netdata/netdata.conf` with the stock one, which drops most of the metrics the Grafana TrueNAS dashboards use. Graphite keeps sending, so nothing errors; the dashboards just thin out. Keep `v2.2.1` below matched to the mapping file `apps/kubernetes/talos/apps/storage-exporters/truenas-graphite-mapping.conf`; the exporter side is [Talos runbook 10.7](../../9-talos/10-Observability.md#107-storage-dashboards).
 
-**Rebuild order:** provision VM → passthrough SSDs → create pool → datasets → NFS/SMB shares →
-networking + jumbo → mount on clients. Do this **after** the network (VLANs 10 + 40) exists and
-**before** anything that consumes storage (Docker apps, the Talos Longhorn backup target).
-
----
-
-## 1. Provision the VM
-
-Create VM **105** by hand in the Proxmox UI on pve-srv-1 (appliance — no OpenTofu), boot the
-**TrueNAS SCALE** ISO, install to a small boot disk, set the `truenas_admin` password. Then pass
-through the data SSDs ↓.
-
-## 2. Disk passthrough — 2× Samsung 870 EVO 4TB SSD → VM 105
-
-> Only the **Samsung SSDs** go to TrueNAS. The 2× Seagate ST8000DM004 8TB HDD are passed to
-> **PBS** ([../PBS](../PBS/README.md)) — do **not** add them here.
+In TrueNAS, System, Shell:
 
 ```sh
-# On the pve-srv-1 shell:
-apt install -y lshw
-lshw -class disk -class storage          # note the serials of the two Samsung SSDs
-
-# Map each serial → its stable /dev/disk/by-id name:
-ls -l /dev/disk/by-id/ | grep -i samsung
-#   ata-Samsung_SSD_870_EVO_4TB_S6PJNJ0W401496L
-#   ata-Samsung_SSD_870_EVO_4TB_S6PJNJ0W401500P
-
-# Attach each as a passthrough disk (increment --scsiN per disk):
-qm set 105 --scsi1 /dev/disk/by-id/ata-Samsung_SSD_870_EVO_4TB_S6PJNJ0W401496L
-qm set 105 --scsi2 /dev/disk/by-id/ata-Samsung_SSD_870_EVO_4TB_S6PJNJ0W401500P
+curl -fsSL -o /tmp/netdata.conf https://raw.githubusercontent.com/Supporterino/truenas-graphite-to-prometheus/v2.2.1/netdata.conf
 ```
 
-Optional (make the serial visible to TrueNAS for SMART): edit `/etc/pve/qemu-server/105.conf` and
-append `,serial=<serial>` to each `scsiN:` line.
+```sh
+sudo cp /tmp/netdata.conf /etc/netdata/netdata.conf && sudo systemctl restart netdata
+```
 
-**Verify:** the two SSDs appear under TrueNAS → **Storage → Disks**.
+## Build the VM (once, by hand)
 
-## 3. Create the pool `The Archive` (mirror)
+Do it after the network (VLANs 10 and 40) exists and before anything that uses storage.
 
-TrueNAS UI → **Storage → Create Pool** → name **`The Archive`** → add the two Samsung SSDs as a
-**mirror** vdev → Create. ZFS concepts/maintenance: [ZFS.md](ZFS.md).
+1. **VM.** Create VM 105 on pve-srv-1 in the Proxmox UI, boot the TrueNAS SCALE ISO, install to a small boot disk, set the `truenas_admin` password (Vaultwarden).
+2. **Disks.** Only the two Samsung SSDs go to TrueNAS; the two 8 TB HDDs belong to PBS ([PBS](../PBS/README.md)). On pve-srv-1, always by-id, never `/dev/sdX`:
 
-**Verify:** pool mounts at `/mnt/The Archive`; `zpool status` shows the mirror `ONLINE`.
+   ```sh
+   ls -l /dev/disk/by-id/ | grep -i samsung
+   ```
 
-## 4. Datasets
+   ```sh
+   qm set 105 --scsi1 /dev/disk/by-id/ata-Samsung_SSD_870_EVO_4TB_S6PJNJ0W401496L
+   ```
 
-One dataset per app / content area under `The Archive`. Current layout:
+   ```sh
+   qm set 105 --scsi2 /dev/disk/by-id/ata-Samsung_SSD_870_EVO_4TB_S6PJNJ0W401500P
+   ```
 
-| Dataset (`/mnt/The Archive/…`) | Kind | Consumer |
+   For SMART inside TrueNAS, append `,serial=<serial>` to each `scsiN:` line in `/etc/pve/qemu-server/105.conf`. Check: both SSDs under Storage, Disks.
+3. **Pool.** Storage, Create Pool: `The Archive`, the two SSDs as one mirror. Check: `zpool status` shows the mirror `ONLINE`. Why a mirror, and ZFS upkeep: [ZFS.md](ZFS.md).
+4. **Network.** Put each address on a bridge, never on the raw card, so a card can be swapped without touching the shares: System, Network, Interfaces; edit the card and remove its address, Save (not Test Changes); Add Interface, type Bridge, name `br0`, the same address, member the original card. Two of them:
+   - `br0`: `10.10.10.5/24`, VLAN 10, the default gateway.
+   - the storage bridge: `10.10.40.5/24`, VLAN 40, MTU 9000, no gateway.
+
+   MTU 9000 has to match end to end: this bridge, the Proxmox bridge `vmbr1.40` and its parent `vmbr1`, the UniFi VLAN 40 ports and every client's VLAN 40 card. One device at 1500 means silent NFS stalls. Check from a VLAN 40 client: `ping -M do -s 8972 10.10.40.5` must not fragment.
+5. **Everything else from git**, in this order, each first without `--apply` to read the plan: `scripts/truenas-users.sh`, `scripts/truenas-datasets.sh`, `scripts/truenas-nfs.sh`, `scripts/truenas-snapshots.sh`, `scripts/truenas-settings.sh`, `scripts/truenas-apps.sh` ([`storage/truenas/README.md`](../../../storage/truenas/README.md)). The data itself comes back from wherever it survived: the pool's disks if they did, otherwise backups ([Backup-Recovery.md](../../Backup-Recovery.md)).
+
+## Who mounts what
+
+| Client | Over | Defined in |
 |---|---|---|
-| `Epoch-1`, `Epoch-2` | personal | photo/media archive (also feeds Immich, see below) |
-| `Gaming`, `ios`, `Homelab`, `Obsidian` | personal | misc personal data / notes |
-| `Eros`, `Liyah` | personal/media | shares |
-| `Jellyfin`, `Music`, `YT-Audios` | app/media | Jellyfin, tube-archivist |
-| `ISOs` | app | ISO library (NFS-only) |
-| `Restic` | app | Restic backup target |
-| `swarm` | app | legacy swarm data |
+| dock-prod | `10.10.10.5` (its storage card is on VLAN 10 by mistake, #5) | [NFS-Client-Mounts.md](NFS-Client-Mounts.md) |
+| Talos nodes (Longhorn backups and etcd snapshots in `talos`; RomM, Paperless, Grimmory) | `10.10.40.5`, through each node's VLAN 40 card | the apps' PersistentVolumes in `apps/kubernetes/talos/apps/`, Longhorn's backup target in `apps/kubernetes/talos/platform/longhorn/` |
+| torrent VM (its archiver apps) | `10.10.40.5` from `10.10.40.90` | `ansible/playbooks/ubuntu/setup-torrent` |
 
-Immich pulls from nested paths under the Epoch datasets, e.g. `Epoch-2/Pictures` and
-`Epoch-1/Legacy/Pictures`; Paperless from `Epoch-1/Legacy/Documents/Financial`.
+Which hosts may mount each share, and who they act as there: `storage/truenas/nfs-shares.tsv`. A client only on VLAN 10 must use `10.10.10.5`: VLAN 40 has no gateway.
 
-> [!NOTE] Planned: split personal vs app data across two mirrors (once 4× SSD)
-> The pool is near capacity (~3.3 TiB used). When the second pair of SSDs is added, the plan is:
-> **mirror A (personal):** `Epoch-1`, `Epoch-2`, `Gaming`, `ios`; **mirror B (app data):** the rest.
-> Until then everything lives on the single `The Archive` mirror.
+## Datasets
 
-## 5. NFS (and SMB) shares
+The list, their owners and what is still to move to the ownership rule: [`storage/truenas/README.md`](../../../storage/truenas/README.md#the-rule-who-owns-what), and the datasets made from git in `storage/truenas/datasets.tsv`. Snapshots per dataset: `storage/truenas/snapshots.tsv`.
 
-TrueNAS UI → **Shares → NFS → Add** for each dataset to export (most also have an SMB share;
-`ISOs` and `Obsidian` are NFS-only).
+## Gaps (2026-12-18)
 
-> [!IMPORTANT] `mapall` — required on some datasets
-> Set **Mapall User: `root`** (share → Advanced) on datasets where the consumer writes as root or
-> needs UID mapping — **without it some shares won't mount/load correctly**. Apply it to the
-> datasets that need it (the app/write datasets); read-only media shares generally don't.
-
-NFS listens on all interfaces, so clients reach exports on **`10.10.40.5`** (jumbo — preferred) or
-`10.10.10.5` (mgmt).
-
-**Verify:** `showmount -e 10.10.40.5` lists the exports.
-
-## 6. Networking — two NICs + jumbo frames
-
-Two bridges (bridge/cabling steps: [Networking.md](Networking.md)):
-
-- **`br0` mgmt** → `10.10.10.5` (VLAN 10) — UI/SSH.
-- **storage NIC** → `10.10.40.5` (VLAN 40, **MTU 9000**, **no gateway**) — east-west NFS/SMB.
-
-**MTU 9000 must match end-to-end** or you get silent NFS stalls: the TrueNAS storage NIC, the
-Proxmox bridge `vmbr1.40` (and parent `vmbr1`), the **UniFi VLAN-40 switch ports**, *and* each
-client's VLAN-40 NIC.
-
-**Verify (no fragmentation):** `ping -M do -s 8972 10.10.40.5` from a VLAN-40 client.
-
-## 7. Mounting on clients
-
-Convention: mount the **parent** `/mnt/The Archive` → **`/mnt/truenas`** on the client (drops the
-space client-side); the final path segment is the per-app dataset. So server
-`/mnt/The Archive/Jellyfin` → client `/mnt/truenas/jellyfin`.
-
-`/etc/fstab` — escape the space as `\040`, **no quotes**. On dock-prod these lines are generated from `ansible/playbooks/docker/nfs-mounts/mounts.yaml` (edit that file, not fstab); a few of them:
-```fstab
-# <server>:<server export path>            <client mount>          <type> <options>                            0 0
-10.10.10.5:/mnt/The\040Archive/Jellyfin    /mnt/truenas/jellyfin   nfs    defaults,vers=3,_netdev,nofail,hard  0 0
-10.10.10.5:/mnt/The\040Archive/Restic      /mnt/truenas/restic     nfs    defaults,_netdev,nofail,hard         0 0
-```
-
-> [!IMPORTANT] Which IP — `.40.5` (jumbo) vs `.10.5` (mgmt)
-> Use **`10.10.40.5`** only from clients that are **on VLAN 40**. VLAN 40 has **no gateway**
-> (east-west only), so a VLAN-10-only host can't reach it. **dock-prod** is meant to have a VLAN 40 address (`10.10.40.10`), but its second network card is on **VLAN 10** in Proxmox (`tag=10`, found 2026-12-07; `opentofu/vms/imported.tf` keeps it as it runs), so that address can't reach `10.10.40.5`. Its fstab mounts over `10.10.10.5` anyway ([NFS-Client-Mounts.md](NFS-Client-Mounts.md)). Moving the mounts to VLAN 40 is issue #5, and needs that card on VLAN 40 (`vlan_id = 40`, MTU 9000, in `imported.tf`) first. The
-> Talos nodes have a second card on VLAN 40 since 2026-12-08 (`net1`, `opentofu/talos/main.tf`), and only Longhorn's pods may use it (`apps/kubernetes/talos/platform/network/storage-vlan-egress.yaml`). Anything on VLAN 10 only
-> must keep using `10.10.10.5`.
-
-**Verify:** `sudo mount -a && df -h | grep truenas`; a large sequential read should run at link rate.
-
----
-
-## Related
-- [Networking.md](Networking.md) — bridge + VLAN/MTU setup on the TrueNAS VM
-- [ZFS.md](ZFS.md) — pool/vdev concepts, scrub & snapshot maintenance
-- [../PBS/README.md](../PBS/README.md) — Proxmox Backup Server (the Seagate HDDs) + offsite sync
-- [Network inventory](../../1-networking/Unifi/Assignments/MAC%20Reservations.md) — authoritative IPs (`.5`/`.40.5`)
-
-## Web UI name + certificate
-
-**https://truenas.hughboi.cc** goes through dock-prod's Traefik (valid `*.hughboi.cc` certificate)
-to `https://10.10.10.5` (route `truenas-secure` in `apps/docker/traefik/data/config.yaml`; websockets
-work through it). **https://10.10.10.5** still works directly when Traefik is down. Only the web UI
-uses the name: NFS/SMB mounts use the IPs (10.10.40.5 storage network), never `truenas.hughboi.cc`,
-which now resolves to Traefik.
+- **The pool is nearly full.** New owners for old datasets and merging `immich-2` into `immich-2` wait for the 40 TB pool (#497).
+- **TrueNAS apps are reached over plain HTTP** from the edge Traefik (ports 30080 and 8384 on `10.10.10.5`). The lab's standard is TLS with both sides proving who they are; until the apps get certificates, the LAN path between the edge VM and TrueNAS is unencrypted.
+- **Phase 4:** TrueNAS moves to a new host, pve-nas ([Roadmap](../../Roadmap.md)).

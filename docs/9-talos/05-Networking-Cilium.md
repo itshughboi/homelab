@@ -1,12 +1,12 @@
+---
+tags: [area/talos, type/guide]
+---
+
 # 5. Networking: Cilium
 
-Goal: pods can talk to each other, Services work, and `type: LoadBalancer` Services get a real
-LAN IP from 10.10.30.70–79.
+Goal: pods can talk to each other, Services work, and `type: LoadBalancer` Services get a real LAN IP from 10.10.30.70–79.
 
-**Cilium** is the CNI: it gives every pod an IP, connects pods across nodes, enforces
-NetworkPolicies and, because kube-proxy is disabled (`talos/lab/patches/controlplane.yaml`), it also implements Services
-(eBPF in the kernel instead of iptables rules). It also replaces MetalLB: its **L2
-announcements** make one node answer ARP for each LoadBalancer IP.
+**Cilium** is the CNI: it gives every pod an IP, connects pods across nodes, enforces NetworkPolicies and, because kube-proxy is disabled (`talos/lab/patches/controlplane.yaml`), it also implements Services (eBPF in the kernel instead of iptables rules). It also replaces MetalLB: its **L2 announcements** make one node answer ARP for each LoadBalancer IP.
 
 ## 5.1 Values
 
@@ -29,6 +29,7 @@ announcements** make one node answer ARP for each LoadBalancer IP.
 | `operator.replicas` | 2 | Survives a node loss |
 | `hubble.relay/ui.enabled` | `true` | Flow visibility (5.5) |
 | `hubble.tls.auto.method` | `cronJob` | Certificates made in-cluster; the default makes new random certs at every render, which GitOps would see as a permanent diff |
+| `hubble.metrics` | `flows-to-world`, `drop`; TLS; ServiceMonitor | Flow metrics on each agent at `:9965` for the egress baseline (5.5). `tls.server.extraDnsNames` works around a chart bug (the cert job writes the certificate's name with a stray ` \| quote }}`). The ServiceMonitor checks the certificate against Hubble's CA and keeps `flows_to_world` for private addresses only |
 
 ## 5.2 Install
 
@@ -89,8 +90,7 @@ curl http://<EXTERNAL-IP>      # "Welcome to nginx!"
 kubectl delete svc,deploy hello
 ```
 
-(`kubectl create deploy` warns about PodSecurity "restricted": Talos **enforces** `baseline` and
-only **warns** about `restricted`. Expected.)
+(`kubectl create deploy` warns about PodSecurity "restricted": Talos **enforces** `baseline` and only **warns** about `restricted`. Expected.)
 
 ### Fixed IPs
 
@@ -112,12 +112,7 @@ metadata:
 
 ### How an L2 announcement works
 
-For every LoadBalancer IP, Cilium elects one worker through a Kubernetes **Lease**
-(`kubectl -n kube-system get leases | grep l2announce`). That worker answers ARP for the IP, so the
-switch sends the traffic to it; eBPF then forwards each connection to a backend pod on any node.
-If the worker dies, another one takes the lease within seconds and sends a gratuitous ARP. Most
-Services use `externalTrafficPolicy: Cluster` for this reason: the announcing node may not run a
-backend pod itself. Traefik is the exception: `Local`, with one replica on every worker, so it sees the real client IP (chapter 9, Gitea webhook).
+For every LoadBalancer IP, Cilium elects one worker through a Kubernetes **Lease** (`kubectl -n kube-system get leases | grep l2announce`). That worker answers ARP for the IP, so the switch sends the traffic to it; eBPF then forwards each connection to a backend pod on any node. If the worker dies, another one takes the lease within seconds and sends a gratuitous ARP. Most Services use `externalTrafficPolicy: Cluster` for this reason: the announcing node may not run a backend pod itself. Traefik is the exception: `Local`, with one replica on every worker, so it sees the real client IP (chapter 9, Gitea webhook).
 
 ## 5.4 What the datapath looks like
 
@@ -129,35 +124,30 @@ backend pod itself. Traefik is the exception: `Local`, with one replica on every
 | MTU | auto → follows the NIC (9000, inherited from Proxmox `vmbr1`) | Fine without a tunnel. Jumbo frames on VLAN 10 are an accident of the bridge's MTU; see [Network-Map](../1-networking/Network-Map.md) |
 | NetworkPolicy | **Default-deny ingress in every app namespace** (component `apps/kubernetes/talos/components/default-deny-ingress`, chapter 11), Cilium policies for LAN clients of LoadBalancer IPs | Verified 2026-10-20: allowed paths work, app-to-app blocked, no policy drops in live traffic |
 
-Measured w1 → w2 with iperf3 (2026-10-20): **VXLAN tunnel 8.7 Gbit/s** (539 retransmits: pod MTU 9000
-left no room for the 50-byte VXLAN header) → **native routing 14.1 Gbit/s**, 95% of node-to-node
-(14.9 Gbit/s at that moment). Changing the routing mode is disruptive for cross-node pod traffic
-for the ~40 s the agents take to restart: do it in a quiet moment.
+Measured w1 → w2 with iperf3 (2026-10-20): **VXLAN tunnel 8.7 Gbit/s** (539 retransmits: pod MTU 9000 left no room for the 50-byte VXLAN header) → **native routing 14.1 Gbit/s**, 95% of node-to-node (14.9 Gbit/s at that moment). Changing the routing mode is disruptive for cross-node pod traffic for the ~40 s the agents take to restart: do it in a quiet moment.
 
 ## 5.5 Hubble (see the traffic)
 
 Hubble records every flow Cilium handles: who talked to whom, on which port, allowed or dropped.
 
-- UI: **https://hubble.talos.hughboi.cc** (pick a namespace, watch the service map).
-- CLI: `cilium hubble port-forward &` then `hubble observe --namespace monitoring --verdict DROPPED`.
-  Dropped flows are the quickest way to find a NetworkPolicy blocking something (that's how the
-  Longhorn metrics problem in chapter 6 shows up).
+- UI: **https://hubble.hughboi.cc** (pick a namespace, watch the service map).
+- CLI: `cilium hubble port-forward &` then `hubble observe --namespace monitoring --verdict DROPPED`. Dropped flows are the quickest way to find a NetworkPolicy blocking something (that's how the Longhorn metrics problem in chapter 6 shows up).
+
+**Egress to the lab (metrics).** Each agent counts the connections pods open to anything outside the cluster (`hubble_flows_to_world_total`, by namespace, destination address and port; TCP counts SYNs, so one per connection). Prometheus keeps the private destinations only: those are what the egress baseline (Roadmap 5b) will block, so a week of this metric is the list of allows each app needs. In Grafana (central Prometheus, `cluster="talos"`):
+
+```promql
+sum by (source, destination, port, protocol) (increase(hubble_flows_to_world_total{cluster="talos"}[7d]))
+```
+
+Nodes are not "world" (their addresses are the `host` and `remote-node` identities), so node services don't show up here; the Talos host DNS is on the node, and the node itself forwards to BIND. `hubble_drop_total` (by reason and namespace) is the check once the baseline is in: a rise in `POLICY_DENIED` from a namespace is an allow it still needs.
 
 ## 5.6 Under GitOps
 
-Argo CD manages Cilium as two Applications (chapter 9): `cilium` (the Helm chart) and
-`cilium-config` (the pool and policy). `cilium` is **manual sync** on purpose: a bad CNI change can
-cut every pod off the network, including Argo CD itself. Review the diff in Argo CD and sync it by
-hand, during a maintenance window. With `rollOutCiliumPods: true` the agents restart on their own
-after a config change; check `cilium-dbg status` afterwards. By hand:
-`helm upgrade cilium cilium/cilium -n kube-system --version 1.20.3 -f talos/lab/cilium/values.yaml`.
+Argo CD manages Cilium as two Applications (chapter 9): `cilium` (the Helm chart) and `cilium-config` (the pool and policy). `cilium` is **manual sync** on purpose: a bad CNI change can cut every pod off the network, including Argo CD itself. Review the diff in Argo CD and sync it by hand, during a maintenance window. With `rollOutCiliumPods: true` the agents restart on their own after a config change; check `cilium-dbg status` afterwards. By hand: `helm upgrade cilium cilium/cilium -n kube-system --version 1.20.3 -f talos/lab/cilium/values.yaml`.
 
 ## 5.7 Host firewall (Talos ingress firewall)
 
-Every node drops connections to its own services unless a rule allows them (patches:
-`NetworkDefaultActionConfig` + `NetworkRuleConfig` documents at the end of `common.yaml`,
-`controlplane.yaml`, `worker.yaml`). Before it, anything on the LAN could reach the kubelet,
-etcd, node-exporter and the control-plane metrics ports (etcd's on plain HTTP).
+Every node drops connections to its own services unless a rule allows them (patches: `NetworkDefaultActionConfig` + `NetworkRuleConfig` documents at the end of `common.yaml`, `controlplane.yaml`, `worker.yaml`). Before it, anything on the LAN could reach the kubelet, etcd, node-exporter and the control-plane metrics ports (etcd's on plain HTTP).
 
 | Port | Service | Allowed from | Why |
 |---|---|---|---|
@@ -167,17 +157,13 @@ etcd, node-exporter and the control-plane metrics ports (etcd's on plain HTTP).
 | 2379-2380 (CPs) | etcd | the 3 control planes only | Peers and clients |
 | 2381, 10257, 10259 (CPs) | etcd, controller-manager, scheduler metrics | nodes, pods | Prometheus |
 | 4240, 4244, 9100, 10250 | Cilium health, Hubble, node-exporter, kubelet | nodes, pods | Cilium, Hubble Relay, Prometheus, API server, metrics-server |
+| 2112, 9965 | Tetragon metrics, Hubble flow metrics (TLS) | pods | Prometheus (both agents are on the host network) |
 | 53 tcp/udp | Talos host DNS (`169.254.116.108`) | pods | CoreDNS forwards external names to it |
 | 8123 tcp, 1900/5353 udp (workers) | Home Assistant (hostNetwork) | pods (Traefik) + nodes; discovery from the LAN | Wherever HA lands |
 
-"Nodes" = `10.10.30.0/24` (VLAN 30) plus the management network `10.10.10.0/24` (the central Prometheus on the monitor VM; Tailscale arrives as `10.10.80.10`), "pods" = `10.244.0.0/16`. Pods reach node services **from their own
-pod IPs** (Cilium doesn't masquerade pod-to-node traffic), so leaving the pod CIDR out breaks
-Prometheus, Hubble and DNS. Not affected: pod-to-pod traffic (NetworkPolicies, chapter 11),
-LoadBalancer IPs (Cilium handles them in eBPF before the firewall), loopback, replies to the
-node's own connections, ICMP (rate-limited).
+"Nodes" = `10.10.30.0/24` (VLAN 30) plus the management network `10.10.10.0/24` (the central Prometheus on the monitor VM; Tailscale arrives as `10.10.80.10`), "pods" = `10.244.0.0/16`. Pods reach node services **from their own pod IPs** (Cilium doesn't masquerade pod-to-node traffic), so leaving the pod CIDR out breaks Prometheus, Hubble and DNS. Not affected: pod-to-pod traffic (NetworkPolicies, chapter 11), LoadBalancer IPs (Cilium handles them in eBPF before the firewall), loopback, replies to the node's own connections, ICMP (rate-limited).
 
-**Change it safely: try mode.** A wrong rule can lock you out of the Talos API, so apply to one
-node with an automatic undo, check, then confirm:
+**Change it safely: try mode.** A wrong rule can lock you out of the Talos API, so apply to one node with an automatic undo, check, then confirm:
 
 ```bash
 talosctl -n <ip> apply-config -f rendered/<node>.yaml --mode=try --timeout 4m   # reverts by itself after 4 min
@@ -187,10 +173,7 @@ talosctl -n <ip> apply-config -f rendered/<node>.yaml --mode=try --timeout 4m   
 talosctl -n <ip> apply-config -f rendered/<node>.yaml --mode=no-reboot           # confirm (keeps it)
 ```
 
-Order: one worker (canary), the other workers, the control planes one by one with the etcd leader
-last (`talosctl etcd members` + `etcd status` show which). Rolled out like this on 2026-10-20:
-every check passed on all five, and cp1 rebooted afterwards (drain, reboot, uncordon) came back
-with the firewall in place and etcd 3/3 healthy.
+Order: one worker (canary), the other workers, the control planes one by one with the etcd leader last (`talosctl etcd members` + `etcd status` show which). Rolled out like this on 2026-10-20: every check passed on all five, and cp1 rebooted afterwards (drain, reboot, uncordon) came back with the firewall in place and etcd 3/3 healthy.
 
 **Verify it blocks**, from a machine outside `10.10.30.0/24` and `10.10.10.0/24` (Tailscale arrives as `10.10.80.10`):
 

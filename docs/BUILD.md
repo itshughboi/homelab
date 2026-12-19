@@ -327,9 +327,7 @@ unchanged.
 3. NFS mounts in `/etc/fstab`, always with `_netdev,nofail,hard`:
    [NFS-Client-Mounts](4-storage/TrueNAS/NFS-Client-Mounts.md). Check `mount | grep nfs` before
    starting any app.
-4. Deploy the services **in the order in** [6-docker: dock-prod](6-docker/index.md#dock-prod--production-services)
-   (Traefik, alloy-dock-prod, AdGuard, ntfy, Vaultwarden, Pocket ID, …) with Semaphore's
-   `sops-deploy` template (`service=<name>`, Limit `dock-prod`).
+4. Deploy the services **in the order in** [6-docker: dock-prod](6-docker/index.md#dock-prod--production-services) (Traefik, alloy-dock-prod, ntfy, Vaultwarden, Pocket ID, …) with Semaphore's `sops-deploy` template (`service=<name>`, Limit `dock-prod`).
 
 > [!NOTE] TODO(owner): For a fresh dock-prod, no playbook clones the repo to `~/homelab` (`repo-sync` only fast-forwards an existing checkout). What's the intended step? (The Loki Docker log driver this note also asked about is retired: Alloy reads the capped `json-file` logs.)
 
@@ -422,4 +420,4 @@ spare VM ID, one Longhorn volume, one restic file. Then read its *known gaps*: n
 | UniFi controller | `https://10.10.10.10:8443` |
 | Talos lab | `kubectl get nodes`; apps on `*.talos.hughboi.cc` |
 
-Open work after a rebuild is tracked in [Roadmap.md](Roadmap.md) and [Next.md](../Next.md).
+Open work after a rebuild is tracked in [Roadmap.md](Roadmap.md) and the Gitea issues.

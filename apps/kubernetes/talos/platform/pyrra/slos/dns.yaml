@@ -1,0 +1,15 @@
+# BIND on Athena resolves outside names and answers for hughboi.cc in 99.9 % of the checks over four weeks (about 40 min allowed). Every server depends on it.
+apiVersion: pyrra.dev/v1alpha1
+kind: ServiceLevelObjective
+metadata:
+  name: dns
+  namespace: pyrra
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  target: "99.9"
+  window: 4w
+  description: BIND on Athena resolves outside names and answers for hughboi.cc.
+  indicator:
+    bool_gauge:
+      metric: probe_success{job="slo", service="dns"}

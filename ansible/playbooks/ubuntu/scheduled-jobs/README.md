@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # scheduled-jobs: the Semaphore templates on a timer
 
 Three systemd timers on Athena (weekly, monthly, quarterly) run `scripts/scheduled-jobs.sh`, which starts the templates listed for that cadence in [`ansible/semaphore/scheduled-jobs.tsv`](../../../semaphore/scheduled-jobs.tsv), one after another. They used to be started by Gitea Actions (`scheduled.yaml`) with a Semaphore token any pushed branch could read; now the token is merge-watch's, in SOPS, and never leaves Athena (Audit-2026-12-09 S-49).

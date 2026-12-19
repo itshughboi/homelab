@@ -25,6 +25,7 @@ else
   head="${KIND} done: ${title}"
   body="${title} is live on main (${GITHUB_SHA::8}, pushed without a pull request). Tap to open the commit."
 fi
-curl -sf -m 15 -H "Title: ${head}" -H "Tags: white_check_mark" -H "Click: ${url}" -d "${body}" \
+# NTFY_TOKEN: sender "ci", exported by merge-watch (apps/docker/ntfy/senders.tsv); on stdin, not an argument.
+printf 'Authorization: Bearer %s\n' "${NTFY_TOKEN:-}" | curl -sf -m 15 -H @- -H "Title: ${head}" -H "Tags: white_check_mark" -H "Click: ${url}" -d "${body}" \
   https://ntfy.hughboi.cc/ci >/dev/null && echo "ntfy: notified" || echo "ntfy: could not post (ignored)"
 exit 0

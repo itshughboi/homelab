@@ -1,3 +1,7 @@
+---
+tags: [area/network, type/readme]
+---
+
 | File                                 | Contents                                                                       |
 | ------------------------------------ | ------------------------------------------------------------------------------ |
 | [VLANs + VMs.md](VLANs%20+%20VMs.md) | VLAN table, DHCP ranges, mDNS forwarding, per-VLAN notes, VM overview          |

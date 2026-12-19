@@ -1,0 +1,19 @@
+---
+# Nightly drift check of the hosts themselves (#481): the config playbooks that are safe in check
+# mode, run with --check --diff by the Semaphore template ansible-drift (never applied). A task that
+# would change something means the host no longer matches git. scripts/ansible-drift.sh starts the
+# template from a timer on Athena (ansible/playbooks/ubuntu/config-drift) and turns each host's
+# PLAY RECAP into homelab_config_drift{check="ansible-<host>"}: the ConfigDrift alerts then apply.
+#
+# A playbook joins this list only once it is clean in check mode on every host it targets:
+# read-only command/shell tasks carry check_mode: false, nothing else uses their output, and a
+# run on a compliant host reports changed=0. Check one by hand first:
+#   (cd ansible && ansible-playbook playbooks/<path> --check --diff)
+- name: Docker daemon defaults and journald size
+  ansible.builtin.import_playbook: ../../docker/daemon-config/main.yaml
+- name: Servers resolve through BIND only
+  ansible.builtin.import_playbook: ../dns-client/main.yaml
+- name: Firmware updates off on the VMs
+  ansible.builtin.import_playbook: ../vm-fwupd-off/main.yaml
+- name: dock-prod's Synology share
+  ansible.builtin.import_playbook: ../../docker/synology-mount/main.yaml

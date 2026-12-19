@@ -19,6 +19,9 @@
 # The UniFi files go in that order: a new network exists before its DHCP, firewall or clients.
 #   proxmox/backup-jobs.json          proxmox-jobs         what=backup-jobs
 #   proxmox/pbs-jobs.json             proxmox-jobs         what=pbs-jobs
+#   .gitea/images/ansible/Dockerfile  ci-image             -
+#   ansible/requirements.yaml         ci-image             -   (the CI image's collections)
+#   apps/setbook/ (Dockerfile, api/, web/)  setbook-image  -   (the app's image; the pod still needs a restart)
 #
 # --plan prints what it would start and calls nothing.
 # Needs SEMAPHORE_URL and SEMAPHORE_API_TOKEN (as scripts/deploy-on-merge.sh), curl and jq.
@@ -42,6 +45,8 @@ done
 for p in backup-jobs pbs-jobs; do
   grep -qxF "proxmox/$p.json" <<<"$changed" && todo+=("proxmox $p|proxmox-jobs|$(jq -c -n --arg w "$p" '{what: $w}')")
 done
+grep -qxE '\.gitea/images/ansible/Dockerfile|ansible/requirements\.yaml' <<<"$changed" && todo+=("ci image|ci-image|{}")
+grep -qE '^apps/setbook/(Dockerfile$|api/|web/)' <<<"$changed" && todo+=("setbook image|setbook-image|{}")
 if ((${#todo[@]} == 0)); then echo "Nothing to apply (${BEFORE:0:8}..${AFTER:0:8})."; exit 0; fi
 echo "To apply (${BEFORE:0:8}..${AFTER:0:8}):"; printf '  %s\n' "${todo[@]%%|*}"
 

@@ -9,6 +9,9 @@
 # Host services (SSH, node exporter) are not forwarded, so this doesn't affect them.
 #
 # A host is covered only when its host_vars define published_ports_allow; the others are skipped.
+# published_ports_mode: watch (host_vars) only logs what would be dropped ("published-ports-would-drop: "
+# in the kernel log); the default, enforce, drops it. A new host starts in watch for a day. A source
+# of any opens a port to every address that can route here (Traefik's 80/443).
 #   (cd ansible && ansible-playbook playbooks/docker/published-ports-firewall/main.yaml -l monitor -e ansible_ssh_private_key_file=~/.ssh/homelab-mac_id_ed25519)
 #
 # The rules are a script (/usr/local/sbin/published-ports-firewall) run by a systemd unit before

@@ -1,9 +1,12 @@
+---
+tags: [area/talos, type/runbook]
+---
+
 # 14. Troubleshooting
 
 ## 14.1 Method: walk the request path
 
-When "the app doesn't load", follow the request from the browser inwards and stop at the first
-layer that fails:
+When "the app doesn't load", follow the request from the browser inwards and stop at the first layer that fails:
 
 | Layer | Check | Healthy looks like |
 |---|---|---|
@@ -16,9 +19,7 @@ layer that fails:
 | Storage | `kubectl -n <ns> get pvc`; Longhorn UI | Bound; volume healthy |
 | Node | `kubectl describe node <n>`; `talosctl -n <ip> dmesg` | Ready, no pressure, no OOM kills |
 
-Cross-cutting tools: **Hubble** (dropped flows: NetworkPolicy), **Loki** (logs of anything,
-including Kubernetes events), **Prometheus/Alertmanager** (what changed when), **Argo CD diff**
-(did someone change it by hand?).
+Cross-cutting tools: **Hubble** (dropped flows: NetworkPolicy), **Loki** (logs of anything, including Kubernetes events), **Prometheus/Alertmanager** (what changed when), **Argo CD diff** (did someone change it by hand?).
 
 ```bash
 kubectl get events -A --sort-by=.lastTimestamp | tail -30     # the cluster's recent story
@@ -76,8 +77,7 @@ kubectl -n <ns> describe pod <pod>                            # events at the bo
 
 ### Apps (Docker → Kubernetes)
 
-The full per-app table is in [apps/kubernetes/talos/README.md](../../apps/kubernetes/talos/README.md).
-The patterns behind it:
+The full per-app table is in [apps/kubernetes/talos/README.md](../../apps/kubernetes/talos/README.md). The patterns behind it:
 
 | Symptom | Cause | Fix |
 |---|---|---|

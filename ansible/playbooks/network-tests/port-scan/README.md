@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # port-scan
 
 Checks TCP port reachability from each host to a configurable list of targets and ports. Used to validate firewall rules, verify services are listening on expected ports, and audit network exposure — particularly after VLAN or firewall changes.

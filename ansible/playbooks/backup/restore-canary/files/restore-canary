@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# restore-canary: proves the restic backup can be read back and the database dumps in it load.
+# Weekly on dock-prod (restore-canary.timer). Managed by ansible/playbooks/backup/restore-canary.
+#
+#   1. The newest restic snapshot: its newest dumps folder (backups/dumps/<date>: the Postgres
+#      dumps and the SQLite copies) streamed out with restic dump (each blob checked against its
+#      hash as it is read) and unpacked on local disk, /var/tmp/restore-canary. Not restic restore
+#      onto the TrueNAS share: the share maps every client to its service user, so restoring the
+#      files' owner fails (lchown: operation not permitted) and restic exits with errors.
+#   2. Each restored file must match the copy still on disk (the dumps never change once written).
+#   3. Each Postgres dump is loaded into a throwaway container of the same image (and command) as
+#      the live database, with no network; every table in the dump must come back, with rows.
+#   4. Each SQLite copy must pass PRAGMA integrity_check.
+#   5. The throwaway container and the restored files are removed, pass or fail.
+#
+# restic runs inside the restic container (its password never leaves it). Reports through
+# backup-report as "restore-canary-dock-prod": a failure is an urgent ntfy on "restic", no success
+# within 8 days a critical alert (BackupStale / BackupNeverReported).
+set -uo pipefail
+CONF=/etc/restore-canary.conf
+RESTIC_CONTAINER=restic; SHARE=/mnt/truenas/restic
+PG_MAP="immich-home.pgdump=immich_postgres immich-2.pgdump=immich_postgres-2"
+# shellcheck source=/dev/null
+[[ -r $CONF ]] && . "$CONF"
+NAME=restore-canary-dock-prod MAX_AGE=$((8 * 86400))
+export NTFY_TOPIC=restic
+HOST_DIR=/var/tmp/restore-canary ERR=/var/tmp/restore-canary.err PG=restore-canary-pg
+start=$(date +%s); notes=()
+
+cleanup() { docker rm -f "$PG" >/dev/null 2>&1 || true; rm -rf "$HOST_DIR" "$ERR"; }
+fail() { echo "FAIL: $1" >&2; backup-report "$NAME" fail "$MAX_AGE" "$1" >/dev/null; cleanup; exit 1; }
+r() { docker exec "$RESTIC_CONTAINER" restic "$@"; }
+
+mountpoint -q "$SHARE" || fail "$SHARE is not mounted: nothing to restore from"
+docker inspect "$RESTIC_CONTAINER" >/dev/null 2>&1 || fail "the $RESTIC_CONTAINER container is not there"
+cleanup
+
+# 1. newest snapshot and its newest dumps folder (dock-prod-dumps names them <date>T<HHMM>)
+snap=$(r snapshots --tag restic-proxmox --latest 1 --json 2>/dev/null | jq -r 'sort_by(.time) | last | .short_id // empty')
+[[ -n $snap ]] || fail "no restic snapshot found (restic snapshots failed or the repository is empty)"
+stime=$(r snapshots --json "$snap" 2>/dev/null | jq -r '.[0].time' | cut -c1-16)
+day=$(r ls --json "$snap" /mnt/volumes/backups/dumps 2>/dev/null \
+  | jq -r 'select(.struct_type == "node" and .type == "dir") | .path' \
+  | grep -E '^/mnt/volumes/backups/dumps/[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{4})?$' | sort | tail -1)
+[[ -n $day ]] || fail "snapshot $snap has no dumps folder under backups/dumps"
+echo "snapshot $snap ($stime), restoring ${day##*/}"
+mkdir -p "$HOST_DIR"
+# The tar's paths are mnt/volumes/backups/dumps/<day>/...: five folders to strip. No owners kept.
+r dump --archive tar "$snap" "$day" 2>"$ERR" | tar -x -C "$HOST_DIR" --no-same-owner --strip-components=5 2>>"$ERR" \
+  || fail "restic dump of $snap:${day##*/} failed: $(tail -2 "$ERR")"
+n=$(find "$HOST_DIR" -type f | wc -l)
+((n > 0)) || fail "the restore of ${day##*/} came back empty"
+notes+=("snapshot $snap ($stime), ${day##*/}: $n files read back")
+
+# 2. the same bytes as the copy on disk, where it is still there
+live=/home/hughboi/backups/dumps/${day##*/}
+if [[ -d $live ]]; then
+  bad=0
+  while IFS= read -r -d '' f; do
+    rel=${f#"$HOST_DIR"/}
+    [[ -f $live/$rel ]] && ! cmp -s "$f" "$live/$rel" && { echo "differs from the copy on disk: $rel"; bad=$((bad + 1)); }
+  done < <(find "$HOST_DIR" -type f -print0)
+  ((bad == 0)) || fail "$bad restored file(s) differ from the copy on disk (see journalctl -u restore-canary)"
+  notes+=("same bytes as on disk")
+fi
+
+# 3. every Postgres dump loads
+for pair in $PG_MAP; do
+  file=${pair%%=*} live_db=${pair#*=}
+  dump=$(find "$HOST_DIR" -name "$file" -type f | head -1)
+  [[ -n $dump ]] || fail "$file is not in the restored dumps"
+  image=$(docker inspect -f '{{.Config.Image}}' "$live_db" 2>/dev/null) || fail "cannot read the image of $live_db"
+  mapfile -t cmd < <(docker inspect -f '{{json .Config.Cmd}}' "$live_db" | jq -r '.[]?')
+  docker run -d --name "$PG" --network none --label restore-canary=1 \
+    -e POSTGRES_USER=canary -e POSTGRES_DB=canary -e POSTGRES_PASSWORD="$(head -c 18 /dev/urandom | base64)" \
+    -v "$(dirname "$dump")":/dump:ro "$image" "${cmd[@]}" >/dev/null || fail "cannot start a $image container for $file"
+  ready=0
+  for _ in $(seq 60); do docker exec "$PG" pg_isready -U canary -d canary -q 2>/dev/null && { ready=1; break; }; sleep 2; done
+  ((ready)) || fail "the throwaway $image did not start for $file"
+  sleep 3   # the image's init restarts the server once after creating the database
+  for _ in $(seq 30); do docker exec "$PG" pg_isready -U canary -d canary -q 2>/dev/null && break; sleep 2; done
+  want=$(docker exec "$PG" pg_restore --list "/dump/$file" | grep -c ' TABLE DATA ')
+  errs=$(docker exec "$PG" pg_restore -U canary -d canary --no-owner --no-privileges "/dump/$file" 2>&1 | grep -c '^pg_restore: error' || true)
+  docker exec "$PG" psql -U canary -d canary -qAt -c 'ANALYZE' >/dev/null 2>&1
+  got=$(docker exec "$PG" psql -U canary -d canary -qAt -c "select count(*) from pg_stat_user_tables")
+  rows=$(docker exec "$PG" psql -U canary -d canary -qAt -c "select coalesce(sum(n_live_tup),0) from pg_stat_user_tables")
+  docker rm -f "$PG" >/dev/null 2>&1
+  [[ $got =~ ^[0-9]+$ && $rows =~ ^[0-9]+$ ]] || fail "$file: could not count the restored tables"
+  ((want > 0 && got >= want)) || fail "$file: $got tables came back, the dump has $want ($errs pg_restore errors)"
+  ((rows > 0)) || fail "$file: the tables came back empty"
+  w=""; ((errs > 0)) && w=", $errs pg_restore warnings"
+  notes+=("$file: $got tables, $rows rows$w")
+done
+
+# 4. every SQLite copy is sound
+sq=$(find "$HOST_DIR" -type f \( -name '*.db' -o -name '*.sqlite' -o -name '*.sqlite3' \) -print0 | python3 -c '
+import sqlite3, sys
+paths = [p for p in sys.stdin.buffer.read().decode().split("\0") if p]
+bad = []
+for p in paths:
+    try:
+        r = sqlite3.connect(f"file:{p}?mode=ro", uri=True).execute("PRAGMA integrity_check").fetchone()[0]
+    except Exception as e:
+        r = str(e)
+    if r != "ok": bad.append(f"{p.rsplit(chr(47), 1)[-1]}: {r}")
+print(len(paths)); print("; ".join(bad))')
+sqn=$(head -1 <<<"$sq"); sqbad=$(sed -n 2p <<<"$sq")
+[[ -z $sqbad ]] || fail "SQLite copies that fail integrity_check: $sqbad"
+notes+=("$sqn SQLite copies pass integrity_check")
+
+cleanup
+msg="$(IFS=';'; echo "${notes[*]}"); $(( $(date +%s) - start ))s"
+echo "PASS: $msg"
+backup-report "$NAME" ok "$MAX_AGE" "$msg" >/dev/null

@@ -12,6 +12,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#prometheusruleevaluationfailing
           summary: 'Prometheus: rule group {{ $labels.rule_group }} fails to evaluate'
           description: 'Alerts in that group may not fire. The error: http://10.10.10.12:9090/rules (or Grafana → Alerting).'
       - alert: PrometheusConfigReloadFailed
@@ -20,6 +21,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#prometheusconfigreloadfailed
           summary: 'Prometheus is running an old configuration: the last reload failed'
           description: 'A change to prometheus.yaml or a rule file did not load. On the monitor VM: docker logs prometheus.'
       - alert: PrometheusCannotReachAlertmanager
@@ -28,6 +30,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#prometheuscannotreachalertmanager
           summary: 'Prometheus fails to send alerts to {{ $labels.alertmanager }}'
           description: 'With the other Alertmanager up, alerts still arrive; with both failing, nothing does (the Watchdog notices that).'
       - alert: AlertmanagerNotificationsFailing
@@ -36,6 +39,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#alertmanagernotificationsfailing
           summary: 'Alertmanager fails to deliver to {{ $labels.integration }}'
           description: 'Alerts for that receiver are being lost (ntfy down, a Discord webhook rejected, ...). On the monitor VM: docker logs alertmanager.'
       # Every scrape job that has no alert of its own elsewhere (hosts, containers, alloy, pve and the
@@ -48,6 +52,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#scrapetargetdown
           summary: '{{ $labels.job }} ({{ $labels.instance }}) cannot be scraped'
           description: 'Prometheus gets nothing from this target: it is down, unreachable, or its scrape is rejected (see ScrapeOverSampleLimit). http://10.10.10.12:9090/targets shows the error.'
       - alert: ScrapeOverSampleLimit
@@ -56,6 +61,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#scrapeoversamplelimit
           summary: 'A scrape target serves more series than its sample_limit allows'
           description: 'Prometheus throws such a scrape away whole, so the target looks down. http://10.10.10.12:9090/targets names it; raise sample_limit for that job in prometheus.yaml or drop what is not needed.'
       - alert: MonitoringComponentDown
@@ -64,6 +70,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#monitoringcomponentdown
           summary: 'Monitoring: {{ $labels.job }} does not answer'
           description: 'alertmanager: alerts are not routed by the central one; loki: logs are not stored; blackbox: no uptime checks run.'
       - alert: PrometheusTSDBProblems
@@ -75,5 +82,6 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#prometheustsdbproblems
           summary: 'Prometheus storage errors (compaction, truncation or WAL)'
           description: 'Usually a full or failing disk: df -h /home/hughboi/data on the monitor VM.'

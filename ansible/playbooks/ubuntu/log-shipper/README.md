@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # log-shipper: the journal of VMs without an Alloy container
 
 Grafana Alloy as a plain systemd service on the VMs that have no Alloy container of their own: today `unifi` and `runner` (group `log_shipper` in `ansible/inventories/hosts.ini`). It sends the host's systemd journal to Loki on the monitor VM and its own metrics to Prometheus there.

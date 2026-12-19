@@ -10,7 +10,7 @@
 #   - a hard-wrapped paragraph or list item that the branch added or edited (one line per paragraph)
 # and on a path the branch deleted or renamed that a doc still names. Reports, without failing:
 #   - each folder the branch changed whose README.md it did not touch ("does the README still fit?")
-# docs/audits/, docs/history/ and _sunset/ are snapshots of their day: not checked.
+# docs/audits/, docs/history/, docs/incidents/ and _sunset/ are snapshots of their day: not checked.
 # Needs git and python3.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -21,7 +21,7 @@ args = sys.argv[1:]
 ALL = args[:1] == ['--all']
 base = None if ALL else (args[0] if args else 'origin/main')
 def git(*a): return subprocess.run(['git', *a], capture_output=True, text=True, check=True).stdout
-SKIP = re.compile(r'(^|/)(_sunset|audits|history|hugo)/|^docs/hugo/')
+SKIP = re.compile(r'(^|/)(_sunset|audits|history|incidents|hugo)/|^docs/hugo/')
 TOP = {d for d in os.listdir('.') if os.path.isdir(d) and not d.startswith('.')} | {'.gitea'}
 if ALL:
     md = [f for f in git('ls-files', '*.md').split('\n') if f and not SKIP.search(f)]
@@ -44,10 +44,34 @@ TICK = re.compile(r'`([^`\s]+)`')
 def exists(p, d='.'):
     p = p.split('#')[0].rstrip('/')
     return p == '' or os.path.exists(p) or os.path.exists(os.path.join(d, p))
+# Front matter: every note but CLAUDE.md, AGENTS.md and the root README starts with
+#   ---
+#   tags: [area/<one of AREAS>, type/<one of TYPES>]
+#   reviewed: YYYY-MM-DD        (optional: when it was last checked against the repo)
+#   ---
+# (docs/Writing-Docs.md, "Tags"; Obsidian's Dataview reads them, docs/hugo/sync.sh passes the tags on).
+AREAS = {'network', 'dns', 'proxmox', 'athena', 'ansible', 'storage', 'backups', 'security', 'docker',
+         'monitoring', 'gitops', 'talos', 'opentofu', 'ci', 'docs', 'planning', 'overview'}
+TYPES = {'readme', 'manual', 'guide', 'reference', 'runbook', 'decision', 'incident', 'history', 'audit',
+         'retired', 'idea'}
+NO_FM = {'CLAUDE.md', 'AGENTS.md', 'README.md'}   # repo-root files only
 for f in md:
     d = os.path.dirname(f)
     text = open(f, encoding='utf-8').read()
     lines = text.split('\n')
+    fm = 0
+    if lines and lines[0] == '---' and '---' in lines[1:]:
+        fm = lines.index('---', 1) + 1
+    if f not in NO_FM:
+        m = re.search(r'^tags:\s*\[([^\]]*)\]\s*$', '\n'.join(lines[:fm]), re.M) if fm else None
+        if not m:
+            errors.append(f'{f}:1: no front matter with tags: [area/..., type/...] (docs/Writing-Docs.md, "Tags")')
+        else:
+            tags = [t.strip() for t in m[1].split(',') if t.strip()]
+            a = [t for t in tags if t.startswith('area/')]; ty = [t for t in tags if t.startswith('type/')]
+            bad = [t for t in tags if not ((t.startswith('area/') and t[5:] in AREAS) or (t.startswith('type/') and t[5:] in TYPES))]
+            if len(a) != 1 or len(ty) != 1 or bad:
+                errors.append(f'{f}:2: tags need exactly one area/ and one type/ from docs/Writing-Docs.md ("Tags"): {", ".join(tags)}')
     code = False
     for i, l in enumerate(lines, 1):
         if l.lstrip().startswith(('```', '~~~')): code = not code; continue
@@ -75,6 +99,7 @@ for f in md:
         para.clear()
     for i, l in enumerate(lines, 1):
         s = l.strip()
+        if i <= fm: end(); continue   # front matter
         if s.startswith(('```', '~~~')): end(); code = not code; continue
         if code or not s or s.startswith(('#', '|', '<', '---', '***', '[!', '![')) or re.match(r'^\[[^\]]+\]:', s): end(); continue
         if s.startswith('>'):

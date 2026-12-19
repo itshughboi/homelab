@@ -1,0 +1,272 @@
+# Every route of the edge Traefik. Watched: a merged change is live when the checkout has pulled it.
+#
+# Names this Traefik answers itself have a route below. Every other name under hughboi.cc is
+# passed to dock-prod's Traefik by the last route (dock-prod), until its apps have moved.
+http:
+  # Per-backend TLS settings: these three only have their own self-signed certificate. The browser
+  # sees the real *.hughboi.cc one here; the hop to the box stays on the LAN.
+  serversTransports:
+    unifi-selfsigned:
+      insecureSkipVerify: true
+    truenas-selfsigned:
+      insecureSkipVerify: true
+    synology-selfsigned:
+      insecureSkipVerify: true
+    # Mutual TLS to a backend that asks for a lab CA certificate (Loki's gate): the edge shows its own
+    # (ansible/playbooks/ubuntu/lab-tls) and checks the backend's against the lab CA.
+    lab-mtls:
+      rootCAs: [/etc/lab-tls/ca.crt]
+      certificates:
+        - certFile: /etc/lab-tls/host.crt
+          keyFile: /etc/lab-tls/host.key
+    # dock-prod's Traefik by address: its certificate is checked against the name it is valid for
+    # (the wildcard), and the browser's Host header is passed on, which is what it routes by.
+    dock-prod:
+      serverName: traefik.hughboi.cc
+
+  middlewares:
+    # Traefik sees the client's real address: the ports are published, not NATed. Tailscale
+    # clients arrive as the gateway (10.10.80.10).
+    lan-and-tailscale:
+      ipAllowList:
+        sourceRange:
+          - 10.10.0.0/16
+          - 100.64.0.0/10
+    # The Talos nodes, the only ones that push metrics and read Loki through these names (the
+    # Docker hosts go to 10.10.10.12 directly).
+    talos-nodes-only:
+      ipAllowList:
+        sourceRange: &talos-nodes
+          - 10.10.30.51/32
+          - 10.10.30.52/32
+          - 10.10.30.53/32
+          - 10.10.30.61/32
+          - 10.10.30.62/32
+          - 10.10.30.63/32
+    loki-senders-only:
+      ipAllowList:
+        sourceRange: *talos-nodes
+    # The Pocket ID login for routes whose app has none: oauth2-proxy on the auth VM
+    # (apps/docker/oauth2-proxy). Signed in = let through, otherwise a redirect to Pocket ID. Put
+    # lan-and-tailscale before it on the router.
+    pocket-login:
+      forwardAuth:
+        address: "http://10.10.10.16:4180/"
+        trustForwardHeader: true
+        authResponseHeaders:
+          - X-Auth-Request-User
+          - X-Auth-Request-Email
+
+  # No http (port 80) routers: that entrypoint redirects everything to https.
+  routers:
+    truenas:
+      rule: "Host(`truenas.hughboi.cc`)"
+      entryPoints: [https]
+      service: truenas
+    # UniFi OS Server on the unifi VM: the web UI and the API the scripts/unifi-*.sh use. Devices
+    # do not come through here: they inform 10.10.10.13:8080.
+    unifi:
+      rule: "Host(`unifi.hughboi.cc`)"
+      entryPoints: [https]
+      service: unifi
+    # TrueNAS apps (storage/truenas/apps): plain HTTP to the box on the LAN. The apps have their
+    # own logins (FileBrowser: Pocket ID; Syncthing: its GUI user).
+    files:
+      rule: "Host(`files.hughboi.cc`)"
+      entryPoints: [https]
+      service: filebrowser-quantum
+    syncthing:
+      rule: "Host(`syncthing.hughboi.cc`)"
+      entryPoints: [https]
+      service: syncthing
+    # DSM on the Synology. When it moves off-site, its address below becomes its Tailscale one.
+    synology:
+      rule: "Host(`synology.hughboi.cc`)"
+      entryPoints: [https]
+      service: synology
+    gitea:
+      rule: "Host(`gitea.hughboi.cc`)"
+      entryPoints: [https]
+      service: gitea
+    semaphore:
+      rule: "Host(`semaphore.hughboi.cc`)"
+      entryPoints: [https]
+      service: semaphore
+    grafana:
+      rule: "Host(`grafana.hughboi.cc`)"
+      entryPoints: [https]
+      service: grafana
+    # Alertmanager has no login of its own: its UI and API (silences too) are behind Pocket ID.
+    # The one exception is /api/v2/alerts for the six Talos nodes: the cluster's Prometheus sends its
+    # alerts there (monitoring values.yaml, additionalAlertManagerConfigs) and the Talos Homepage reads
+    # them. That is a router of its own matched on the client address (pods leave masqueraded as their
+    # node), not a middleware, so the UI's own calls to /api/v2/alerts still reach the login router.
+    alertmanager-talos:
+      rule: "Host(`alertmanager.hughboi.cc`) && PathPrefix(`/api/v2/alerts`) && (ClientIP(`10.10.30.51`) || ClientIP(`10.10.30.52`) || ClientIP(`10.10.30.53`) || ClientIP(`10.10.30.61`) || ClientIP(`10.10.30.62`) || ClientIP(`10.10.30.63`))"
+      entryPoints: [https]
+      service: alertmanager
+    alertmanager:
+      rule: "Host(`alertmanager.hughboi.cc`)"
+      entryPoints: [https]
+      middlewares: [lan-and-tailscale, pocket-login]
+      service: alertmanager
+    # This Traefik's own dashboard (traefik.yaml, api). edge.hughboi.cc, not traefik.hughboi.cc:
+    # that name is still dock-prod's Traefik dashboard until it retires.
+    edge-dashboard:
+      rule: "Host(`edge.hughboi.cc`)"
+      entryPoints: [https]
+      middlewares: [lan-and-tailscale, pocket-login]
+      service: api@internal
+    # The central Prometheus's web UI on the monitor VM (it has no login of its own, so Pocket ID).
+    # Its query and write paths for the Talos nodes are metrics.hughboi.cc below.
+    prometheus-ui:
+      rule: "Host(`prometheus.hughboi.cc`)"
+      entryPoints: [https]
+      middlewares: [lan-and-tailscale, pocket-login]
+      service: prometheus
+    # The Talos Grafana reads "Loki (Docker hosts)" here and the Talos Alloy pushes; only the Talos nodes
+    # get in (loki-senders-only), and the edge goes on to Loki's gate with its own lab CA certificate.
+    loki:
+      rule: "Host(`loki.hughboi.cc`)"
+      entryPoints: [https]
+      middlewares: [loki-senders-only]
+      service: loki
+    # The Talos cluster's Prometheus remote-writes here, and the Talos Homepage queries numbers
+    # that only exist here. Only these three paths: no admin API, no federation.
+    # ntfy on the monitor VM (apps/docker/ntfy). No allow list: phones subscribe from the LAN and over
+    # Tailscale, and topics are open to read and write there (server.yaml).
+    ntfy:
+      rule: "Host(`ntfy.hughboi.cc`)"
+      entryPoints: [https]
+      service: ntfy
+    # Pocket ID on the auth VM (apps/docker/pocket-id). No allow list: phones and laptops sign in
+    # from anywhere they reach this Traefik, and the apps in the cluster ask it for keys.
+    pocket:
+      rule: "Host(`pocket.hughboi.cc`)"
+      entryPoints: [https]
+      service: pocket-id
+    # oauth2-proxy on the auth VM: its sign-in and callback pages (the login itself is the
+    # pocket-login middleware above). LAN and Tailscale only, as on dock-prod before.
+    oauth2-proxy:
+      rule: "Host(`auth.hughboi.cc`)"
+      entryPoints: [https]
+      middlewares: [lan-and-tailscale]
+      service: oauth2-proxy
+    # Vaultwarden on the auth VM (apps/docker/vaultwarden). No allow list: the apps sync from
+    # anywhere they reach this Traefik. Its admin page only from the LAN and Tailscale (it also
+    # needs the admin token).
+    vaultwarden:
+      rule: "Host(`vaultwarden.hughboi.cc`)"
+      entryPoints: [https]
+      service: vaultwarden
+    vaultwarden-admin:
+      rule: "Host(`vaultwarden.hughboi.cc`) && PathPrefix(`/admin`)"
+      entryPoints: [https]
+      middlewares: [lan-and-tailscale]
+      service: vaultwarden
+    # This documentation site, on Athena (apps/docker/docs).
+    docs:
+      rule: "Host(`docs.hughboi.cc`)"
+      entryPoints: [https]
+      service: docs
+    metrics-write:
+      rule: "Host(`metrics.hughboi.cc`) && Path(`/api/v1/write`)"
+      entryPoints: [https]
+      middlewares: [talos-nodes-only]
+      service: prometheus
+    metrics-query:
+      rule: "Host(`metrics.hughboi.cc`) && (Path(`/api/v1/query`) || Path(`/api/v1/query_range`))"
+      entryPoints: [https]
+      middlewares: [talos-nodes-only]
+      service: prometheus
+
+    # Everything not answered above is still behind dock-prod's Traefik: its apps (Docker labels
+    # there) and the routes that need its oauth2-proxy. The lowest priority, so any route above
+    # wins; a name moves by getting a route of its own here. TLS ends here for these too. Handing
+    # the connection over untouched (TLS passthrough) broke in browsers on 2026-12-15: one wildcard
+    # certificate and one address for every name lets a browser reuse its open connection for the
+    # next name (HTTP/2 connection coalescing), so a request for vaultwarden arrived on the gitea
+    # connection, which this Traefik had already answered itself, and got a 404.
+    dock-prod:
+      rule: "HostRegexp(`^(.+\\.)?hughboi\\.cc$`)"
+      priority: 1
+      entryPoints: [https]
+      service: dock-prod
+
+  services:
+    dock-prod:
+      loadBalancer:
+        serversTransport: dock-prod
+        servers:
+          - url: "https://10.10.10.10"
+    docs:
+      loadBalancer:
+        servers:
+          - url: "http://10.10.10.8:3003"
+    gitea:
+      loadBalancer:
+        servers:
+          - url: "http://10.10.10.8:3000"
+    semaphore:
+      loadBalancer:
+        servers:
+          - url: "http://10.10.10.8:3001"
+    grafana:
+      loadBalancer:
+        servers:
+          - url: "http://10.10.10.12:3000"
+    alertmanager:
+      loadBalancer:
+        serversTransport: lab-mtls
+        servers:
+          - url: "https://10.10.10.12:9095"
+    loki:
+      loadBalancer:
+        serversTransport: lab-mtls
+        servers:
+          - url: "https://10.10.10.12:3101"
+    ntfy:
+      loadBalancer:
+        servers:
+          - url: "http://10.10.10.12:2586"
+    vaultwarden:
+      loadBalancer:
+        servers:
+          - url: "http://10.10.10.16:8222"
+    oauth2-proxy:
+      loadBalancer:
+        servers:
+          - url: "http://10.10.10.16:4180"
+    pocket-id:
+      loadBalancer:
+        servers:
+          - url: "http://10.10.10.16:1411"
+    prometheus:
+      loadBalancer:
+        serversTransport: lab-mtls
+        servers:
+          - url: "https://10.10.10.12:9091"
+    truenas:
+      loadBalancer:
+        serversTransport: truenas-selfsigned
+        servers:
+          - url: "https://10.10.10.5"
+    unifi:
+      loadBalancer:
+        serversTransport: unifi-selfsigned
+        servers:
+          - url: "https://10.10.10.13:11443"
+    filebrowser-quantum:
+      loadBalancer:
+        servers:
+          - url: "http://10.10.10.5:30080"
+    syncthing:
+      loadBalancer:
+        servers:
+          - url: "http://10.10.10.5:8384"
+    synology:
+      loadBalancer:
+        serversTransport: synology-selfsigned
+        servers:
+          - url: "https://10.10.10.87:5001"
+

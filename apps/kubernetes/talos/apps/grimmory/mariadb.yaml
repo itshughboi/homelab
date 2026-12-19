@@ -1,0 +1,61 @@
+# MariaDB for Grimmory: the project's own image (Docker ran linuxserver's build of the same
+# version, 11.4.8; its data came over as a dump, so the image's file layout does not matter).
+# The Secret is Docker's .env: MYSQL_PASSWORD and MYSQL_ROOT_PASSWORD are read from it as they are.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grimmory-mariadb
+  namespace: grimmory
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: grimmory-mariadb
+  template:
+    metadata:
+      labels:
+        app: grimmory-mariadb
+    spec:
+      securityContext:   # Pod Security restricted (docs/9-talos/16-Pod-Security.md); mysql is uid 999 in the image
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: mariadb
+          image: mariadb:11.4.8
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          ports:
+            - containerPort: 3306
+          env:
+            - name: MYSQL_DATABASE
+              value: grimmory
+            - name: MYSQL_USER
+              value: grimmory
+          envFrom:
+            - secretRef:
+                name: grimmory-env
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/mysql
+          readinessProbe:
+            exec:
+              command: ["healthcheck.sh", "--connect", "--innodb_initialized"]
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: grimmory-mariadb

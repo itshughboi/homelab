@@ -2,8 +2,8 @@
   "annotations": { "list": [] },
   "editable": true,
   "graphTooltip": 1,
-  "title": "Immich — eros",
-  "uid": "immich-eros",
+  "title": "Immich — immich-2",
+  "uid": "immich-2",
   "tags": ["immich", "prometheus"],
   "timezone": "browser",
   "schemaVersion": 39,
@@ -30,7 +30,7 @@
     {
       "id": 20, "type": "text", "title": "",
       "gridPos": { "h": 3, "w": 24, "x": 0, "y": 0 },
-      "options": { "mode": "markdown", "content": "**Immich (eros)** with `IMMICH_TELEMETRY_INCLUDE=all`. Immich exposes OpenTelemetry per-operation duration histograms + process resource metrics — this is a **performance/health** view (throughput, latency, resources), not asset-count gauges. **GPU-side ML inference load is on the Intel Arc dashboard** (Compute/Render engines). Pick an operation in the `op` variable to drill into its rate/latency. The non-telemetry regular `immich_server` is not scraped." }
+      "options": { "mode": "markdown", "content": "**Immich (immich-2)** with `IMMICH_TELEMETRY_INCLUDE=all`. Immich exposes OpenTelemetry per-operation duration histograms + process resource metrics — this is a **performance/health** view (throughput, latency, resources), not asset-count gauges. **GPU-side ML inference load is on the Intel Arc dashboard** (Compute/Render engines). Pick an operation in the `op` variable to drill into its rate/latency. The non-telemetry regular `immich_server` is not scraped." }
     },
     {
       "id": 1, "type": "stat", "title": "Up",

@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # nfs-health
 
 Checks that the NFS mounts on every host are mounted, readable and writable, and sends ntfy when one is not. It changes nothing unless asked: with `-e remount=true` it also re-mounts what failed.

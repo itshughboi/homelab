@@ -1,0 +1,11 @@
+# Extra env for the Trivy server (values.yaml, trivy.valuesFromConfigMap): no version check and no
+# usage telemetry, both of which call check.trivy.dev (docs/5-security/Telemetry.md). Trivy needs
+# both switches: either one alone still sends the request. The scan jobs get the same two from the
+# Kyverno policy kyverno/policies/trivy-no-telemetry.yaml.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: trivy-env
+data:
+  TRIVY_SKIP_VERSION_CHECK: "true"
+  TRIVY_DISABLE_TELEMETRY: "true"

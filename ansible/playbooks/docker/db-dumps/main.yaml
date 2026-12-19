@@ -2,11 +2,9 @@
 # Nightly consistent dumps on dock-prod, before restic ships /home/hughboi to TrueNAS.
 # Script: files/dock-prod-dumps. Output: /home/hughboi/backups/dumps/<date>/ (7 days kept).
 #
-#   Postgres  paperless, immich (home and eros)   pg_dump -Fc, then pg_restore --list
-#   MariaDB   grimmory; MySQL ezbookkeeping  --single-transaction dump, "Dump completed"
-#   Paperless document_exporter (version-independent export of every document + metadata)
-#   Volumes   paperless data/media, mealie, hoarder (named volumes
-#             live in /var/lib/docker/volumes, outside restic's /home/hughboi)
+#   Postgres  immich (home and immich-2)   pg_dump -Fc, then pg_restore --list
+#   (Paperless, Grimmory, ezBookkeeping, Mealie and Karakeep moved to Talos on 2026-12-14 and are
+#   no longer dumped here: Longhorn backs up their volumes.)
 #   SQLite    every SQLite db under /home/hughboi/data (online backup + quick_check), except
 #             Vaultwarden and Pocket ID, which have their own jobs
 #
@@ -39,10 +37,10 @@
     - name: ntfy server for backup-report (posts to each app's topic)
       ansible.builtin.copy:
         dest: /etc/backup-report.conf
-        mode: "0644"
-        content: |
-          # Managed by Ansible (ubuntu/backup-report and the backup playbooks)
-          NTFY_BASE={{ ntfy_base_url }}
+        owner: root
+        group: "{{ backup_report_group }}"
+        mode: "0640"   # the ntfy token: root and the jobs' user only
+        content: "{{ backup_report_conf }}"
 
     - name: Dump folder (root only; restic reads it as root)
       ansible.builtin.file:

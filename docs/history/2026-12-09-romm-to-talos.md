@@ -1,3 +1,7 @@
+---
+tags: [area/talos, type/history]
+---
+
 # RomM moved from Docker to Talos
 
 2026-12-08 to 2026-12-09. RomM was the first production app moved from dock-prod's Docker to the Talos cluster, following [runbook 11.7](../9-talos/11-Apps.md#117-move-an-app-from-docker). Where it lives now: [apps/kubernetes/talos/apps/romm](../../apps/kubernetes/talos/apps/romm/README.md).
@@ -17,7 +21,7 @@ Two snags: the Docker database had foreign-key names containing a raw `0xFF` byt
 
 ## TrueNAS access
 
-The Talos nodes mount `Gaming` over their storage card (VLAN 40). It mounted but could not be opened: the dataset uses NFSv4 ACLs, and ZFS doesn't match a squashed client's group against `group@` (its owner is `liyah`). Fixed with a `user:hughboi` Modify entry on the dataset ([storage/truenas/README.md](../../storage/truenas/README.md)); `truenas-nfs.sh` learnt to set the mapped group too.
+The Talos nodes mount `Gaming` over their storage card (VLAN 40). It mounted but could not be opened: the dataset uses NFSv4 ACLs, and ZFS doesn't match a squashed client's group against `group@` (its owner is `immich-2`). Fixed with a `user:hughboi` Modify entry on the dataset ([storage/truenas/README.md](../../storage/truenas/README.md)); `truenas-nfs.sh` learnt to set the mapped group too.
 
 ## Cutover
 

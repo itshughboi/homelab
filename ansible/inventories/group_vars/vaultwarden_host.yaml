@@ -3,8 +3,8 @@
 # (Was the n8n topic until the n8n backup flows were retired, 2026-10-25.)
 vaultwarden_ntfy_url: https://ntfy.hughboi.cc/vaultwarden
 
-# The central Loki on the monitor VM (apps/docker/monitoring), by address: loki.hughboi.cc only
-# admits the Talos nodes (allow list on its Traefik route).
-loki_url: http://10.10.10.12:3100/loki/api/v1/push
-loki_host: dock-prod
+# The central Loki on the monitor VM (apps/docker/monitoring), by address, over mutual TLS with this
+# host's lab CA certificate (ansible/playbooks/ubuntu/lab-tls). loki.hughboi.cc only admits the Talos nodes.
+loki_url: https://10.10.10.12:3101/loki/api/v1/push
+loki_host: auth
 loki_job: vaultwarden-backup

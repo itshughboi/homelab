@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # lynis-scan
 
 Full CIS-style security hardening audit via [Lynis](https://cisofy.com/lynis/). Produces a hardening score (0–100) with categorized findings.

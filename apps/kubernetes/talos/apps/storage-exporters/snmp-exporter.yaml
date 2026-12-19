@@ -1,4 +1,4 @@
-# Synology (10.10.10.15) -> Prometheus over SNMP v3 (read-only): system/disk status + temperatures,
+# Synology (10.10.10.87) -> Prometheus over SNMP v3 (read-only): system/disk status + temperatures,
 # SMART, RAID volume total/free, volume I/O, plus interface traffic (if_mib). The image's built-in
 # snmp.yml has the "synology" module; the v3 credentials ("synology_v3") come from a second config
 # file in the snmp-auth Secret (snmp-auth.sops.yaml, storage-secrets.sh synology). Optional so the
@@ -50,7 +50,7 @@ spec:
     module: [synology, if_mib]
     auth: [synology_v3]
   staticConfigs:
-    - targets: [10.10.10.15]
+    - targets: [10.10.10.87]
       labels: {device: synology}
   relabelings:
     - action: replace

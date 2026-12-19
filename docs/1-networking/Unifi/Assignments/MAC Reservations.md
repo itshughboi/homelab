@@ -45,9 +45,9 @@ Hardware detail per node: [Inventory/](Inventory/).
 | truenas   | 10.10.10.5  | pve-srv-1 | NAS — management NIC (web UI, SSH); also on VLAN 40                     |
 | pbs       | 10.10.10.6  | pve-srv-1 | Proxmox Backup Server — management NIC; also on VLAN 40                 |
 | athena    | 10.10.10.8  | pve-srv-1 | Bind9 DNS (primary), Ansible, OpenTofu, Gitea, Semaphore               |
-| dock-prod | 10.10.10.10 | pve-srv-1 | Docker host — UniFi controller, AdGuard, app workloads; also on VLAN 40 |
+| dock-prod | 10.10.10.10 | pve-srv-1 | Docker host — app workloads; also on VLAN 40 |
 
-AdGuard runs on dock-prod (Docker) and is the resolver for the networks that want ad blocking; BIND9 on Athena is the resolver for the servers. The k3s plan for AdGuard is retired, and the copy on the Talos cluster (`10.10.30.70`) is a second instance, not the LAN's resolver. Which network uses which: [DNS-Design](../../DNS-Design.md) (checked 2026-11-28).
+BIND9 on Athena is the resolver for the servers. The only AdGuard is the one on the Talos cluster (`10.10.30.70`), meant for the Home network (step 5d of the DNS design); no network's DHCP hands it out yet. The Docker AdGuard on dock-prod was retired on 2026-12-15. Which network uses which: [DNS-Design](../../DNS-Design.md) (checked 2026-11-28).
 
 Gateway for all: `10.10.10.254`.
 
@@ -76,7 +76,7 @@ Six Talos VMs, from [`talos/lab/nodes.txt`](../../../../talos/lab/nodes.txt) (th
 
 | Name     | MAC               | IP          | Hosts (VMs)                                                                  |
 | -------- | ----------------- | ----------- | ---------------------------------------------------------------------------- |
-| Synology | 90:09:d0:68:9c:8b | 10.10.10.15 | PBS Backup - offsite ready, some TrueNAS<br>dataset remote backups via rsync |
+| Synology | 90:09:d0:68:9c:8b | 10.10.10.87 | PBS Backup - offsite ready, some TrueNAS<br>dataset remote backups via rsync |
 
 The Synology has one NIC, on Management. It is not on the Storage network and will not be: it is meant to go off-site, and its PBS datastore (`synology-pbs`) is full and paused until the data moves to TrueNAS (decided 2026-11-27).
 

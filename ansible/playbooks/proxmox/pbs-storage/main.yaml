@@ -27,6 +27,8 @@
 # Between 2 and 3 a backup into an existing group would be refused for a few seconds; the
 # scheduled run is at a time with no backups.
 #
+# Encryption: the play "Backups to PBS are encrypted on the host" (key per installation from SOPS).
+#
 # The secret goes from PBS to Proxmox through Ansible's memory and stdin, never logged, not in git;
 # it then lives only in /etc/pve/priv/storage/pbs.pw. Commands that handle it hide their output,
 # and a separate step shows the error text if one fails (the error never contains the secret).
@@ -300,6 +302,81 @@
     - name: A new token is in use here
       ansible.builtin.set_fact:
         rotated_ok: "{{ switched | default(false) | bool }}"
+
+# Every backup to the storage is encrypted on the Proxmox host (PBS only ever holds ciphertext, and
+# so will its off-site copy). The key is the installation's own, the same one its host-config backups
+# use (backup/host-backups/pbs-keys.sops.yaml, made by scripts/pbs-host-key.sh): one key per
+# installation to keep on paper. Proxmox's own API sets it, the key read from stdin (never on a
+# command line): it writes /etc/pve/priv/storage/<storage>.enc and puts the key's fingerprint in
+# storage.cfg, so a missing key file makes backups fail instead of silently going unencrypted.
+# Only when the fingerprint differs: a rebuilt host gets its key back from here, and a restore
+# needs nothing else. Backups made before this stay unencrypted until the prune jobs remove them.
+- name: Backups to PBS are encrypted on the host
+  hosts: pve-srv-1:pve-srv-2
+  gather_facts: false
+  vars_files: [vars/installations.yaml]
+  vars:
+    pbs_keys_file: "{{ playbook_dir }}/../../backup/host-backups/pbs-keys.sops.yaml"
+    key_name: "{{ installations[inventory_hostname].label }}"
+  tasks:
+    - name: The installation's key, from SOPS on the controller
+      ansible.builtin.command: sops -d --extract '["{{ key_name }}"]' {{ pbs_keys_file | quote }}
+      delegate_to: localhost
+      become: false
+      register: enc_key_b64
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Its fingerprint (not secret)
+      ansible.builtin.set_fact:
+        enc_fp: "{{ (enc_key_b64.stdout | b64decode | from_json).fingerprint }}"
+
+    - name: The fingerprint the storage has now
+      ansible.builtin.shell: >-
+        awk '$1 == "pbs:" && $2 == "{{ pbs_storage }}" {f=1; next} /^[a-z]+: /{f=0} f && $1 == "encryption-key" {print $2}' /etc/pve/storage.cfg
+      register: enc_now
+      changed_when: false
+      check_mode: false
+
+    - name: Set the key through Proxmox's API (key on stdin)
+      ansible.builtin.command:
+        argv:
+          - perl
+          - -e
+          - |
+            use strict; use warnings;
+            use PVE::RPCEnvironment; use PVE::API2::Storage::Config;
+            my $rpcenv = PVE::RPCEnvironment->init('cli');
+            $rpcenv->init_request(); $rpcenv->set_user('root@pam');
+            local $/; my $key = <STDIN>; chomp $key;
+            PVE::API2::Storage::Config->update({storage => $ARGV[0], 'encryption-key' => $key});
+          - "{{ pbs_storage }}"
+        stdin: "{{ enc_key_b64.stdout | b64decode }}"
+      no_log: true
+      register: enc_set
+      failed_when: false
+      changed_when: true
+      when: enc_now.stdout != enc_fp and not ansible_check_mode
+
+    - name: Setting the key failed
+      ansible.builtin.fail:
+        msg: "{{ enc_set.stderr | default('') | regex_replace('\\{.*\\}', '{...}') }}"
+      when: enc_set.rc is defined and enc_set.rc != 0
+
+    - name: The storage has the key now
+      ansible.builtin.shell: >-
+        awk '$1 == "pbs:" && $2 == "{{ pbs_storage }}" {f=1; next} /^[a-z]+: /{f=0} f && $1 == "encryption-key" {print $2}' /etc/pve/storage.cfg;
+        stat -c '%a %s' /etc/pve/priv/storage/{{ pbs_storage }}.enc
+      register: enc_after
+      changed_when: false
+      check_mode: false
+      failed_when: not ansible_check_mode and (enc_after.stdout_lines[0] | default('')) != enc_fp
+      when: not ansible_check_mode
+
+    - name: Done
+      ansible.builtin.debug:
+        msg: "{{ key_name }}: backups to {{ pbs_storage }} encrypted with key {{ enc_fp }} ({{ 'unchanged' if enc_now.stdout == enc_fp else 'set now' }})"
 
 - name: Record the rotation (docs/5-security/rotation.tsv, pbs-backup-tokens)
   hosts: mgmt

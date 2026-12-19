@@ -1,82 +1,55 @@
-# NFS Client Mounts (dock-prod → TrueNAS)
+---
+tags: [area/storage, type/reference]
+reviewed: 2026-12-18
+---
 
-Canonical reference for how **dock-prod** (`10.10.10.10`) mounts the TrueNAS shares
-(`10.10.10.5`, pool "The Archive"). All app bind-mounts that point at `/mnt/truenas/*`
-depend on these being mounted with the **right options** — get the options wrong and an
-app can silently read/write an empty *local* directory instead of the share.
+# NFS mounts on dock-prod
 
-Since 2026-11-14 the NFS lines in dock-prod's fstab are generated from one list in git, `ansible/playbooks/docker/nfs-mounts/mounts.yaml`, by the playbook next to it ([its README](../../../ansible/playbooks/docker/nfs-mounts/README.md)). Nobody edits fstab on the host by hand.
+How dock-prod (`10.10.10.10`) mounts the TrueNAS shares. Every Docker app that bind-mounts `/mnt/truenas/*` depends on these being mounted with the right options: wrong ones, and an app can silently read and write an empty local folder instead of the share. The other NFS clients (the Talos nodes, the torrent VM): [TrueNAS](README.md#who-mounts-what).
 
-## The rule: never use bare `defaults`
+## Where it is defined
 
-Every NFS line in `/etc/fstab` **must** carry `_netdev,nofail,hard` (in addition to
-`defaults`). Bare `defaults` caused the 2026-07-17 restic data-loss incident
-([#44](https://gitea.hughboi.cc/hughboi/homelab/issues/44)): on a boot race (mount tried
-before the network was up) or a transient NFS drop, the share stayed unmounted, so
-`/mnt/truenas/restic` was just an empty directory on dock-prod's root disk — restic
-backed up into it and, on redeploy, re-initialized a fresh repo over the empty path,
-destroying the history. Nothing was ever deleted on TrueNAS.
+The NFS lines in dock-prod's `/etc/fstab` are written from one list, `ansible/playbooks/docker/nfs-mounts/mounts.yaml`, by the playbook next to it ([its README](../../../ansible/playbooks/docker/nfs-mounts/README.md)), as a marked block. Nobody edits fstab on the host. Each run also reports what doesn't match: listed but not mounted, mounted but not listed, folders under `/mnt/truenas` that aren't mounts, and mounts no service uses. The Synology SMB share `/mnt/jellyfin` is separate (`ansible/playbooks/docker/synology-mount`).
+
+Which mounts exist today: read `mounts.yaml` (each entry says which apps use it). On 2026-12-18 they were `immich`, `immich-2`, `restic`, `jellyfin`, `yt-audios`, `yt-archive` and `immich-2-archiver`, all from `10.10.10.5`.
+
+## The rule: `_netdev,nofail,hard` on every data mount
 
 | Option | Why |
-| --- | --- |
-| `_netdev` | Treat as a network device: wait for the network before mounting at boot, and unmount before the network goes down. Prevents the boot-race empty-dir trap. |
-| `nofail` | Don't block/abort boot if TrueNAS is unreachable. The mount comes up later (with `_netdev`) instead of dropping you to an emergency shell. |
-| `hard` | On an NFS timeout, **block and retry** rather than return an I/O error. `soft` can return errors mid-write → silent corruption/partial data. Always prefer `hard` for data mounts. |
-| `bg` | (was on the eros mount; no mount in the list uses it today) Retry the mount in the background if the first attempt fails, so boot isn't held up. |
-| `vers=3` | (jellyfin) Pin NFSv3 where the client/app needs it. Keep it — just append the safety flags. |
+|---|---|
+| `_netdev` | Wait for the network before mounting at boot. Without it, a boot race leaves the share unmounted and the mount point an empty local folder |
+| `nofail` | Boot carries on if TrueNAS is unreachable, instead of an emergency shell; the mount comes up later. It is a boot-time flag, so it doesn't show in `mount` output: read fstab to check it |
+| `hard` | On a timeout, block and retry instead of returning an I/O error mid-write (`soft` can leave partial files) |
+| `vers=3` | Only on `jellyfin`, which needs NFSv3 |
 
-> `nofail` is a boot-time flag and does **not** appear in the runtime `mount` output —
-> that's expected. Verify it by reading `/etc/fstab`, not `mount`.
+Bare `defaults` is what lost the restic repository in July 2026: the share was not mounted, restic wrote into the empty local folder, and a redeploy started a fresh repository there ([the story](../../incidents/2026-07-17-restic-repo-lost.md)).
 
-## Current fstab (dock-prod `/etc/fstab`)
+## Add a mount
 
-What the playbook writes from `mounts.yaml` today (the two read-only mounts for Filebrowser are the exception to the rule above: they carry `ro,_netdev,nofail` without `hard`):
-
-```
-10.10.10.5:/mnt/The\040Archive/Epoch-2/Pictures /mnt/truenas/immich     nfs defaults,_netdev,nofail,hard 0 0
-10.10.10.5:/mnt/The\040Archive/Liyah            /mnt/truenas/liyah      nfs defaults,_netdev,nofail,hard 0 0
-10.10.10.5:/mnt/The\040Archive/Restic           /mnt/truenas/restic     nfs defaults,_netdev,nofail,hard 0 0
-10.10.10.5:/mnt/The\040Archive/Jellyfin         /mnt/truenas/jellyfin   nfs defaults,vers=3,_netdev,nofail,hard 0 0
-10.10.10.5:/mnt/The\040Archive/YT-Audios        /mnt/truenas/yt-audios  nfs defaults,_netdev,nofail,hard 0 0
-10.10.10.5:/mnt/The\040Archive/Homelab          /mnt/truenas/homelab    nfs ro,vers=4.2,_netdev,nofail 0 0
-10.10.10.5:/mnt/The\040Archive/ISOs             /mnt/truenas/isos       nfs ro,vers=4.2,_netdev,nofail 0 0
-```
-
-(Spaces in the TrueNAS dataset path are escaped as `\040` in fstab; the playbook does that. The older mounts `paperless`, `immich2`, `music` and `eros` are not in the list any more.)
-
-## Adding a new mount
-
-Allow dock-prod on the share in TrueNAS, add an entry to `ansible/playbooks/docker/nfs-mounts/mounts.yaml`, merge, and run the playbook:
+1. Allow dock-prod on the share: its line in `storage/truenas/nfs-shares.tsv`, then `scripts/truenas-nfs.sh` and `--apply`.
+2. Add an entry to `ansible/playbooks/docker/nfs-mounts/mounts.yaml`, merge.
+3. Run the playbook (Semaphore template `nfs-mounts`, or from `ansible/`):
 
 ```sh
-cd ansible
-ansible-playbook playbooks/docker/nfs-mounts/main.yaml -l dock-prod --check --diff   # what would change
-ansible-playbook playbooks/docker/nfs-mounts/main.yaml -l dock-prod                  # apply
+ansible-playbook playbooks/docker/nfs-mounts/main.yaml -l dock-prod --check --diff
 ```
 
-Changing `soft`→`hard` (or otherwise changing conflicting options) needs a full cycle,
-not a remount: `sudo umount /mnt/truenas/<name> && sudo mount /mnt/truenas/<name>`.
+```sh
+ansible-playbook playbooks/docker/nfs-mounts/main.yaml -l dock-prod
+```
 
-## Verifying / catching regressions
+Changing options that conflict (`soft` to `hard`) needs an unmount and mount, not a remount: `sudo umount /mnt/truenas/<name> && sudo mount /mnt/truenas/<name>`.
+
+## Check
+
+Every NFS mount point is really mounted (a local filesystem type means it is not):
 
 ```sh
-# Is every NFS share actually mounted (not an empty local dir)?  ext2/3 fstype = NOT mounted.
 for p in /mnt/truenas/*; do printf '%-28s %s\n' "$p" "$(mountpoint -q "$p" && stat -f -c %T "$p" || echo NOT-MOUNTED)"; done
 ```
 
-The `nfs-health` Ansible playbook (`ansible/playbooks/ubuntu/nfs-health/`) checks that
-each fstab NFS entry is mounted + writable and re-mounts stale ones, alerting to ntfy
-`homelab` on failure. It verifies *mounted*, not *options* — this doc is the source of
-truth for the options.
+Always on: the playbook installs `nfs-mount-check`, a one-minute timer that writes `nfs_mount_up` per mount, and the central Prometheus alerts `NfsMountMissing` when one is 0. By hand: the `nfs-health` playbook (`ansible/playbooks/ubuntu/nfs-health/`) tests that each NFS line in fstab is mounted and writable and posts to ntfy when one fails; with `-e remount=true` it also mounts stale ones again. Both check that the shares are mounted, not their options: the options are this page's rule.
 
-## Known issue: `paperless` export access-denied
+## Open
 
-As of 2026-08-12, `/mnt/truenas/paperless`
-(`10.10.10.5:/mnt/The Archive/Epoch-1/Legacy/Documents/Financial`) fails to mount with
-`access denied by server` — dock-prod is not permitted by that dataset's NFS export, so
-paperless has been running off a **local** directory at the mountpoint, not the share.
-The fstab options are correct; the fix is on the **TrueNAS side** (add dock-prod
-`10.10.10.10` to the Financial dataset's NFS share allow-list, or correct the export
-path), then `sudo mount /mnt/truenas/paperless` and confirm `fstype=nfs`.
-
-The `paperless` mount is not in `mounts.yaml` today, so nothing on dock-prod mounts this export any more; to bring it back, fix the export first and then add an entry.
+- dock-prod's storage card is on VLAN 10 in Proxmox (`tag=10`, found 2026-12-07; `opentofu/vms/imported.tf` keeps it as it runs), so it mounts over `10.10.10.5` at MTU 1500. Moving the mounts to `10.10.40.5` needs that card on VLAN 40 first (#5). Phase 4 retires dock-prod, and its mounts go with the apps that move.

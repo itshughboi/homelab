@@ -1,3 +1,7 @@
+---
+tags: [area/opentofu, type/history]
+---
+
 # 2026-12-08: OpenTofu state moved into Postgres
 
 Moved from `opentofu/README.md` (State).

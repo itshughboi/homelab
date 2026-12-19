@@ -1,0 +1,35 @@
+# Reloader: restarts a workload when a Secret or ConfigMap it uses changes, for the workloads that
+# opt in (components/reload-on-change). A secret changed in git then reaches the pods by itself
+# (docs/9-talos/08-Secrets-SOPS.md).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: reloader
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: talos
+  sources:
+    - repoURL: https://stakater.github.io/stakater-charts
+      chart: reloader
+      targetRevision: 2.2.21
+      helm:
+        releaseName: reloader
+        valueFiles:
+          - $values/apps/kubernetes/talos/platform/reloader/values.yaml
+    - repoURL: http://10.10.10.8:3000/hughboi/homelab.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: reloader
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: restricted   # docs/9-talos/16-Pod-Security.md
+    retry:
+      limit: 5
+      backoff: {duration: 30s, factor: 2, maxDuration: 10m}

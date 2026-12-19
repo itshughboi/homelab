@@ -1,0 +1,37 @@
+# Every container image names a fixed version (a tag other than "latest") or a digest, so Renovate
+# can propose the next one and a restart never changes what runs. Audit only (docs/9-talos/18-Policy.md).
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-pinned-image-tag
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    policies.kyverno.io/title: Pinned image tags
+    policies.kyverno.io/category: Supply chain
+    policies.kyverno.io/severity: medium
+spec:
+  validationActions: [Audit]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  variables:
+    - name: images
+      expression: >-
+        object.spec.containers.map(c, c.image) +
+        (has(object.spec.initContainers) ? object.spec.initContainers.map(c, c.image) : [])
+  autogen:
+    # Also check Deployments, StatefulSets, Jobs and CronJobs, not only their pods: the CI check
+    # (kyverno-check) sees the manifests in git, which hold these rather than pods
+    podControllers:
+      controllers: [deployments, statefulsets, jobs, cronjobs]
+  validations:
+    - expression: >-
+        variables.images.all(i, i.contains('@') ||
+          (i.split('/')[i.split('/').size() - 1].contains(':') && !i.endsWith(':latest')))
+      message: "Every image needs a version tag other than latest, or a digest"

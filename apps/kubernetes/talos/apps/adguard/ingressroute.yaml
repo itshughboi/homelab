@@ -8,7 +8,7 @@ metadata:
 spec:
   entryPoints: [websecure]
   routes:
-    - match: Host(`adguard.talos.hughboi.cc`)
+    - match: Host(`adguard.hughboi.cc`)
       kind: Rule
       middlewares:
         - name: sso   # Pocket ID login

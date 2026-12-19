@@ -7,7 +7,9 @@ services:
     security_opt:
       - no-new-privileges:true
     mem_limit: 4g   # cap so one runaway can't starve dock-prod (peak 1.6 GB, 2026-10-21)
-    image: ghcr.io/immich-app/immich-server:${IMMICH_VERSION:-release}
+    # An exact version, not "release": Renovate opens a PR for a new one (server and machine learning
+    # together, groupName immich). Both instances move in the same PR.
+    image: ghcr.io/immich-app/immich-server:v3.4.2
     # no command: "start.sh immich" is deprecated (v1.118); the image entrypoint is the supported start
     extends:
       file: hwaccel.transcoding.yaml
@@ -52,7 +54,9 @@ services:
   immich-machine-learning:
     container_name: immich_machine_learning
     mem_limit: 6g   # cap so one runaway can't starve dock-prod (models load on demand (OpenVINO), 2026-10-21)
-    image: ghcr.io/immich-app/immich-machine-learning:${IMMICH_VERSION:-release}-openvino
+    # Machine learning gets no build of its own for every server release: 3.4.2 shipped without one,
+    # so this stays at 3.4.1 (what "release-openvino" pointed to) until Renovate offers a newer tag.
+    image: ghcr.io/immich-app/immich-machine-learning:v3.4.1-openvino
     restart: always
     cap_add:                       ## Needed for GPU usage
       - SYS_ADMIN                  ## Needed for GPU usage

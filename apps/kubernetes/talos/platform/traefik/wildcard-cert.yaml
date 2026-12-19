@@ -8,5 +8,10 @@ metadata:
   namespace: traefik
 spec:
   secretName: talos-wildcard-tls
-  dnsNames: [talos.hughboi.cc, "*.talos.hughboi.cc"]
+  # *.hughboi.cc since 2026-12-16: the cluster's own tools (Argo CD, Headlamp, Longhorn, Hubble,
+  # AdGuard) are on plain names; *.talos.hughboi.cc is left for what also exists outside the cluster
+  # (its Prometheus, Grafana and oauth2-proxy). Apps with their own Certificate keep it.
+  # No bare talos.hughboi.cc: Let's Encrypt refuses it next to *.hughboi.cc ("redundant with a
+  # wildcard domain in the same request"), and nothing is served on it.
+  dnsNames: ["*.talos.hughboi.cc", "*.hughboi.cc"]
   issuerRef: {name: letsencrypt-production, kind: ClusterIssuer}

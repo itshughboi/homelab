@@ -63,6 +63,8 @@ kubectl -n longhorn-system get volumes.longhorn.io -o json \
   | jq '[.items[] | select(.status.state=="attached" and .status.robustness!="healthy")] | length'
 ```
 
+**The Proxmox hosts under the nodes** (patches, new kernel): never reboot a mini PC with its Talos VMs running. `talos/lab/scripts/host-update.sh --plan` shows what each host would get; without `--plan` it does pve-srv-4, 3, 2 in turn: cluster and Longhorn healthy, packages (`ansible/playbooks/proxmox/repos/`), and only for a new kernel: both nodes on that host shut down (cordon, drain), host reboot, nodes Ready and uncordoned, Longhorn healthy again before the next host. Stops at the first problem; ntfy on `homelab-provisioning`.
+
 ## 12.4 Upgrade Talos
 
 Read the release notes first. One minor version at a time (1.14 → 1.15), and use the matching
@@ -159,7 +161,7 @@ at a time, leader last (`talosctl -n 10.10.30.51 etcd status` shows the leader):
 
 | Credential | Check | Renew |
 |---|---|---|
-| `talosconfig` client certificate | `talosctl config info` | OpenTofu rewrites it on the next `tofu apply` (`local_sensitive_file.talosconfig`, [2.4](02-Build-From-Code.md#24-talosconfig-and-kubeconfig)) |
+| `talosconfig` client certificate | `talosctl config info` | `talos/lab/scripts/credentials.sh` on the machine that holds it (Athena, the Mac): it takes the talosconfig from the OpenTofu state and a fresh kubeconfig from the cluster. On Athena also: Semaphore template `cluster-access` with `renew` true |
 | `talosconfig-reader` (1 year) | `talosctl --talosconfig talos/lab/rendered/talosconfig-reader config info` | Delete it, re-run `scripts/bootstrap.sh` ([2.5](02-Build-From-Code.md#25-the-read-only-talosconfig)) |
 | `kubeconfig` | its client certificate (`kubectl config view --raw`, decode `client-certificate-data`) | `talosctl -n 10.10.30.51 kubeconfig talos/lab/rendered/kubeconfig --force` |
 | Cloudflare token | Cloudflare dashboard (TTL if set) | New token → `secret.sh put …` (chapter 7) |

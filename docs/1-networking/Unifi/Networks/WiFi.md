@@ -1,6 +1,13 @@
-## Wi-Fi networks
+---
+tags: [area/network, type/reference]
+reviewed: 2026-12-18
+---
 
-State on 2026-11-27: all three are **disabled** and the U6 LR access point is offline. Nothing is on Wi-Fi; the owner's devices come in through Tailscale.
+# Wi-Fi
+
+## The networks
+
+The list is `network/unifi/wifi.tsv` (which network, on or off, speed limit), applied by `scripts/unifi-wifi.sh`. On 2026-11-27 all three were off and the U6 LR access point offline. Nothing is on Wi-Fi; the owner's devices come in through Tailscale.
 
 | Wi-Fi name | Network | Speed limit | For |
 |---|---|---|---|
@@ -10,9 +17,11 @@ State on 2026-11-27: all three are **disabled** and the U6 LR access point is of
 
 A Wi-Fi network for Home (VLAN 60: gaming PC, TVs) does not exist yet.
 
----
+## Set in the UI, not in git
 
-## Channel AI
+Channel AI and WiFiman are controller settings the scripts don't cover.
+
+### Channel AI
 
 Settings → WiFi → Radio Manager → Channel AI
 
@@ -20,7 +29,7 @@ Settings → WiFi → Radio Manager → Channel AI
 
 ---
 
-## WiFiman Support
+### WiFiman
 
 Settings → WiFi → WiFiman
 
@@ -33,17 +42,6 @@ Zero overhead. No reason to leave it off.
 
 ---
 
-## Guest Network — Speed Limit
+### The guest speed limit
 
-Settings → WiFi → `Hughboi-guest` → Advanced → WiFi Speed Limit → the `Guest` profile (50 Mbit/s down, 20 Mbit/s up per client)
-
-**Enable per-client rate limiting.** Without it a single guest can saturate your WAN uplink.
-
-| Direction | Recommended limit |
-| --- | --- |
-| Download | 50 Mbps |
-| Upload | 20 Mbps |
-
-Adjust based on your WAN speed. The goal is preventing a single guest from hogging the pipe, not degrading normal browsing.
-
-Guest SSID is bound to VLAN — see [README.md](README.md). Client isolation is enabled; guests cannot see each other or any internal hosts.
+Which Wi-Fi uses the `Guest` speed profile is in `wifi.tsv`; the profile itself (50 Mbit/s down, 20 Mbit/s up per client) is set in the UI (Settings, Profiles). It stops one guest from filling the uplink. The guest network is isolated: guests reach the internet and nothing else, not even each other.

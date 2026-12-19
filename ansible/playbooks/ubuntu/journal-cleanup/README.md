@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # journal-cleanup
 
 Vacuums systemd journal logs on all hosts to prevent unbounded disk growth.

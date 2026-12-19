@@ -6,11 +6,20 @@
 #                          (mysqldump), OpenTofu state (pg_dump of tofu-state), BIND zones/config
 #   pve-srv-1, -2, -3, -4  pve-config-backup (00:45 Denver): /etc/pve, network, ssh, apt, ...
 #
-# Both age-encrypt (homelab + Mac keys) and push with rsync to dock-prod over SSH, using a key
-# that dock-prod only accepts as `rrsync -wo` into /home/hughboi/backups/<host> (write-only, that
-# folder only, no shell). restic then ships dock-prod's /home/hughboi to TrueNAS. Each job reports
-# through backup-report: urgent ntfy to the app's topic on failure, critical alert repeating every
-# 6 h if it fails or goes stale (26 h).
+# athena-dumps: age-encrypted (homelab + Mac keys), pushed with rsync to dock-prod over SSH, using a
+# key that dock-prod only accepts as `rrsync -wo` into /home/hughboi/backups/athena (write-only,
+# that folder only, no shell). restic then ships dock-prod's /home/hughboi to TrueNAS.
+#
+# pve-config-backup: to PBS, encrypted on the host with its installation's key
+# (pbs-keys.sops.yaml, made by scripts/pbs-host-key.sh), through that installation's backup-only
+# PBS login (proxmox/pbs-storage: it can add backups, not delete them); PBS prunes and verifies
+# them with the VM backups of the same installation (proxmox/pbs-jobs.json). Plus an age-encrypted
+# tarball kept 14 days on the host. pve-srv-1 also pushes the tarball write-only to pve-srv-2
+# (user host-backups, rrsync -wo into /var/backups/peers/pve-srv-1), because PBS runs on pve-srv-1;
+# that push goes once PBS syncs off-site. The mini PCs need none: each holds the others' /etc/pve.
+#
+# Each job reports through backup-report: urgent ntfy to the app's topic on failure, critical alert
+# repeating every 6 h if it fails or goes stale (26 h).
 #
 #   ansible-playbook playbooks/backup/host-backups/main.yaml            # install + one run each
 #   ansible-playbook playbooks/backup/host-backups/main.yaml -l athena
@@ -20,8 +29,17 @@
   become: true
   vars:
     ship_key: /root/.ssh/host-backups
-    ship_host: dock-prod
-    ship_dir: "/home/hughboi/backups/{{ inventory_hostname }}"
+    # Where the tarball is pushed, by host: none for the mini PCs (PBS and each other).
+    ships:
+      athena: {host: dock-prod, user: hughboi, dir: /home/hughboi/backups/athena}
+      pve-srv-1: {host: pve-srv-2, user: host-backups, dir: /var/backups/peers/pve-srv-1}
+    ship: "{{ ships[inventory_hostname] | default({}) }}"
+    is_pve: "{{ inventory_hostname != 'athena' }}"
+    # PBS: one key and one namespace per installation, as in proxmox/pbs-storage
+    pbs_inst: "{{ 'pve-srv-1' if inventory_hostname == 'pve-srv-1' else 'minipc' }}"
+    pbs_ns: "{{ '' if inventory_hostname == 'pve-srv-1' else 'talos' }}"
+    pbs_key: /etc/host-backups/pbs.key
+    pbs_keys_file: "{{ playbook_dir }}/pbs-keys.sops.yaml"
     # age recipients: the homelab key and the Mac key (.sops.yaml)
     backup_recipients:
       - age1e77n2z4af6f3q9cq7n0855xuqwnzst0aezras5e5nypzgys2jglsv5h2lm
@@ -31,9 +49,9 @@
   tasks:
     - name: Tools
       ansible.builtin.apt:
-        name: [age, rsync, curl]
+        name: [age, rsync, curl, sqlite3]
         state: present
-      when: inventory_hostname != 'athena'   # Athena has age from GitHub (/usr/local/bin)
+      when: is_pve   # Athena has age from GitHub (/usr/local/bin)
 
     - name: Textfile collector folder
       ansible.builtin.file:
@@ -50,10 +68,10 @@
     - name: ntfy server for backup-report
       ansible.builtin.copy:
         dest: /etc/backup-report.conf
-        mode: "0644"
-        content: |
-          # Managed by Ansible (ubuntu/backup-report and the backup playbooks)
-          NTFY_BASE={{ ntfy_base_url }}
+        owner: root
+        group: "{{ backup_report_group }}"
+        mode: "0640"   # the ntfy token: root and the jobs' user only
+        content: "{{ backup_report_conf }}"
 
     - name: Job settings
       ansible.builtin.copy:
@@ -62,10 +80,39 @@
         content: |
           # Managed by ansible/playbooks/backup/host-backups
           RECIPIENTS="{{ backup_recipients | join(' ') }}"
-          SHIP_DEST=hughboi@{{ hostvars[ship_host].ansible_host }}
+          SHIP_DEST={{ (ship.user ~ '@' ~ hostvars[ship.host].ansible_host) if ship else '' }}
           SHIP_KEY={{ ship_key }}
+          {% if is_pve %}
+          PBS_NS={{ pbs_ns }}
+          PBS_KEY={{ pbs_key }}
+          {% endif %}
 
-    - name: Push key (root on this host -> dock-prod, write-only)
+    - name: PBS encryption key, from SOPS on the controller
+      ansible.builtin.command: sops -d --extract '["{{ pbs_inst }}"]' {{ pbs_keys_file | quote }}
+      delegate_to: localhost
+      become: false
+      register: pbs_key_b64
+      changed_when: false
+      check_mode: false
+      no_log: true
+      when: is_pve
+
+    - name: Its folder
+      ansible.builtin.file:
+        path: "{{ pbs_key | dirname }}"
+        state: directory
+        mode: "0700"
+      when: is_pve
+
+    - name: PBS encryption key on the host (root only)
+      ansible.builtin.copy:
+        dest: "{{ pbs_key }}"
+        content: "{{ pbs_key_b64.stdout | b64decode }}"
+        mode: "0600"
+      no_log: true
+      when: is_pve
+
+    - name: Push key (root on this host -> the receiving host, write-only)
       ansible.builtin.command:
         cmd: ssh-keygen -q -t ed25519 -N "" -C "host-backups@{{ inventory_hostname }}" -f {{ ship_key }}
         creates: "{{ ship_key }}"
@@ -75,35 +122,66 @@
         src: "{{ ship_key }}.pub"
       register: ship_pub
 
-    - name: Its folder on dock-prod
-      ansible.builtin.file:
-        path: "{{ ship_dir }}"
-        state: directory
-        owner: hughboi
-        group: hughboi
-        mode: "0700"
-      delegate_to: "{{ ship_host }}"
-
-    - name: dock-prod accepts the key only as rrsync write-only into that folder
+    # The mini PCs and pve-srv-1 used to push to dock-prod: their keys go from there. Their old
+    # folders (/home/hughboi/backups/pve-srv-*) stay until the owner removes them.
+    - name: dock-prod no longer accepts the Proxmox hosts' keys
       ansible.posix.authorized_key:
         user: hughboi
         key: "{{ ship_pub.content | b64decode | trim }}"
-        key_options: 'command="/usr/bin/rrsync -wo {{ ship_dir }}",restrict'
-        comment: "host-backups@{{ inventory_hostname }}"
-      delegate_to: "{{ ship_host }}"
-      throttle: 1   # every host edits the same authorized_keys: one at a time, or writes get lost
+        state: absent
+      delegate_to: dock-prod
+      throttle: 1
+      when: is_pve
 
-    - name: Read dock-prod's host key (no trust-on-first-use)
+    - name: The receiving user (no password; its only login is the key below)
+      ansible.builtin.user:
+        name: "{{ ship.user }}"
+        system: true
+        shell: /bin/sh
+        home: /var/backups/peers
+        create_home: false
+        password: "!"
+      delegate_to: "{{ ship.host | default(inventory_hostname) }}"   # templated before when
+      when: ship | length > 0 and ship.user != 'hughboi'
+
+    - name: Its folders on the receiving host
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.owner }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: "{{ ship.dir | dirname }}", owner: "{{ 'hughboi' if ship.user == 'hughboi' else 'root' }}", mode: "0755"}
+        - {path: "{{ ship.dir }}", owner: "{{ ship.user }}", mode: "0700"}
+      loop_control:
+        label: "{{ item.path }}"
+      delegate_to: "{{ ship.host | default(inventory_hostname) }}"   # templated before when
+      when: ship | length > 0 and (item.path != '/home/hughboi/backups' or ship.user != 'hughboi')
+
+    - name: The receiving host accepts the key only as rrsync write-only into that folder
+      ansible.posix.authorized_key:
+        user: "{{ ship.user }}"
+        key: "{{ ship_pub.content | b64decode | trim }}"
+        key_options: 'command="/usr/bin/rrsync -wo {{ ship.dir }}",restrict'
+        comment: "host-backups@{{ inventory_hostname }}"
+      delegate_to: "{{ ship.host | default(inventory_hostname) }}"   # templated before when
+      throttle: 1   # one authorized_keys per receiving user: one writer at a time
+      when: ship | length > 0
+
+    - name: Read the receiving host's host key (no trust-on-first-use)
       ansible.builtin.slurp:
         src: /etc/ssh/ssh_host_ed25519_key.pub
       register: ship_hostkey
-      delegate_to: "{{ ship_host }}"
+      delegate_to: "{{ ship.host | default(inventory_hostname) }}"   # templated before when
+      when: ship | length > 0
 
-    - name: Pin dock-prod's host key for root
+    - name: Pin its host key for root
       ansible.builtin.known_hosts:
         path: /root/.ssh/known_hosts
-        name: "{{ hostvars[ship_host].ansible_host }}"
-        key: "{{ hostvars[ship_host].ansible_host }} {{ (ship_hostkey.content | b64decode).split()[0:2] | join(' ') }}"
+        name: "{{ hostvars[ship.host].ansible_host }}"
+        key: "{{ hostvars[ship.host].ansible_host }} {{ (ship_hostkey.content | b64decode).split()[0:2] | join(' ') }}"
+      when: ship | length > 0
 
     - name: Backup script
       ansible.builtin.copy:
@@ -121,7 +199,7 @@
           content: |
             # Managed by ansible/playbooks/backup/host-backups
             [Unit]
-            Description={{ job }} (encrypted, pushed to dock-prod)
+            Description={{ job }} ({{ 'to PBS, encrypted' if is_pve else 'encrypted, pushed to dock-prod' }})
             # The timer is Persistent: after a host was off it fires at boot, and without this it
             # ran before the network was up ("Network is unreachable" -> BackupFailed, a false
             # critical alert on pve-srv-2/3 after the 2026-11-08 outage).

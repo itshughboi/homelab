@@ -13,6 +13,7 @@ groups:
         labels:
           severity: info
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#unifiupdateavailable
           summary: 'UniFi: an update for {{ or $labels.application $labels.name $labels.site_name }} has been waiting for a day'
           description: 'Updates are installed by hand: https://unifi.hughboi.cc, Settings, Control Plane, Updates. Check first that the nightly PBS backup of the unifi VM succeeded.'
       - alert: UniFiDeviceFirmwareAvailable
@@ -21,5 +22,6 @@ groups:
         labels:
           severity: info
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#unifidevicefirmwareavailable
           summary: 'UniFi: firmware for {{ $labels.name }} has been waiting for a day'
           description: 'In the UniFi UI: UniFi Devices, the device, Update. The gateway restarts when it updates: pick a quiet moment.'

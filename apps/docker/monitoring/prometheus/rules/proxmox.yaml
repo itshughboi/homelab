@@ -10,6 +10,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#proxmoxmetricsdown
           summary: 'The Proxmox exporter gets no answer from {{ $labels.instance }}'
           description: 'No VM, host or storage numbers from there, and the Proxmox alerts cannot fire. Look at: docker logs pve-exporter (a 401 means the token: scripts/pve-monitor-token.sh --rotate), and whether the host it asks is up.'
       - alert: ProxmoxHostOffline
@@ -18,6 +19,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#proxmoxhostoffline
           summary: 'Proxmox reports {{ $labels.id }} as offline'
           description: 'The other members of {{ $labels.instance }} cannot see it. Its VMs are down unless they were moved.'
       # Only guests that are set to start at boot: one that is stopped on purpose stays quiet.
@@ -33,6 +35,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#proxmoxgueststopped
           summary: '{{ $labels.name }} ({{ $labels.id }}) on {{ $labels.node }} is stopped'
           description: 'It is set to start at boot but has not been running for 10 minutes. If that is on purpose, turn off "Start at boot" or silence this alert.'
       - alert: ProxmoxStorageAlmostFull
@@ -43,5 +46,6 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#proxmoxstoragealmostfull
           summary: '{{ $labels.id }} is {{ $value | printf "%.0f" }}% full'
           description: 'The id reads storage/<host>/<name>. A full VM storage stops every VM that tries to write to it.'

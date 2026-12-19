@@ -29,6 +29,16 @@ http:
         sourceRange:
           - 10.10.0.0/16
           - 100.64.0.0/10
+    # The Pocket ID login for routes whose app has none (apps/docker/oauth2-proxy). Traefik asks
+    # oauth2-proxy, on the auth VM, about every request: signed in = let through, otherwise a
+    # redirect to Pocket ID. Put lan-and-tailscale before it on the router.
+    pocket-login:
+      forwardAuth:
+        address: "http://10.10.10.16:4180/"
+        trustForwardHeader: true
+        authResponseHeaders:
+          - X-Auth-Request-User
+          - X-Auth-Request-Email
     # The Talos nodes, the only ones that push metrics and read Loki through these names (the
     # Docker hosts go to 10.10.10.12 directly).
     talos-nodes-only:
@@ -62,7 +72,7 @@ http:
           - main: hughboi.cc
             sans:
               - "*.hughboi.cc"
-    # DSM on the Synology, instead of http://10.10.10.15:5000. The hop to the box is HTTPS (5001).
+    # DSM on the Synology, instead of http://10.10.10.87:5000. The hop to the box is HTTPS (5001).
     # When the Synology moves off-site, its address here becomes its Tailscale one.
     # UniFi OS Server on the unifi VM (ansible/playbooks/ubuntu/setup-unifi). The web UI and the API
     # the scripts/unifi-*.sh use. Devices do not come through here: they inform 10.10.10.13:8080.
@@ -149,73 +159,8 @@ http:
       middlewares:
         - semaphore-https-redirect
       service: semaphore
-    grafana-secure:
-      rule: "Host(`grafana.hughboi.cc`)"
-      entryPoints:
-        - https
-      service: grafana
-      tls:
-        certResolver: cloudflare
-        domains:
-          - main: hughboi.cc
-            sans:
-              - "*.hughboi.cc"
-    alertmanager-secure:
-      rule: "Host(`alertmanager.hughboi.cc`)"
-      entryPoints:
-        - https
-      middlewares:
-        - lan-and-tailscale
-      service: alertmanager
-      tls:
-        certResolver: cloudflare
-        domains:
-          - main: hughboi.cc
-            sans:
-              - "*.hughboi.cc"
-    # The Talos Grafana reads "Loki (Docker hosts)" here. No password yet: that is part of #241.
-    loki-secure:
-      rule: "Host(`loki.hughboi.cc`)"
-      entryPoints:
-        - https
-      middlewares:
-        - loki-senders-only
-      service: loki
-      tls:
-        certResolver: cloudflare
-        domains:
-          - main: hughboi.cc
-            sans:
-              - "*.hughboi.cc"
-    # The Talos cluster's Prometheus remote-writes everything here (values.yaml, remoteWrite), and
-    # the Talos Homepage queries numbers that only exist here (UniFi WAN throughput). Only these
-    # three paths: no admin API, no federation, nothing else of Prometheus.
-    metrics-write:
-      rule: "Host(`metrics.hughboi.cc`) && Path(`/api/v1/write`)"
-      entryPoints:
-        - https
-      middlewares:
-        - talos-nodes-only
-      service: prometheus
-      tls:
-        certResolver: cloudflare
-        domains:
-          - main: hughboi.cc
-            sans:
-              - "*.hughboi.cc"
-    metrics-query:
-      rule: "Host(`metrics.hughboi.cc`) && (Path(`/api/v1/query`) || Path(`/api/v1/query_range`))"
-      entryPoints:
-        - https
-      middlewares:
-        - talos-nodes-only
-      service: prometheus
-      tls:
-        certResolver: cloudflare
-        domains:
-          - main: hughboi.cc
-            sans:
-              - "*.hughboi.cc"
+    # grafana, alertmanager, loki and metrics (the monitor VM's names) are routed by the edge VM's
+    # Traefik since 2026-12-15 (apps/docker/edge/dynamic/routes.yaml); their old copies here were removed.
 
   services:
     gitea:
@@ -226,22 +171,6 @@ http:
       loadBalancer:
         servers:
           - url: "http://10.10.10.8:3001"
-    grafana:
-      loadBalancer:
-        servers:
-          - url: "http://10.10.10.12:3000"
-    alertmanager:
-      loadBalancer:
-        servers:
-          - url: "http://10.10.10.12:9093"
-    loki:
-      loadBalancer:
-        servers:
-          - url: "http://10.10.10.12:3100"
-    prometheus:
-      loadBalancer:
-        servers:
-          - url: "http://10.10.10.12:9090"
     truenas:
       loadBalancer:
         serversTransport: truenas-selfsigned
@@ -264,4 +193,4 @@ http:
       loadBalancer:
         serversTransport: synology-selfsigned
         servers:
-          - url: "https://10.10.10.15:5001"
+          - url: "https://10.10.10.87:5001"

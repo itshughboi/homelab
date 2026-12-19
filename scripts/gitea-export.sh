@@ -14,7 +14,9 @@ OUT=${OUT:-talos/lab/rendered/export}
 . scripts/gitea-lib.sh
 trap 'unset TOK' EXIT
 mkdir -p "$OUT/comments"; rm -f "$OUT"/comments/*.json
-api GET "/issues?state=open&type=issues&limit=50" > "$OUT/issues-open.json"
+# Gitea gives at most 50 a page: read pages until one comes back short (there were 52 open, 2026-12-14)
+pages() { local p=1 chunk all='[]'; while :; do chunk=$(api GET "$1&limit=50&page=$p"); all=$(jq -c -n --argjson a "$all" --argjson c "$chunk" '$a + $c'); (( $(jq length <<<"$chunk") == 50 )) || break; p=$((p + 1)); done; printf '%s\n' "$all"; }
+pages "/issues?state=open&type=issues" > "$OUT/issues-open.json"
 api GET "/issues?state=closed&type=issues&limit=30" > "$OUT/issues-closed.json"
 api GET "/pulls?state=open&limit=50" > "$OUT/pulls-open.json"
 api GET "/pulls?state=closed&limit=30" > "$OUT/pulls-closed.json"

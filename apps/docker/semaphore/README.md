@@ -1,7 +1,11 @@
+---
+tags: [area/docker, type/readme]
+reviewed: 2026-12-18
+---
+
 # Semaphore (Currently running on Athena at 10.10.10.8)
 
-**URL:** https://semaphore.hughboi.cc
-**Docs:** https://docs.semaphoreui.com/
+**URL:** https://semaphore.hughboi.cc **Docs:** https://docs.semaphoreui.com/
 
 Web UI for running Ansible playbooks. Used to trigger automation tasks across the homelab without SSH-ing into machines manually — backups, updates, provisioning, maintenance, and the Docker deploys on merge (`sops-deploy`). Semaphore itself holds no schedules: scheduled jobs are started by the scheduled-jobs timers on Athena (`ansible/semaphore/scheduled-jobs.tsv`), which call the templates in `ansible/semaphore/templates.json`. Sign-in is Pocket ID.
 
@@ -18,16 +22,13 @@ Two containers:
 
 ## Network Layout
 
-Semaphore runs on Athena, not dock-prod — Traefik (on dock-prod) can't discover it via
-Docker labels across hosts, so it's routed via a static entry in Traefik's file provider
-(`apps/docker/traefik/data/config.yaml`) pointing at `10.10.10.8:3001`, same pattern as
-Gitea. See [6-docker/index.md](../../../docs/6-docker/index.md) for the full explanation.
+- **Way in:** https://semaphore.hughboi.cc, through the edge Traefik (`apps/docker/edge/dynamic/routes.yaml` → `10.10.10.8:3001`). The scripts (`scripts/semaphore-run.sh`, `semaphore-templates.sh`, `semaphore-export.sh`) use that name too, so the API token only travels over HTTPS.
+- **Published on Athena's own addresses only:** `10.10.10.8:3001` (for the edge; the published-ports firewall lets only the edge in) and `127.0.0.1:3001` (merge-watch and scheduled-jobs on Athena). 3001 because Gitea has 3000 on the same host.
+- `semaphore` network: app and MySQL only. Not `internal: true` (that blocks `ports:` publishing too).
 
-- `semaphore` network: app and MySQL only — **not** `internal: true` (that setting blocks
-  `ports:` publishing to the host, not just internet egress — see the Gitea compose file's
-  comment for how we found this out)
-- App publishes port `3001:3000` on the host (`3001` to avoid clashing with Gitea's `3000`
-  on the same box)
+## Host keys
+
+Ansible checks every host's SSH key against `ansible/known_hosts` (mounted as the system-wide known_hosts; `ANSIBLE_HOST_KEY_CHECKING=true`). A host that answers with a different key is refused instead of trusted. After a host is rebuilt (new key), or for a new host: `scripts/known-hosts.sh` on the Mac, commit, merge; Athena's checkout follows main.
 
 ## Volumes
 

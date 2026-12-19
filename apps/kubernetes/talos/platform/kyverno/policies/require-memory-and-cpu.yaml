@@ -1,0 +1,34 @@
+# Every container says how much memory it needs and may use, and how much CPU it needs, so the
+# scheduler places it on a node that has room and one runaway pod can't starve a node.
+# talos/lab/scripts/memory-report.sh suggests the numbers. Audit only (docs/9-talos/18-Policy.md).
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-memory-and-cpu
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    policies.kyverno.io/title: Memory and CPU set
+    policies.kyverno.io/category: Reliability
+    policies.kyverno.io/severity: medium
+spec:
+  validationActions: [Audit]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  autogen:
+    # Also check Deployments, StatefulSets, Jobs and CronJobs, not only their pods: the CI check
+    # (kyverno-check) sees the manifests in git, which hold these rather than pods
+    podControllers:
+      controllers: [deployments, statefulsets, jobs, cronjobs]
+  validations:
+    - expression: >-
+        object.spec.containers.all(c, has(c.resources) &&
+          has(c.resources.requests) && 'memory' in c.resources.requests && 'cpu' in c.resources.requests &&
+          has(c.resources.limits) && 'memory' in c.resources.limits)
+      message: "Every container needs a memory request, a memory limit and a CPU request"

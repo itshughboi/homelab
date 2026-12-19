@@ -39,8 +39,12 @@ removed {
 }
 
 # dock-prod: Traefik and every user-facing service. Installed by hand from the Ubuntu ISO.
-# 24 GB fixed, no ballooning (2026-12-07): with ballooning it was squeezed to ~14 GB and lived in
-# swap. Applying that change leaves it pending: stop and start dock-prod at a quiet time.
+# 12 GB fixed, no ballooning. It was 24 GB (2026-12-07: with ballooning it was squeezed to ~14 GB and
+# lived in swap), sized for everything it ran then. Since then Prometheus, UniFi and most apps left
+# for their own VMs and for Talos: over the 30 days to 2026-12-14 the containers that stay peaked at
+# 5.2 GiB together (Prometheus, cAdvisor working set), in a month without a large Immich job. 12 GB
+# leaves room for two Immich stacks scanning at once; look again after one before going lower.
+# Applying a memory change leaves it pending: stop and start dock-prod at a quiet time.
 # net1 is on VLAN 10 live, not on the storage VLAN 40 the docs describe for NFS: kept as it is here
 # (changing it would cut whatever uses it); docs/4-storage/TrueNAS/README.md has the open item.
 resource "proxmox_virtual_environment_vm" "dock_prod" {
@@ -62,7 +66,7 @@ resource "proxmox_virtual_environment_vm" "dock_prod" {
     type  = "host"
   }
   memory {
-    dedicated = 24576
+    dedicated = 12288
     floating  = 0
   }
 

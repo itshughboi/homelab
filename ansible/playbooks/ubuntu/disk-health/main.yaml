@@ -163,6 +163,7 @@
             url: "{{ ntfy_url }}"
             method: POST
             headers:
+              Authorization: "Bearer {{ ntfy_token }}"
               Title: "Disk Health WARNING: {{ inventory_hostname }}"
               Priority: urgent
               Tags: rotating_light
@@ -181,6 +182,7 @@
             url: "{{ ntfy_url }}"
             method: POST
             headers:
+              Authorization: "Bearer {{ ntfy_token }}"
               Title: "Disk Health check FAILED: {{ inventory_hostname }}"
               Priority: high
               Tags: warning

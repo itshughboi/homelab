@@ -1,3 +1,7 @@
+---
+tags: [area/opentofu, type/readme]
+---
+
 # opentofu/pbs: Proxmox Backup Server from code
 
 Builds a PBS VM on pve-srv-1 and installs it unattended. Run with **OpenTofu** (`tofu`). Status 2026-11-29: written, **not applied yet**. The first target is the throwaway VM `pbs-test` (VM 206, `10.10.10.206`, above the DHCP pool); the real PBS (VM 106) is still the hand-built one described in [docs/4-storage/PBS](../../docs/4-storage/PBS/README.md). Plan and progress: Gitea issue #337.

@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # host-inventory
 
 Generates a markdown snapshot of every host: OS version, kernel, CPU, RAM, disk layout, uptime, IP addresses.

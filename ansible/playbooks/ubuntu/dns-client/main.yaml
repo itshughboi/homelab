@@ -24,7 +24,7 @@
 # Until a second BIND exists (Le Potato, DNS-Design phase 6), Athena is these hosts' only DNS server.
 
 - name: Ubuntu servers resolve through BIND9 only
-  hosts: docker:runners:tofu_vms
+  hosts: docker:runners:tofu_vms:dns_secondary
   gather_facts: true
   become: true
   serial: 1
@@ -46,6 +46,7 @@
           ls /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg >/dev/null 2>&1 && touch {{ backup_dir }}/had-99-disable || true
         executable: /bin/bash
         creates: "{{ backup_dir }}/netplan"
+      when: not ansible_check_mode   # a safety net before the first apply, not configuration
 
     - name: Read the netplan file
       ansible.builtin.slurp:
@@ -183,6 +184,7 @@
               done
               echo "ok: $servers; $(resolvectl query --cache=no {{ check_internal }} | head -1)"
             executable: /bin/bash
+          check_mode: false   # only reads: the nightly --check also proves DNS works
           register: dns_check
           changed_when: false
           retries: 3
@@ -222,6 +224,9 @@
         remote_src: true
         force: false
         mode: "0644"
+      # A safety net before the first apply, not configuration: a missing backup is not drift
+      # (the nightly --check of ubuntu/drift-check reported it as such on 2026-12-18).
+      when: not ansible_check_mode
 
     - name: Change and verify, or roll back
       block:
@@ -238,6 +243,7 @@
             cmd: getent hosts gitea.hughboi.cc && getent hosts debian.org
           changed_when: false
           register: pve_check
+          check_mode: false   # only reads: the nightly --check also proves DNS works
           retries: 3
           delay: 5
           until: pve_check.rc == 0

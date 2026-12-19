@@ -16,6 +16,13 @@
   hosts: docker
   gather_facts: true
   become: true
+  vars:
+    # Images kept although no container ever ran them: Athena builds from them, so the next build
+    # starts from cache instead of from scratch (the CI image, setbook, and the CI image's base).
+    image_prune_keep:
+      - gitea.hughboi.cc/hughboi/ci-ansible:latest
+      - gitea.hughboi.cc/hughboi/setbook:latest
+      - docker.gitea.com/runner-images:ubuntu-latest
 
 
   tasks:
@@ -40,7 +47,7 @@
                 if [ "$(docker ps -a --filter "ancestor=${image_id}" --format '{{ "{{.ID}}" }}' | wc -l)" -eq 0 ]; then
                   echo "$repo_tag"
                 fi
-              done
+              done | grep -vxF -f <(printf '%s\n' {{ image_prune_keep | map('quote') | join(' ') }}) || true
           args:
             executable: /bin/bash
           register: never_used_images
@@ -55,6 +62,12 @@
           register: never_used_prune
           when: never_used_images.stdout_lines | length > 0
 
+        # Build cache: Athena builds the CI and setbook images. Kept a week, so a rebuild stays fast.
+        - name: Remove build cache older than a week
+          ansible.builtin.command: docker builder prune -f --filter until=168h
+          register: cache_prune
+          changed_when: "cache_prune.stdout is search('reclaimed space: [1-9]')"
+
         - name: Get disk space reclaimed summary
           ansible.builtin.command:
             cmd: docker system df
@@ -66,6 +79,7 @@
             url: "{{ ntfy_url }}"
             method: POST
             headers:
+              Authorization: "Bearer {{ ntfy_token }}"
               Title: "Docker image prune: {{ inventory_hostname }}"
               Priority: low
               Tags: wastebasket
@@ -82,6 +96,7 @@
             url: "{{ ntfy_url }}"
             method: POST
             headers:
+              Authorization: "Bearer {{ ntfy_token }}"
               Title: "Docker image prune FAILED: {{ inventory_hostname }}"
               Priority: urgent
               Tags: rotating_light

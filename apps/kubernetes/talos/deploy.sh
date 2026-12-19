@@ -25,7 +25,6 @@ ARGOCD_VERSION=$(chart_version argocd)
 KPS_VERSION=$(chart_version kube-prometheus-stack)
 DESCHEDULER_VERSION=$(chart_version descheduler)
 HEADLAMP_VERSION=$(chart_version headlamp)
-LOKI_VERSION=$(chart_version loki)
 ALLOY_VERSION=$(chart_version alloy)
 BLACKBOX_VERSION=$(chart_version blackbox)
 OAUTH2_PROXY_VERSION=$(chart_version oauth2-proxy)
@@ -57,8 +56,11 @@ helm upgrade --install argocd argo/argo-cd -n argocd --version "$ARGOCD_VERSION"
 
 if [[ ${1:-} != --direct ]]; then
   step "Root Application - Argo CD takes it from here"
+  # The projects first: the root app belongs to "talos" (not "default", audit S-09), which must
+  # exist before it can sync. Argo CD manages the file from then on (apps/project.yaml).
+  kubectl apply -f "$HERE/argocd/apps/project.yaml"
   kubectl apply -f "$HERE/argocd/root.yaml"
-  echo "Watch: kubectl -n argocd get applications   (or https://argocd.talos.hughboi.cc)"
+  echo "Watch: kubectl -n argocd get applications   (or https://argo.hughboi.cc)"
   echo "Admin password: kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d"
   exit 0
 fi
@@ -108,9 +110,7 @@ step "oauth2-proxy $OAUTH2_PROXY_VERSION (Pocket ID login for Longhorn, Hubble, 
 helm upgrade --install oauth2-proxy oauth2-proxy/oauth2-proxy -n oauth2-proxy --version "$OAUTH2_PROXY_VERSION" \
   -f "$P/oauth2-proxy/values.yaml" --wait
 
-step "Loki $LOKI_VERSION, blackbox exporter $BLACKBOX_VERSION, Alloy $ALLOY_VERSION"
-helm upgrade --install loki grafana/loki -n monitoring --version "$LOKI_VERSION" \
-  -f "$P/loki/values.yaml" --wait --timeout 10m
+step "blackbox exporter $BLACKBOX_VERSION, Alloy $ALLOY_VERSION (logs go to the central Loki; the cluster's Loki is in _sunset/)"
 helm upgrade --install blackbox prometheus-community/prometheus-blackbox-exporter -n monitoring \
   --version "$BLACKBOX_VERSION" -f "$P/blackbox/values.yaml" --wait
 helm upgrade --install alloy grafana/alloy -n monitoring --version "$ALLOY_VERSION" \

@@ -1,0 +1,28 @@
+# Kustomize component: the app's Deployments and StatefulSets restart when a Secret or ConfigMap they
+# use changes (Reloader, platform/reloader). Without it, a secret changed in git is applied by Argo CD
+# but the pods keep the old value until something else restarts them: a rotated password or token
+# then fails silently, or only after the next restart.
+# Use it from an app's kustomization.yaml:
+#   components:
+#     - ../../components/reload-on-change
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      kind: Deployment
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: any
+        annotations:
+          reloader.stakater.com/auto: "true"
+  - target:
+      kind: StatefulSet
+    patch: |-
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: any
+        annotations:
+          reloader.stakater.com/auto: "true"

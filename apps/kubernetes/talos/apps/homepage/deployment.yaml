@@ -4,9 +4,13 @@ metadata:
   name: homepage
   namespace: homepage
 spec:
-  replicas: 1
+  # Two copies on different workers (#215): a node going down or drained doesn't take the dashboard
+  # with it. Stateless since 2026-12-18: the config comes from git (configMapGenerator), and the
+  # volume that only held its logs is an emptyDir now.
+  replicas: 2
   strategy:
-    type: Recreate
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
   selector:
     matchLabels:
       app: homepage
@@ -22,6 +26,13 @@ spec:
         fsGroup: 1000
         seccompProfile: {type: RuntimeDefault}
       serviceAccountName: homepage
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor   # the tainted control planes don't count as empty places
+          labelSelector:
+            matchLabels: {app: homepage}
       containers:
         - name: homepage
           image: ghcr.io/gethomepage/homepage   # the tag is in kustomization.yaml (images:)
@@ -34,6 +45,12 @@ spec:
           envFrom:
             - secretRef:
                 name: homepage-env
+            # The calendar feeds' private addresses (services.yaml "Calendar"). Optional: Homepage starts
+            # without it. Made from the old Docker Homepage's file with:
+            #   secret.sh from-docker _sunset/homepage apps/homepage homepage homepage-calendar HOMEPAGE_VAR_GOOGLE_CALENDAR HOMEPAGE_VAR_ICLOUD_CALENDAR
+            - secretRef:
+                name: homepage-calendar
+                optional: true
           volumeMounts:
             - name: config
               mountPath: /app/config
@@ -49,17 +66,18 @@ spec:
               port: 3000
             initialDelaySeconds: 20
             periodSeconds: 30
+          # A page load is a burst of about 200 API calls that this one Node process proxies
+          # (measured 2026-12-15: they queued for 8-11 s behind a 300m limit); idle it uses ~0.1 CPU.
           resources:
             requests:
-              cpu: 50m
+              cpu: 100m
               memory: 128Mi
             limits:
-              cpu: 300m
+              cpu: 1500m
               memory: 512Mi
       volumes:
-        - name: config
-          persistentVolumeClaim:
-            claimName: homepage-config
+        - name: config      # logs only; the dashboard config is mounted over it from homepage-config
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -97,3 +115,14 @@ subjects:
   - kind: ServiceAccount
     name: homepage
     namespace: homepage
+---
+# At most one of the two copies down at a time (drains, the descheduler).
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: homepage
+  namespace: homepage
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app: homepage}

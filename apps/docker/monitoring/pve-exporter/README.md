@@ -1,3 +1,7 @@
+---
+tags: [area/monitoring, type/readme]
+---
+
 # pve-exporter
 
 Per-VM, per-host and storage numbers from the Proxmox API, for the Grafana dashboard **Proxmox → Proxmox VMs**. It runs on the monitor VM as part of the monitoring stack (until 2026-12-07 on dock-prod, in promgraftail).

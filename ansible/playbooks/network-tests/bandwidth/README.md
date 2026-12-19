@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # bandwidth
 
 Measures network throughput between hosts using `iperf3`. Tests TCP, UDP, and reverse direction (server → client) to give a full picture of link capacity and identify asymmetric bottlenecks.

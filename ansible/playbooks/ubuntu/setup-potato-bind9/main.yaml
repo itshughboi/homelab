@@ -1,0 +1,22 @@
+---
+# Everything the Le Potato (ns2, the secondary DNS) needs before its BIND: the same base the VMs of
+# opentofu/vms get (ubuntu/vm-base: SSH, DNS, Docker, node exporter; on arm64 here). Its BIND comes
+# after, from docker/bind9-secondary-deploy. Run once the board answers on 10.10.10.9 with the keys
+# that bootstrap/le-potato put on it:
+#   (cd ansible && ansible-playbook playbooks/ubuntu/setup-potato-bind9/main.yaml -l ns2)
+# Re-runs: the same, or Semaphore template setup-potato-bind9. It holds no data: a new SD card, the bootstrap,
+# this and the deploy rebuild it, and the zones come back from Athena by themselves.
+- name: Only for ns2
+  hosts: all
+  gather_facts: false
+  any_errors_fatal: true
+  strategy: linear
+  tasks:
+    - name: The run is limited to ns2 (the imported playbooks also target other hosts)  # noqa: run-once[task]
+      ansible.builtin.assert:
+        that: (ansible_limit | default('')) == 'ns2'
+        fail_msg: "add -l ns2: the imported playbooks would otherwise run on every host they target"
+      run_once: true
+
+- name: The base every VM gets, on the Le Potato
+  ansible.builtin.import_playbook: ../vm-base/main.yaml

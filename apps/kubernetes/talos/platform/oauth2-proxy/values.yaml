@@ -1,7 +1,9 @@
 # oauth2-proxy: one Pocket ID login in front of the UIs with no SSO of their own (Longhorn, Hubble,
 # Prometheus, Headlamp). Traefik asks it about every request to those hosts (the "sso" forwardAuth
 # middleware, platform/routes/sso.yaml). No valid cookie: redirect to Pocket ID, back via
-# https://auth.talos.hughboi.cc/oauth2/callback, cookie set for all of .talos.hughboi.cc.
+# https://auth.talos.hughboi.cc/oauth2/callback, cookie set for all of .hughboi.cc (the protected
+# tools are on plain names since 2026-12-16), under its own name: the auth VM's oauth2-proxy
+# (apps/docker/oauth2-proxy) uses _dock_oauth2_proxy for the same domain.
 # Only members of the Pocket ID group "admin" get in (also enforced by the Pocket ID client).
 # Secret oauth2-proxy (client-id, client-secret, cookie-secret): platform/oauth2-proxy.sops.yaml,
 # made by sso-clients.sh.
@@ -21,11 +23,12 @@ config:
     # default ("email in id_token isn't verified", 500 on the callback).
     insecure_oidc_allow_unverified_email = true
     code_challenge_method = "S256"
-    cookie_domains = [".talos.hughboi.cc"]
-    whitelist_domains = [".talos.hughboi.cc"]
+    cookie_name = "_talos_oauth2_proxy"
+    cookie_domains = [".hughboi.cc"]
+    whitelist_domains = [".hughboi.cc"]
     cookie_secure = true
     cookie_expire = "168h"
-    # Keep the cookies small: they go to every *.talos.hughboi.cc site (Homepage included), and
+    # Keep the cookies small: they go to every *.hughboi.cc site (Homepage included), and
     # Node apps refuse requests whose headers pass 16 KB ("431 Request Header Fields Too Large").
     # Minimal = the session cookie holds who you are, not Pocket ID's tokens (nothing here uses
     # them). Without a refresh token there's no cookie_refresh: you log in again after 7 days.

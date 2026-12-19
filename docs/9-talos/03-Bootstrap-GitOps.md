@@ -1,3 +1,8 @@
+---
+tags: [area/talos, type/guide]
+reviewed: 2026-12-18
+---
+
 # 3. Bootstrap GitOps
 
 Goal: from the running but NotReady cluster that [chapter 2](02-Build-From-Code.md) leaves you, to Cilium on every node and Argo CD running everything else from git. Two scripts do it: `talos/lab/scripts/bootstrap.sh` (Cilium) and `apps/kubernetes/talos/deploy.sh` (Argo CD). Each prints what it does and stops on the first error.
@@ -82,7 +87,7 @@ Argo CD then takes over. Watch it:
 kubectl -n argocd get applications -w
 ```
 
-Or in the UI at https://argocd.talos.hughboi.cc once Traefik, cert-manager and ExternalDNS are up.
+Or in the UI at https://argo.hughboi.cc once Traefik, cert-manager and ExternalDNS are up.
 
 Break-glass, when Argo CD itself is broken: `apps/kubernetes/talos/deploy.sh --direct` applies the platform and the apps straight from your checkout with the same chart versions ([9.4](09-GitOps-ArgoCD.md#94-working-with-it)).
 

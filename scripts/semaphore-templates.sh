@@ -19,7 +19,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 FILE=ansible/semaphore/templates.json
-URL=${SEMAPHORE_URL:-http://10.10.10.8:3001}; P=${SEMAPHORE_PROJECT_ID:-1}
+# HTTPS through the edge: the API token never crosses the LAN in plain text.
+URL=${SEMAPHORE_URL:-https://semaphore.hughboi.cc}; P=${SEMAPHORE_PROJECT_ID:-1}
 cmd=${1:-}
 [[ -z $cmd || $cmd == --apply || $cmd == export ]] || { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 [[ $cmd == export || -r $FILE ]] || { echo "cannot read $FILE (first time: scripts/semaphore-templates.sh export)"; exit 2; }

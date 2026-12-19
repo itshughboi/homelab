@@ -1,10 +1,13 @@
+---
+tags: [area/proxmox, type/readme]
+reviewed: 2026-12-18
+---
+
 1. Verify that I see the GPU on the host
 ```
 lspci | grep -i vga
 ```
-Output:
-04:00.0 VGA compatible controller: NVIDIA Corporation GK208B [GeForce GT 710] (rev a1)
-2d:00.0 VGA compatible controller: Intel Corporation DG2 [Arc A380] (rev 05)
+Output: 04:00.0 VGA compatible controller: NVIDIA Corporation GK208B [GeForce GT 710] (rev a1) 2d:00.0 VGA compatible controller: Intel Corporation DG2 [Arc A380] (rev 05)
 
 2. Enable IOMMU
 ```

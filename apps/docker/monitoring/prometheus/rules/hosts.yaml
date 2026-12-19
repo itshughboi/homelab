@@ -10,6 +10,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#hostdown
           summary: '{{ $labels.instance }} is unreachable'
           description: 'Its node exporter has not answered for 3 minutes ({{ $labels.job }}).'
       # nfs_mount_up comes from nfs-mount-check on the Docker hosts (ansible/playbooks/docker/nfs-mounts),
@@ -21,6 +22,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#nfsmountmissing
           summary: '{{ $labels.instance }}: {{ $labels.mountpoint }} is not mounted or not answering'
           description: 'Containers using it are writing to the local disk, reading an empty folder or hanging. On the host: findmnt {{ $labels.mountpoint }}; mount {{ $labels.mountpoint }} (a stale one: umount -l first). Then restart the containers that use it (mounts.yaml lists them).'
       # The check itself stopped, or was never installed on a host that has NFS mounts.
@@ -32,6 +34,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#nfsmountcheckstale
           summary: '{{ if $labels.instance }}{{ $labels.instance }}{{ else }}dock-prod{{ end }}: the NFS mount check is not reporting'
           description: 'NfsMountMissing cannot fire while this is the case. On the host: systemctl status nfs-mount-check.timer nfs-mount-check.service. Not installed yet: run the nfs-mounts playbook.'
       - alert: HostDiskAlmostFull
@@ -42,6 +45,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#hostdiskalmostfull
           summary: '{{ $labels.instance }}: {{ $labels.mountpoint }} is {{ $value | printf "%.0f" }}% full'
       - alert: HostDiskFull
         expr: |
@@ -51,6 +55,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#hostdiskfull
           summary: '{{ $labels.instance }}: {{ $labels.mountpoint }} is {{ $value | printf "%.0f" }}% full'
       - alert: HostDiskFillingUp
         expr: |
@@ -60,6 +65,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#hostdiskfillingup
           summary: '{{ $labels.instance }}: {{ $labels.mountpoint }} will be full within a day at this rate'
       - alert: HostMemoryLow
         expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes * 100 < 5
@@ -67,6 +73,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#hostmemorylow
           summary: '{{ $labels.instance }}: only {{ $value | printf "%.1f" }}% memory available'
       - alert: HostSystemdUnitFailed
         expr: node_systemd_unit_state{state="failed"} == 1
@@ -74,6 +81,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#hostsystemdunitfailed
           summary: '{{ $labels.instance }}: systemd unit {{ $labels.name }} failed'
       # A timer that stopped firing fails silently: nothing is "failed", the job just never runs.
       # One rule per cadence, timers named: only the timers our playbooks install, not the distro's
@@ -91,6 +99,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#hosttimeroverdue
           summary: '{{ $labels.instance }}: {{ $labels.name }} has not fired for {{ $value | humanizeDuration }}'
           description: 'The timer should have run by now. On the host: systemctl status {{ $labels.name }}; systemctl list-timers.'
       - alert: HostTimerOverdue
@@ -101,26 +110,29 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#hosttimeroverdue
           summary: '{{ $labels.instance }}: {{ $labels.name }} has not fired for {{ $value | humanizeDuration }}'
           description: 'The timer should have run by now. On the host: systemctl status {{ $labels.name }}; systemctl list-timers.'
       - alert: HostTimerOverdue
         expr: |
-          time() - node_systemd_timer_last_trigger_seconds{name=~"(dock-prod-dumps|athena-dumps|vaultwarden-backup|pocket-id-snapshot-check|pve-config-backup|repo-mirror-check)\\.timer"} > 26 * 3600
-          and node_systemd_timer_last_trigger_seconds{name=~"(dock-prod-dumps|athena-dumps|vaultwarden-backup|pocket-id-snapshot-check|pve-config-backup|repo-mirror-check)\\.timer"} > 0
+          time() - node_systemd_timer_last_trigger_seconds{name=~"(dock-prod-dumps|athena-dumps|vaultwarden-backup|pocket-id-snapshot-check|pve-config-backup|repo-mirror-check|ansible-drift|vaultwarden-offsite-check)\\.timer"} > 26 * 3600
+          and node_systemd_timer_last_trigger_seconds{name=~"(dock-prod-dumps|athena-dumps|vaultwarden-backup|pocket-id-snapshot-check|pve-config-backup|repo-mirror-check|ansible-drift|vaultwarden-offsite-check)\\.timer"} > 0
         for: 30m
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#hosttimeroverdue
           summary: '{{ $labels.instance }}: {{ $labels.name }} has not fired for {{ $value | humanizeDuration }}'
           description: 'The timer should have run by now. On the host: systemctl status {{ $labels.name }}; systemctl list-timers.'
       - alert: HostTimerOverdue
         expr: |
-          time() - node_systemd_timer_last_trigger_seconds{name=~"(docker-ci-cleanup|pbs-restore-drill|scheduled-jobs-weekly)\\.timer"} > 8 * 86400
-          and node_systemd_timer_last_trigger_seconds{name=~"(docker-ci-cleanup|pbs-restore-drill|scheduled-jobs-weekly)\\.timer"} > 0
+          time() - node_systemd_timer_last_trigger_seconds{name=~"(docker-ci-cleanup|pbs-restore-drill|scheduled-jobs-weekly|restore-canary)\\.timer"} > 8 * 86400
+          and node_systemd_timer_last_trigger_seconds{name=~"(docker-ci-cleanup|pbs-restore-drill|scheduled-jobs-weekly|restore-canary)\\.timer"} > 0
         for: 30m
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#hosttimeroverdue
           summary: '{{ $labels.instance }}: {{ $labels.name }} has not fired for {{ $value | humanizeDuration }}'
           description: 'The timer should have run by now. On the host: systemctl status {{ $labels.name }}; systemctl list-timers.'
       # The scheduled Semaphore jobs on Athena (playbooks/ubuntu/scheduled-jobs): monthly and quarterly.
@@ -132,6 +144,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#hosttimeroverdue
           summary: '{{ $labels.instance }}: {{ $labels.name }} has not fired for {{ $value | humanizeDuration }}'
           description: 'The timer should have run by now. On the host: systemctl status {{ $labels.name }}; systemctl list-timers.'
       - alert: HostTimerOverdue
@@ -142,6 +155,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#hosttimeroverdue
           summary: '{{ $labels.instance }}: {{ $labels.name }} has not fired for {{ $value | humanizeDuration }}'
           description: 'The timer should have run by now. On the host: systemctl status {{ $labels.name }}; systemctl list-timers.'
       - alert: HostClockSkew
@@ -150,6 +164,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#hostclockskew
           summary: '{{ $labels.instance }}: clock is off by {{ $value | humanizeDuration }}'
 
   # Temperatures from the node exporter's hwmon collector (on by default; it reads /sys/class/hwmon,
@@ -169,6 +184,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#hostcpuhot
           summary: '{{ $labels.instance }}: CPU at {{ $value | printf "%.0f" }} °C'
           description: 'Check the fan and airflow. Above ~95 °C the CPU throttles hard; a mini PC with a failing fan can freeze outright.'
       - alert: HostCpuCritical
@@ -182,6 +198,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#hostcpucritical
           summary: '{{ $labels.instance }}: CPU at {{ $value | printf "%.0f" }} °C, about to throttle or hang'
       # NVMe "Composite" (temp1) is what the drive throttles on; it reports its own warning/critical
       # limits, so the critical rule follows each drive's crit value instead of a fixed number.
@@ -195,6 +212,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#hostnvmehot
           summary: '{{ $labels.instance }}: NVMe {{ $labels.chip }} at {{ $value | printf "%.0f" }} °C'
           description: 'An overheating NVMe throttles, then can drop off the bus: the host freezes with nothing in its logs (the journal is on that disk). Heatsink or airflow.'
       - alert: HostNvmeCritical
@@ -208,4 +226,103 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#hostnvmecritical
           summary: '{{ $labels.instance }}: NVMe {{ $labels.chip }} at {{ $value | printf "%.0f" }} °C, within 5 °C of its critical limit'
+      # SATA drives (pve-srv-4's are SATA) report through the drivetemp module, loaded by
+      # ansible/playbooks/proxmox/thermal. SATA drives are rated lower than NVMe (most to 60-70 °C)
+      # and few report a critical limit, so these are fixed numbers.
+      - alert: HostSataHot
+        expr: |
+          node_hwmon_temp_celsius{sensor="temp1"}
+          * on (instance, chip) group_left (chip_name)
+          node_hwmon_chip_names{chip_name="drivetemp"}
+          > 55
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#hostsatahot
+          summary: '{{ $labels.instance }}: SATA drive {{ $labels.chip }} at {{ $value | printf "%.0f" }} °C'
+          description: 'Most SATA drives are rated to 60-70 °C; sustained heat shortens their life and can throttle an SSD. Airflow around the drive.'
+      - alert: HostSataCritical
+        expr: |
+          node_hwmon_temp_celsius{sensor="temp1"}
+          * on (instance, chip) group_left (chip_name)
+          node_hwmon_chip_names{chip_name="drivetemp"}
+          > 65
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#hostsatacritical
+          summary: '{{ $labels.instance }}: SATA drive {{ $labels.chip }} at {{ $value | printf "%.0f" }} °C, at or past the rated limit of most drives'
+
+  # Disk health from the node exporter's textfile collectors (Debian prometheus-node-exporter-collectors,
+  # installed with it: the nvme and smartmon timers write nvme_* and smartmon_* for every disk the
+  # host can see). In practice the Proxmox hosts' NVMe and SATA disks, and on pve-srv-1 the disks it
+  # passes through to TrueNAS. VMs' virtual disks report no SMART and are left out. (2026-12-16)
+  - name: disk-health
+    rules:
+      - alert: DiskSmartFailing
+        expr: |
+          smartmon_device_smart_healthy == 0
+          and on (instance, disk) smartmon_device_smart_available == 1
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#disksmartfailing
+          summary: '{{ $labels.instance }}: {{ $labels.disk }} fails its own SMART health check'
+          description: 'The drive itself predicts failure. Check its backups now and plan the replacement: smartctl -a {{ $labels.disk }} on the host.'
+      - alert: NvmeCriticalWarning
+        expr: nvme_critical_warning > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#nvmecriticalwarning
+          summary: '{{ $labels.instance }}: NVMe {{ $labels.device }} raises a critical warning (bits {{ $value }})'
+          description: 'Set by the drive: spare space below its threshold, temperature, reliability degraded, read-only, or the volatile backup failed. nvme smart-log /dev/{{ $labels.device }} on the host says which.'
+      - alert: NvmeMediaErrors
+        expr: increase(nvme_media_errors_total[1h]) > 0
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#nvmemediaerrors
+          summary: '{{ $labels.instance }}: NVMe {{ $labels.device }} logged {{ $value | printf "%.0f" }} new media errors in the last hour'
+          description: 'Data the drive could not read back correctly. A few once can happen; a steady rise means it is failing.'
+      - alert: NvmeSpareLow
+        expr: nvme_available_spare_ratio < 2 * nvme_available_spare_threshold_ratio
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#nvmesparelow
+          summary: '{{ $labels.instance }}: NVMe {{ $labels.device }} has {{ $value | humanizePercentage }} spare blocks left'
+          description: 'Near its own threshold, where it raises a critical warning and can turn read-only.'
+      - alert: NvmeWornOut
+        expr: nvme_percentage_used_ratio >= 0.8
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#nvmewornout
+          summary: '{{ $labels.instance }}: NVMe {{ $labels.device }} has used {{ $value | humanizePercentage }} of its rated writes'
+          description: 'The drive''s own wear estimate. At 100 % it is past its rated life: replace it before then.'
+      - alert: SataSectorsReallocated
+        expr: increase(smartmon_reallocated_sector_ct_raw_value[1d]) > 0
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#satasectorsreallocated
+          summary: '{{ $labels.instance }}: {{ $labels.disk }} reallocated {{ $value | printf "%.0f" }} sectors today'
+          description: 'The drive replaced bad sectors with spares. Watch for more; several in a few days means replace it.'
+      - alert: DiskHealthNotChecked
+        expr: time() - smartmon_smartctl_run > 3 * 3600
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#diskhealthnotchecked
+          summary: '{{ $labels.instance }}: no SMART check of {{ $labels.disk }} for {{ $value | humanizeDuration }}'
+          description: 'The smartmon timer (prometheus-node-exporter-smartmon.timer) stopped on the host, so the disk alerts above see old numbers.'

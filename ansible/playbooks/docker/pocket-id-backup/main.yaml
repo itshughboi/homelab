@@ -1,5 +1,5 @@
 ---
-# Pocket ID snapshots: dock-prod → Athena every 15 minutes, checked and test-restored daily.
+# Pocket ID snapshots: the auth VM → Athena every 15 minutes, checked and test-restored daily.
 #
 #   ansible-playbook playbooks/docker/pocket-id-backup/main.yaml
 #   # optional stale-backup alert (healthchecks.io check, period 15 min, grace 45 min):
@@ -12,7 +12,7 @@
 # Restore steps: README.md next to this file.
 #
 # What it installs:
-#   dock-prod: /usr/local/sbin/pocket-id-snapshot + pocket-id-snapshot.timer (every 15 min, runs as
+#   auth:      /usr/local/sbin/pocket-id-snapshot + pocket-id-snapshot.timer (every 15 min, runs as
 #              hughboi, who owns the data), ~hughboi/.ssh/pocket-id-backup (a key that can only write
 #              into Athena's backup folder)
 #   athena:    /home/hughboi/backups/pocket-id (0700), the key in hughboi's authorized_keys as
@@ -46,10 +46,10 @@
     - name: ntfy server for backup-report
       ansible.builtin.copy:
         dest: /etc/backup-report.conf
-        mode: "0644"
-        content: |
-          # Managed by Ansible (ubuntu/backup-report and the backup playbooks)
-          NTFY_BASE={{ ntfy_base_url }}
+        owner: root
+        group: "{{ backup_report_group }}"
+        mode: "0640"   # the ntfy token: root and the jobs' user only
+        content: "{{ backup_report_conf }}"
 
     - name: Check's metrics file, writable by hughboi
       ansible.builtin.file:
@@ -102,8 +102,23 @@
         state: started
         daemon_reload: true
 
-- name: Pocket ID snapshots (dock-prod)
+# Pocket ID ran on dock-prod until 2026-12 (apps/docker/pocket-id/MANUAL.md#move-to-the-auth-vm).
+# Its timer there stays off, so two hosts never ship snapshots into the same folder. The units and
+# the key are left in place (sunset, not removed).
+- name: Old snapshots on dock-prod stay off
   hosts: dock-prod
+  gather_facts: false
+  become: true
+  tasks:
+    - name: pocket-id-snapshot.timer stopped and disabled
+      ansible.builtin.systemd_service:
+        name: pocket-id-snapshot.timer
+        enabled: false
+        state: stopped
+      failed_when: false
+
+- name: Pocket ID snapshots (auth VM)
+  hosts: auth
   gather_facts: false
   become: true
   vars:
@@ -111,9 +126,9 @@
     key: /home/hughboi/.ssh/pocket-id-backup
     pocket_id_snapshot_ping_url: ""
   tasks:
-    - name: SSH key for the snapshot upload (dock-prod hughboi -> Athena, write-only)
+    - name: SSH key for the snapshot upload (auth hughboi -> Athena, write-only)
       ansible.builtin.command:
-        cmd: ssh-keygen -q -t ed25519 -N "" -C pocket-id-backup@dock-prod -f {{ key }}
+        cmd: ssh-keygen -q -t ed25519 -N "" -C pocket-id-backup@auth -f {{ key }}
         creates: "{{ key }}"
       become: true
       become_user: hughboi
@@ -128,7 +143,7 @@
         user: hughboi
         key: "{{ backup_pub.content | b64decode | trim }}"
         key_options: 'command="/usr/bin/rrsync -wo {{ backup_dir }}",restrict'
-        comment: pocket-id-backup@dock-prod
+        comment: pocket-id-backup@auth
       delegate_to: athena
 
     - name: Read Athena's host key (no trust-on-first-use)
@@ -159,10 +174,10 @@
     - name: ntfy server for backup-report (posts to /pocket-id)
       ansible.builtin.copy:
         dest: /etc/backup-report.conf
-        mode: "0644"
-        content: |
-          # Managed by Ansible (ubuntu/backup-report, docker/pocket-id-backup, vaultwarden/backup.yaml)
-          NTFY_BASE={{ ntfy_base_url }}
+        owner: root
+        group: "{{ backup_report_group }}"
+        mode: "0640"   # the ntfy token: root and the jobs' user only
+        content: "{{ backup_report_conf }}"
 
     - name: Metrics file, writable by hughboi
       ansible.builtin.file:

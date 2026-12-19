@@ -1,3 +1,8 @@
+---
+tags: [area/network, type/reference]
+reviewed: 2026-12-18
+---
+
 ## Jumbo Frames
 
 Required for VLAN 40 (Storage) — MTU 9000 fits ~6x more data per packet than standard MTU 1500, reducing per-packet overhead and directly increasing NFS/backup throughput between Proxmox, TrueNAS, and PBS.
@@ -47,9 +52,7 @@ RSTP reconverges in 1–2 seconds vs 30–50 for classic STP — critical if a l
 ## LACP + MLAG
 
 > [!NOTE] Future Consideration
-> LACP bonding is not currently implemented due to switch hardware limitations.
-> Both switches (USW Flex) do not support LACP (802.3ad). A USW Pro, Enterprise,
-> or Aggregation switch is required before this is possible.
+> LACP bonding is not currently implemented due to switch hardware limitations. Both switches (USW Flex) do not support LACP (802.3ad). A USW Pro, Enterprise, or Aggregation switch is required before this is possible.
 
 ---
 
@@ -57,21 +60,17 @@ RSTP reconverges in 1–2 seconds vs 30–50 for classic STP — critical if a l
 
 Single 2.5 GbE NIC (`enp42s0` on pve-srv-1) trunking all VLANs via 802.1Q on `vmbr1`.
 
-If a 10 GbE card is added later, it can replace the active NIC with no VLAN config changes
-needed — just update the bridge slave interface.
+If a 10 GbE card is added later, it can replace the active NIC with no VLAN config changes needed — just update the bridge slave interface.
 
 ---
 
 ## Things to Know When the Time Comes
 
-- UniFi LACP is per-flow, not per-packet. A single stream (one NFS transfer, one VM migration)
-  is capped at one link's speed — bonded throughput only appears across multiple simultaneous flows.
+- UniFi LACP is per-flow, not per-packet. A single stream (one NFS transfer, one VM migration) is capped at one link's speed — bonded throughput only appears across multiple simultaneous flows.
 - The UXG Max gateway ports do not support LACP — only downstream switches do.
 - Proxmox side: use `balance-xor` or `802.3ad` bond mode on the bridge.
-- All switch ports in the bond must be on the same switch — cross-switch LACP (MLAG) is not
-  supported on UniFi outside the Enterprise tier.
-- If bonding across two different UniFi switches, use Active-Backup instead — true MLAG is
-  Enterprise-tier only.
+- All switch ports in the bond must be on the same switch — cross-switch LACP (MLAG) is not supported on UniFi outside the Enterprise tier.
+- If bonding across two different UniFi switches, use Active-Backup instead — true MLAG is Enterprise-tier only.
 
 ---
 
@@ -106,12 +105,10 @@ iface vmbr1 inet static
     bridge-vlan-aware yes
 ```
 
-`layer3+4` hash policy distributes flows by src/dst IP and port — best spread for mixed
-workloads like NFS + management + Kubernetes traffic.
+`layer3+4` hash policy distributes flows by src/dst IP and port — best spread for mixed workloads like NFS + management + Kubernetes traffic.
 
 **UniFi switch side:**
 1. Select the two ports → create a Port Profile as a LAG → set mode to LACP Active
 2. That's it — UniFi handles the rest automatically
 
-**Order of operations:** configure Proxmox side first, then plug both cables in.
-Plugging in uncoordinated ports first may trigger loop detection and disable the ports.
+**Order of operations:** configure Proxmox side first, then plug both cables in. Plugging in uncoordinated ports first may trigger loop detection and disable the ports.

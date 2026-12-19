@@ -11,6 +11,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#containermetricsdown
           summary: 'cAdvisor on {{ $labels.host }} is not answering'
           description: 'No per-container numbers while it is down: the Docker containers dashboard goes empty and the container alerts cannot fire. Look at: docker logs cadvisor, and Prometheus → Targets (a scrape over the sample limit also shows as down).'
       - alert: ContainerOutOfMemory
@@ -18,6 +19,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#containeroutofmemory
           summary: '{{ $labels.name }} on {{ $labels.host }} was killed for running out of memory'
           description: 'The kernel killed a process in this container {{ $value | printf "%.0f" }} time(s) in the last 15 minutes because the container hit its memory limit. Raise the limit in its compose file or find what grew.'
       # A restart keeps the container's ID, so its start time changes within one series. A deploy
@@ -27,6 +29,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#containerrestarting
           summary: '{{ $labels.name }} on {{ $labels.host }} keeps restarting'
           description: '{{ $value | printf "%.0f" }} restarts in the last 15 minutes. Look at: docker logs --tail 50 {{ $labels.name }}'
       # Only containers that have a limit (the limit reads 0 when there is none).
@@ -38,5 +41,6 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#containermemorynearlimit
           summary: '{{ $labels.name }} on {{ $labels.host }} is using {{ $value | printf "%.0f" }}% of its memory limit'
           description: 'Above 90% for 15 minutes. At 100% the kernel kills it (ContainerOutOfMemory).'

@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # image-audit
 
 Audits Docker containers on dock-prod for images tagged `:latest`, untagged images, or images that haven't been updated in a long time.

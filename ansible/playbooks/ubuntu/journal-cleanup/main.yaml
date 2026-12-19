@@ -103,6 +103,7 @@
         url: "{{ ntfy_url }}"
         method: POST
         headers:
+          Authorization: "Bearer {{ ntfy_token }}"
           Title: "Journal Cleanup Complete"
           Priority: low
           Tags: broom

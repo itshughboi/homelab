@@ -1,15 +1,13 @@
+---
+tags: [area/docker, type/readme]
+reviewed: 2026-12-18
+---
+
 Documentation: https://docs.gitea.com/
 
-## Routing (Athena, not dock-prod)
+## Routing
 
-Gitea runs on Athena, but Traefik runs on dock-prod — Traefik's Docker-label discovery only
-sees containers on its own host, so `compose.yaml` publishes port 3000 directly and the
-`gitea.hughboi.cc` route lives as a static entry in
-[`apps/docker/traefik/data/config.yaml`](../traefik/data/config.yaml) on dock-prod instead of
-labels here. See [6-docker/index.md](../../../docs/6-docker/index.md) for the full explanation.
-If `gitea.hughboi.cc` ever 404s/times out after this container is confirmed healthy, that
-static route (or Traefik's reachability to `10.10.10.8:3000` across the VLAN firewall) is
-the first place to check — not this compose file.
+https://gitea.hughboi.cc goes through the edge VM's Traefik (`apps/docker/edge/dynamic/routes.yaml`, service `gitea` → `http://10.10.10.8:3000`); Gitea publishes 3000 on Athena's address for it. Argo CD and the runner reach Gitea directly at `http://10.10.10.8:3000`. If the name fails while the container is healthy, look at that route and at the published-ports firewall on Athena first.
 
 ## SSH Keys
 1. On gitea... -> Profile -> SSH -? Add Key -> upload public key
@@ -17,8 +15,7 @@ the first place to check — not this compose file.
 ```
 ssh -T -p 222 git@gitea.hughboi.cc
 ```
-3. If that works, we need to edit the ssh config file so we don't need to keep specifying port
-Ctrl + Shift + P -> Remote-SSH: Open SSH Configuration File and add the following: <br>
+3. If that works, we need to edit the ssh config file so we don't need to keep specifying port Ctrl + Shift + P -> Remote-SSH: Open SSH Configuration File and add the following: <br>
 ```
 Host gitea.hughboi.cc
   HostName gitea.hughboi.cc

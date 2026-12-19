@@ -1,0 +1,90 @@
+---
+# Machine certificates from the lab CA, for TLS between hosts where both sides prove who they are
+# (mutual TLS). Every host here gets its own key, made on the host and never copied anywhere, and a
+# certificate for it signed by the lab CA on the controller. Loki's gate (apps/docker/monitoring,
+# port 3101) is the first service that asks for one; more follow (docs/5-security/Lab-CA.md).
+#
+#   /etc/lab-tls/ca.crt                 the lab CA (ansible/files/lab-ca.crt), which every host trusts
+#   /etc/lab-tls/host.crt, host.key     this host's client certificate (CN = its inventory name)
+#   /etc/lab-tls/<name>.crt, .key       server certificates a host also needs (lab_tls_servers below)
+#
+# A certificate is renewed when it has under 60 days left, or no longer matches the CA, the name or
+# the addresses; then what reads it is restarted (lab_tls_restart). Monthly from scheduled-jobs, so
+# nothing expires (valid 365 days). The CA key (ansible/lab-ca.sops.yaml, made by scripts/lab-ca.sh)
+# is decrypted only on the controller, piped into files/sign.py, and never written to disk.
+#
+#   ansible-playbook playbooks/ubuntu/lab-tls/main.yaml               # every host
+#   ansible-playbook playbooks/ubuntu/lab-tls/main.yaml -l monitor    # one host
+#   ansible-playbook playbooks/ubuntu/lab-tls/main.yaml -e force=true # new certificates (same keys)
+- name: Lab CA certificates
+  hosts: athena:dock-prod:monitor:log_shipper
+  gather_facts: false
+  become: true
+  vars:
+    tls_dir: /etc/lab-tls
+    ca_crt_src: "{{ playbook_dir }}/../../../files/lab-ca.crt"
+    ca_key_src: "{{ playbook_dir }}/../../../lab-ca.sops.yaml"
+    valid_days: 365
+    renew_days: 60
+    force: false
+    # Server certificates, by host: file name, and the addresses clients use (dns:, ip:)
+    lab_tls_servers:
+      monitor:
+        - {name: loki, sans: ["ip:10.10.10.12", "dns:loki.hughboi.cc"]}
+    # Containers that read the certificates, restarted after a renewal. Hosts with the log-shipper
+    # Alloy (group log_shipper) also restart that service.
+    lab_tls_restart:
+      monitor: [loki-gate]
+      athena: [alloy]
+      dock-prod: [alloy]
+      edge: [edge-traefik]
+    # The Alloy package's service user reads the key on log-shipper hosts; containers read as root.
+    key_group: "{{ 'alloy' if inventory_hostname in groups['log_shipper'] else 'root' }}"
+    # This host's: its client certificate, then any server certificates
+    server_certs: "{{ lab_tls_servers[inventory_hostname] | default([]) | map('combine', {'kind': 'server'}) | list }}"
+    certs: "{{ [{'name': 'host', 'kind': 'client', 'sans': []}] + server_certs }}"
+  tasks:
+    - name: The lab CA exists in the repo
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: ["{{ ca_crt_src }}", "{{ ca_key_src }}"]
+      delegate_to: localhost
+      become: false
+      register: ca_files
+      failed_when: not ca_files.stat.exists
+
+    - name: Folder
+      ansible.builtin.file:
+        path: "{{ tls_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: The lab CA certificate
+      ansible.builtin.copy:
+        src: "{{ ca_crt_src }}"
+        dest: "{{ tls_dir }}/ca.crt"
+        mode: "0644"
+      register: ca_copied
+
+    - name: Certificates
+      ansible.builtin.include_tasks: cert.yaml
+      loop: "{{ certs }}"
+      loop_control:
+        loop_var: cert
+        label: "{{ cert.name }}"
+
+    - name: Restart what reads the certificates
+      when: (renewed | default(false)) or ca_copied.changed
+      block:
+        - name: Containers
+          ansible.builtin.command: docker restart {{ item }}
+          loop: "{{ lab_tls_restart[inventory_hostname] | default([]) }}"
+          changed_when: true
+          failed_when: false   # a container that is not there yet (first run before its deploy)
+        - name: The log-shipper Alloy
+          ansible.builtin.systemd:
+            name: alloy
+            state: restarted
+          when: inventory_hostname in groups['log_shipper']

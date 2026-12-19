@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # disk-health
 
 SMART health check on all physical drives. The playbook targets all hosts; the scheduled run is limited to the Proxmox hosts, because a VM has no real disks to read. Catches failing drives before they fail completely.

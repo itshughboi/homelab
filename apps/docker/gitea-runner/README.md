@@ -1,3 +1,7 @@
+---
+tags: [area/docker, type/readme]
+---
+
 # gitea-runner: the Gitea Actions runner VM
 
 Runs every CI job for `hughboi/homelab`: the checks on each pull request, deploy-on-merge, the scheduled jobs. It lives on its own VM, `runner` (10.10.10.11, VM 111 on pve-srv-1, built by [`opentofu/vms`](../../../opentofu/vms/README.md)), so CI no longer shares Athena with Gitea, Semaphore and BIND. In Gitea it is called **hermes** (the name on the Runners page and in job logs); the VM, DNS name and inventory use its job, `runner`.
@@ -39,7 +43,7 @@ A new registration (a new token, or the runner was deleted in Gitea): remove `/s
 
 ## How jobs run
 
-`config.yaml`: two jobs at a time, each in a container from `docker.gitea.com/runner-images:ubuntu-*` (the labels `ubuntu-latest`, `ubuntu-24.04`, `ubuntu-22.04`), on a network act_runner makes for that job, with BIND (`10.10.10.8`) as DNS. The job cache is off: no workflow uses `actions/cache`. Leftover images and volumes are removed weekly ([`docker/ci-cleanup`](../../../ansible/playbooks/docker/ci-cleanup/main.yaml)).
+`config.yaml`: two jobs at a time, each in a container from `docker.gitea.com/runner-images:ubuntu-*` (the labels `ubuntu-latest`, `ubuntu-24.04`, `ubuntu-22.04`), on a network act_runner makes for that job, with BIND (`10.10.10.8`) as DNS and no search domain (a failed lookup stays a DNS error). The job cache is off: no workflow uses `actions/cache`. Leftover images and volumes are removed weekly ([`docker/ci-cleanup`](../../../ansible/playbooks/docker/ci-cleanup/main.yaml)).
 
 Things to know when writing a workflow:
 

@@ -1,3 +1,7 @@
+# hoarder.hughboi.cc, with its own certificate. Its old hoarder.talos.hughboi.cc alias was dropped
+# on 2026-12-16 (one name per app). Sign-in only works on the production name: NEXTAUTH_URL and the
+# Pocket ID client's callback both name it. DNS: hoarder.hughboi.cc is a record in
+# network/dns/hughboi.cc.tsv pointing at Traefik (10.10.30.71).
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
@@ -13,4 +17,4 @@ spec:
         - name: hoarder
           port: 3000
   tls:
-    secretName: hughboi-tls
+    secretName: hoarder-hughboi-tls

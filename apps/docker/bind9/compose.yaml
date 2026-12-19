@@ -7,7 +7,7 @@ services:
     # BIND 9.20 (current extended-support release) on Ubuntu 26.04 LTS, pinned by digest (multi-arch:
     # the same image runs on arm64). It is an Ubuntu "rock": Pebble starts named, there is no shell
     # and no docker-entrypoint.sh (so no BIND9_USER).
-    image: ubuntu/bind9:9.20-26.04_stable@sha256:84bbcf553e8da7d418b986f573bd88ae6a74a0692a2ce04c19e2af33218702ed
+    image: ubuntu/bind9:9.20-26.04_stable@sha256:c5361e04a32e46560f44b7a5bb6137ae3ffe9aee6c8102a554dd104360307017
     # --verbose: Pebble forwards named's log to stdout (-> Loki). --args replaces named's default
     # flags: -g foreground, -4 IPv4 only. This host has no IPv6 route; without -4, BIND 9.20's
     # smaller per-lookup query budget (max-recursion-queries 32) is spent on unreachable IPv6
@@ -65,6 +65,10 @@ services:
   unbound:
     container_name: bind9-unbound
     image: mvance/unbound:1.22.0
+    # Unbound reads unbound.conf only at start, and compose doesn't see a changed bind-mounted file.
+    # bind9-deploy sets this to the file's hash, so a changed unbound.conf recreates the container.
+    labels:
+      - "homelab.config-hash=${UNBOUND_CONF_HASH:-}"
     restart: unless-stopped
     network_mode: "host"
     security_opt:

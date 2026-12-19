@@ -1,0 +1,9 @@
+# Let's Encrypt certificate for setbook.hughboi.cc (Traefik's default one only covers *.talos.hughboi.cc).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: setbook-hughboi
+spec:
+  secretName: setbook-hughboi-tls
+  dnsNames: [setbook.hughboi.cc]
+  issuerRef: {name: letsencrypt-production, kind: ClusterIssuer}

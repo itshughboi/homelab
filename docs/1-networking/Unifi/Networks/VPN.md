@@ -1,3 +1,8 @@
+---
+tags: [area/network, type/reference]
+reviewed: 2026-12-18
+---
+
 # VPN
 
 Two VPN paths are available. They serve different purposes and must not share subnets.
@@ -32,10 +37,7 @@ Settings → VPN → VPN Server → Create → WireGuard
 4. Add firewall rule: `External (WAN) → Gateway, UDP 51820` (allows inbound tunnel establishment)
 
 > [!NOTE] Destination is **Gateway**, not the WireGuard zone
-> The WireGuard server runs **on the UXG Max itself**, so inbound handshake traffic is
-> destined to the *Gateway* zone. The **WireGuard** zone is the client subnet
-> (`10.10.81.0/24`) — that's post-tunnel traffic heading inward, a different set of rules.
-> Source is **External** (your WAN). See [Firewall/Rules.md](../Firewall/Rules.md#from-external).
+> The WireGuard server runs **on the UXG Max itself**, so inbound handshake traffic is destined to the *Gateway* zone. The **WireGuard** zone is the client subnet (`10.10.81.0/24`) — that's post-tunnel traffic heading inward, a different set of rules. Source is **External** (your WAN). See [Firewall/Rules.md](../Firewall/Rules.md#from-external).
 
 Client devices connect and receive an IP from `10.10.81.0/24`. They resolve internal hostnames via Bind9 (`10.10.10.8`) — set in [DNS.md](DNS.md).
 

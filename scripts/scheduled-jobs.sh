@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scheduled-jobs.sh CADENCE|TEMPLATE: start the Semaphore templates listed for a cadence (weekly,
 # monthly, quarterly) in ansible/semaphore/scheduled-jobs.tsv, one after another, or one template
-# from that list by name. Run by the scheduled-jobs timers on Athena
+# from that list by name (every line of it: ubuntu-update has one per host). Run by the scheduled-jobs timers on Athena
 # (ansible/playbooks/ubuntu/scheduled-jobs); by hand on Athena from ~/homelab:
 #
 #   scripts/scheduled-jobs.sh monthly
@@ -24,7 +24,9 @@ if [[ -z ${SEMAPHORE_API_TOKEN:-} ]]; then
   SEMAPHORE_API_TOKEN=$(sops -d --extract '["semaphore_api_token"]' "$SECRETS")
 fi
 export SEMAPHORE_API_TOKEN
-trap 'unset SEMAPHORE_API_TOKEN' EXIT
+# ntfy token of sender "ci" (apps/docker/ntfy/senders.tsv)
+NTFY_TOKEN=$(sops -d --extract '["senders"]["ci"]["token"]' ansible/ntfy-senders.sops.yaml 2>/dev/null || true)
+trap 'unset SEMAPHORE_API_TOKEN NTFY_TOKEN' EXIT
 
 ran=0 failed=()
 while IFS=$'\t' read -r cadence template vars; do
@@ -33,13 +35,17 @@ while IFS=$'\t' read -r cadence template vars; do
   ((++ran))
   [[ ${vars:--} == - ]] && vars=""
   echo "== $template ($cadence${vars:+, $vars})"
-  # $vars unquoted on purpose: zero or more key=value words.
-  # shellcheck disable=SC2086
-  if ! bash scripts/semaphore-run.sh "$template" --show 40 $vars; then
-    failed+=("$template")
-    curl -sf -m 15 -H "Title: Scheduled job failed: $template" -H "Priority: high" -H "Tags: rotating_light" \
-      -d "$template ($cadence) failed. Its log is in Semaphore; the run: journalctl -u scheduled-jobs@$cadence on Athena." \
-      "$NTFY" >/dev/null || echo "ntfy: could not post"
+  # limit=HOST is the task's host limit, not a variable (ubuntu-update refuses to run without one)
+  args=() job=$template
+  for w in $vars; do
+    if [[ $w == limit=* ]]; then args+=(--limit "${w#limit=}"); job="$template@${w#limit=}"; else args+=("$w"); fi
+  done
+  if ! bash scripts/semaphore-run.sh "$template" --show 40 ${args[@]+"${args[@]}"}; then
+    failed+=("$job")
+    # No token, no post: an anonymous publish is refused soon (S-23) and raises NtfyAnonymousPublish now
+    [[ -n $NTFY_TOKEN ]] && printf 'Authorization: Bearer %s\n' "$NTFY_TOKEN" | curl -sf -m 15 -H @- -H "Title: Scheduled job failed: $job" -H "Priority: high" -H "Tags: rotating_light" \
+      -d "$job ($cadence) failed. Its log is in Semaphore; the run: journalctl -u scheduled-jobs@$cadence on Athena." \
+      "$NTFY" >/dev/null || echo "ntfy: could not post (no sender token, or ntfy refused it)"
   fi
 done < "$LIST"
 

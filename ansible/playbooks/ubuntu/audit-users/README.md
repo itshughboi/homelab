@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # audit-users
 
 User and privilege audit across all hosts. Reports sudo-capable users, passwordless accounts, recently created/modified accounts, and SSH authorized keys.

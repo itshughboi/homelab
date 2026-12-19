@@ -18,6 +18,10 @@
         "110": [dock-prod, 93600]
         "112": [monitor, 93600]
         "113": [unifi, 93600]
+        "116": [auth, 93600]
+        "111": [runner, 93600]
+        "114": [edge, 93600]
+        "910": [torrent, 93600]
         "1000": [tailscale-gateway, 691200]
       pve-srv-2:
         "901": [talos-cp1, 93600]

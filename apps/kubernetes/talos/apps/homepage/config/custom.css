@@ -623,9 +623,437 @@ li.service[data-name="Unifi"] .service-card { display: flex; flex-direction: col
 #layout-groups li.service[data-name="Unifi"] .service-block > div:first-child { font-size: 1.35rem !important; line-height: 1.7rem; font-weight: 400 !important; }
 #layout-groups li.service[data-name="Unifi"] .service-block > div:last-child { font-size: 0.66rem !important; }
 
-/* TrueNAS tile: the pool rows (name, used / size, %) first, the stat blocks below them. Homepage's
-   TrueNAS widget draws its pools after its own blocks; flex order moves them up whether they sit
-   beside the blocks' container or inside it. Re-check when bumping the image (truenas widget). */
-#layout-groups li.service[data-name="TrueNAS"] .service-card { display: flex; flex-direction: column; }
-#layout-groups li.service[data-name="TrueNAS"] .service-card > .service-container { order: 2; }
-#layout-groups li.service[data-name="TrueNAS"] .service-container > :not(.service-block) { order: -1; flex-basis: 100%; }
+/* =====================================================================================
+   THE MIX (homepage-test, 2026-12-12): the "Final 3 · the mix" design from the dashboard
+   design canvas. custom.js ("THE MIX") draws the whole page as #mix and then sets body.mix-on,
+   which hides Homepage's own groups and the two matrix panels above. If the script fails,
+   body.mix-on is never set and the tiles below stay as they were.
+   Charcoal base, glass panels, one ice-blue accent, JetBrains Mono when the machine has it.
+   ===================================================================================== */
+:root {
+  --mx-bg: #0d0f12; --mx-text: #e6e9ee; --mx-dim: #949ca8; --mx-track: #29303a; --mx-chip: #1b1f24;
+  --mx-ice: #7dd3fc; --mx-ok: #4ade80; --mx-warn: #e8c35a; --mx-bad: #f87171;
+  --mx-glass: rgb(255 255 255 / 0.035);
+  --mx-edge: inset 0 0 0 1px rgb(255 255 255 / 0.07), inset 0 1px 0 rgb(255 255 255 / 0.06), 0 10px 30px rgb(0 0 0 / 0.35);
+  /* The accent as r g b (for see-through edges), the three background glows, memory and disk bars.
+     The themes ("Themes" at the end) change these. */
+  --mx-ice-rgb: 125 211 252; --mx-g1: 143 162 255; --mx-g2: 125 211 252; --mx-g3: 167 139 250; --mx-glow: 1; --mx-pop: #15181d;
+  --mx-mem: #c4b5fd; --mx-dsk: #aab2bf;
+}
+/* the colours apply from the first paint, also to the fallback tiles if the script never draws */
+html, body, #page_wrapper {
+  background:
+    radial-gradient(1200px 700px at 12% -10%, rgb(var(--mx-g1) / calc(0.16 * var(--mx-glow))), transparent 60%),
+    radial-gradient(900px 600px at 95% 20%, rgb(var(--mx-g2) / calc(0.10 * var(--mx-glow))), transparent 60%),
+    radial-gradient(800px 600px at 50% 110%, rgb(var(--mx-g3) / calc(0.10 * var(--mx-glow))), transparent 60%),
+    var(--mx-bg) !important;
+}
+body.mix-on #layout-groups, body.mix-on #hl-hosts, body.mix-on #hl-matrix, body.mix-on #information-widgets { display: none !important; }
+/* Until custom.js has drawn, the fallback tiles stay invisible instead of flashing up first. If the
+   script never starts (broken, or blocked), they appear after 20 s. Once it is running (body.mix-loading)
+   they stay hidden behind a "loading" line however slow the connection is; only after 3 minutes
+   without a first draw do they come back. */
+body:not(.mix-on) #layout-groups, body:not(.mix-on) #information-widgets { visibility: hidden; animation: mx-fallback 0s 20s forwards; }
+body.mix-loading:not(.mix-on) #layout-groups, body.mix-loading:not(.mix-on) #information-widgets { animation-delay: 180s; }
+body.mix-loading:not(.mix-on)::before { content: "homelab \00b7 loading\2026"; position: fixed; top: 40%; left: 0; right: 0; text-align: center;
+  color: var(--mx-dim); font: 500 14px "JetBrains Mono", ui-monospace, monospace; letter-spacing: 0.08em; z-index: 5; }
+@keyframes mx-fallback { to { visibility: visible; } }
+
+#mix { color: var(--mx-text); font: 400 13px/1.35 "JetBrains Mono", "JetBrainsMono Nerd Font", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  padding: 22px 26px 40px; display: flex; flex-direction: column; gap: 14px; max-width: 1720px; margin: 0 auto; box-sizing: border-box; }
+#mix * { box-sizing: border-box; }
+#mix a { color: inherit; text-decoration: none; }
+#mix .mx-dim { color: var(--mx-dim); }
+#mix .ok { color: var(--mx-ok); } #mix .warn { color: var(--mx-warn); } #mix .bad { color: var(--mx-bad); }
+#mix h2 { margin: 6px 0 0; font: 500 11px "JetBrains Mono", ui-monospace, monospace; letter-spacing: 0.12em; color: var(--mx-dim); }
+#mix .mx-panel { background: var(--mx-glass); border-radius: 16px; box-shadow: var(--mx-edge); padding: 14px; min-width: 0; overflow: hidden; }
+
+/* bars */
+#mix .mx-bar { height: 5px; border-radius: 5px; background: var(--mx-track); overflow: hidden; }
+#mix .mx-bar.thin { height: 3px; }
+#mix .mx-bar > i { display: block; height: 100%; background: var(--mx-ice); }
+#mix .mx-bar > i.warn { background: var(--mx-warn); } #mix .mx-bar > i.bad { background: var(--mx-bad); }
+
+/* header */
+#mix .mx-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+#mix .mx-brand { display: flex; align-items: center; gap: 12px; }
+#mix .mx-title { font-size: 19px; font-weight: 600; }
+#mix .mx-date { color: var(--mx-dim); font-size: 12px; }
+#mix .mx-tools { display: flex; align-items: stretch; gap: 10px; flex-wrap: wrap; }
+#mix .mx-weather, #mix .mx-search, #mix .mx-bell { display: flex; align-items: center; gap: 10px; padding: 7px 14px; border-radius: 12px; background: var(--mx-glass); box-shadow: var(--mx-edge); }
+#mix .mx-weather b { font-size: 16px; font-weight: 500; }
+#mix .mx-hours { display: flex; gap: 10px; padding-left: 12px; border-left: 1px solid var(--mx-track); }
+#mix .mx-hours > span { display: flex; flex-direction: column; align-items: center; font-size: 12px; line-height: 1.1; }
+#mix .mx-hours small { color: var(--mx-dim); font-size: 10px; }
+#mix .mx-search { color: var(--mx-dim); min-width: 220px; justify-content: space-between; cursor: text; }
+#mix .mx-search kbd { font: inherit; font-size: 11px; padding: 1px 6px; border-radius: 5px; box-shadow: inset 0 0 0 1px var(--mx-track); }
+#mix .mx-bell { position: relative; padding: 7px 11px; }
+#mix .mx-badge { position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--mx-bad); color: var(--mx-bg); font-size: 11px; font-weight: 600; display: flex; align-items: center; justify-content: center; }
+
+/* body: rail | main */
+#mix .mx-body { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 14px; align-items: start; }
+#mix .mx-rail { display: flex; flex-direction: column; gap: 12px; padding: 16px; overflow: visible; position: sticky; top: 14px; }
+#mix .mx-state { display: flex; align-items: center; gap: 14px; }
+#mix .mx-state > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+#mix .mx-state-t { font-size: 19px; font-weight: 600; }
+#mix .mx-state .mx-dim { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mix .mx-ring { width: 58px; height: 58px; flex: none; }
+#mix .mx-ring circle { fill: none; stroke-width: 6; }
+#mix .mx-ring .t { stroke: var(--mx-track); } #mix .mx-ring .f { stroke-linecap: round; stroke: var(--mx-ok); }
+#mix .mx-ring.warn .f { stroke: var(--mx-warn); } #mix .mx-ring.bad .f { stroke: var(--mx-bad); }
+#mix .mx-ring .n { fill: var(--mx-text); font: 700 17px "JetBrains Mono", ui-monospace, monospace; opacity: 0; transition: opacity .15s; }
+/* The score number shows only while the ring or the word is hovered or focused */
+#mix .mx-score:hover .mx-ring .n, #mix .mx-score:focus-visible .mx-ring .n, #mix .mx-state:hover .mx-ring .n { opacity: 1; }
+#mix .mx-chips { position: relative; display: flex; flex-wrap: wrap; gap: 6px; }
+#mix .mx-chip { position: static; display: inline-flex; align-items: center; gap: 7px; padding: 5px 9px; border: 0; border-radius: 999px; background: rgb(255 255 255 / 0.04);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06); color: var(--mx-text); font: inherit; font-size: 12px; cursor: default; }
+#mix .mx-chip > i { width: 7px; height: 7px; border-radius: 50%; background: var(--mx-ok); }
+#mix .mx-chip > i.warn { background: var(--mx-warn); } #mix .mx-chip > i.bad { background: var(--mx-bad); }
+#mix .mx-chip:hover, #mix .mx-chip:focus { filter: brightness(1.25); outline: none; }
+#mix .mx-tip { display: none; position: absolute; left: 0; top: calc(100% + 8px); z-index: 6; width: 260px; padding: 10px 12px; border-radius: 10px; background: var(--mx-pop);
+  box-shadow: 0 0 0 1px var(--mx-track), 0 12px 30px rgb(0 0 0 / 0.5); flex-direction: column; gap: 7px; text-align: left; white-space: normal; }
+#mix .mx-chip:hover .mx-tip, #mix .mx-chip:focus .mx-tip { display: flex; }
+#mix .mx-tip-h { display: flex; justify-content: space-between; font-size: 12.5px; }
+#mix .mx-tip .mx-dim { font-size: 11.5px; line-height: 1.5; }
+#mix .mx-hint { font-size: 11px; color: var(--mx-dim); }
+#mix .mx-list > * { border-top: 1px solid var(--mx-track); }
+#mix .mx-alert { display: flex; gap: 10px; padding: 8px 0; }
+#mix .mx-alert > i { margin-top: 5px; width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--mx-dim); }
+#mix .mx-alert > i.warn { background: var(--mx-warn); } #mix .mx-alert > i.bad { background: var(--mx-bad); }
+#mix .mx-alert > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+#mix .mx-alert span, #mix .mx-app-t span, #mix .mx-vm-h > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mix .mx-alert .mx-dim { font-size: 11.5px; }
+#mix .mx-more { display: block; padding: 6px 0; font-size: 11.5px; color: var(--mx-ice); }
+#mix .mx-store { display: flex; flex-direction: column; gap: 5px; }
+#mix .mx-store-h { display: flex; justify-content: space-between; gap: 8px; }
+#mix .mx-store-h b { font-weight: 400; flex: none; }
+#mix .mx-store > .mx-dim { font-size: 11.5px; }
+#mix .mx-bk { display: flex; justify-content: space-between; padding: 6px 0; }
+#mix .mx-bk b { font-weight: 400; }
+
+/* main column */
+#mix .mx-main { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+#mix .mx-matrix { display: flex; flex-direction: column; gap: 12px; }
+#mix .mx-matrix-h { display: flex; justify-content: space-between; align-items: center; }
+#mix .mx-tabs { display: flex; gap: 2px; }
+#mix .mx-tabs button { padding: 4px 11px; border: 0; border-radius: 7px; background: none; color: var(--mx-dim); font: inherit; font-size: 12.5px; cursor: pointer; }
+#mix .mx-tabs button.on { background: var(--mx-chip); color: var(--mx-text); box-shadow: inset 0 0 0 1px var(--mx-track); }
+#mix .mx-auto { display: flex; align-items: center; gap: 10px; font-size: 11px; }
+#mix .mx-dots { display: flex; gap: 4px; }
+#mix .mx-dots i { width: 5px; height: 5px; border-radius: 3px; background: var(--mx-track); }
+#mix .mx-dots i.on { width: 14px; background: var(--mx-ice); }
+#mix .mx-mgrid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 16px; }
+#mix .mx-mcol { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+#mix .mx-mcol.down .mx-mname { color: var(--mx-bad); }
+#mix .mx-mname { font-size: 12.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mix .mx-mrow { display: grid; grid-template-columns: 30px minmax(0, 1fr) 32px; gap: 6px; align-items: center; font-size: 11px; }
+#mix .mx-mrow b { font-weight: 400; text-align: right; }
+
+/* rack */
+#mix .mx-rack { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.75fr); gap: 14px; align-items: start; }
+#mix .mx-right { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+#mix .mx-minis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; }
+#mix .mx-host { display: flex; flex-direction: column; gap: 8px; padding: 13px; }
+#mix .mx-host-h { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 12px; }
+#mix .mx-host-h > b { font-size: 15px; font-weight: 600; white-space: nowrap; }
+#mix .mx-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+#mix .mx-mini { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+#mix .mx-mini-t { font-size: 11px; color: var(--mx-dim); }
+#mix .mx-mini-t b { font-weight: 400; color: var(--mx-text); }
+#mix .mx-mini-t b.warn { color: var(--mx-warn); } #mix .mx-mini-t b.bad { color: var(--mx-bad); }
+#mix .mx-line { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mix .mx-vms { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+#mix .mx-vms.two { display: grid; grid-template-columns: 1fr 1fr; }
+#mix .mx-vm { display: flex; flex-direction: column; gap: 7px; padding: 10px; border-radius: 12px; background: rgb(0 0 0 / 0.2); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.05); min-width: 0; }
+#mix .mx-vm.wide { grid-column: 1 / -1; }
+#mix .mx-vm-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 11.5px; min-width: 0; }
+#mix .mx-vm-n { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 500; color: var(--mx-text); flex: none; }
+#mix .mx-vm-n > i { width: 7px; height: 7px; border-radius: 50%; background: var(--mx-ok); }
+#mix .mx-vm-n > i.bad { background: var(--mx-bad); }
+#mix .mx-apps { display: grid; grid-template-columns: 1fr; gap: 6px; }
+#mix .mx-vm.wide .mx-apps { grid-template-columns: 1fr 1fr; }
+#mix .mx-apps.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+#mix .mx-app { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 9px; background: rgb(0 0 0 / 0.25); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.05); min-width: 0; }
+#mix .mx-app:hover { box-shadow: inset 0 0 0 1px rgb(var(--mx-ice-rgb) / 0.4); }
+#mix .mx-abbr { width: 24px; height: 24px; flex: none; border-radius: 6px; background: var(--mx-chip); color: var(--mx-ice); font-size: 10px; font-weight: 500; display: flex; align-items: center; justify-content: center; }
+#mix .mx-ico { width: 22px; height: 22px; flex: none; object-fit: contain; }
+#mix .mx-ico.mdi { background: var(--mx-ice); -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; -webkit-mask-position: center; mask-position: center; -webkit-mask-size: contain; mask-size: contain; }
+#mix .mx-weather.wet { color: var(--mx-ice); box-shadow: inset 0 0 0 1px rgb(var(--mx-ice-rgb) / 0.45); }
+#mix .mx-weather .mx-wet { display: flex; }
+#mix .mx-app-t { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+#mix .mx-app-t span:first-child { font-size: 12.5px; }
+#mix .mx-app-t .mx-dim { font-size: 11px; }
+#mix .mx-app > i { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--mx-ok); }
+#mix .mx-app > i.bad { background: var(--mx-bad); } #mix .mx-app > i.none { background: var(--mx-track); }
+#mix .mx-cluster { display: flex; flex-direction: column; gap: 10px; padding: 13px; }
+#mix .mx-cluster .mx-host-h > span:last-child { font-size: 11.5px; flex: none; }
+
+/* narrower windows */
+@media (max-width: 1400px) {
+  #mix .mx-rack { grid-template-columns: minmax(0, 1fr); }
+  #mix .mx-apps.four { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  #mix .mx-body { grid-template-columns: minmax(0, 1fr); }
+  #mix .mx-rail { position: static; }
+  #mix .mx-mgrid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  #mix .mx-minis { grid-template-columns: minmax(0, 1fr); }
+  #mix .mx-apps.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 1100px) {
+  #mix .mx-mgrid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  #mix .mx-minis { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  #mix { padding: 14px 12px 70px; }
+  #mix .mx-weather .mx-hours, #mix .mx-search { display: none; }
+  #mix .mx-mgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #mix .mx-vms.two, #mix .mx-vm.wide .mx-apps, #mix .mx-apps.four { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---- Readability (2026-12-15) ---------------------------------------------------------------
+   Easier on the eyes: a proportional text font in place of the monospace one, every size a step
+   larger, brighter secondary text, and names and numbers in a heavier weight. Numbers keep equal
+   widths (tabular-nums), so columns still line up. Atkinson Hyperlegible is used when the machine
+   has it installed (a free font made for low vision); otherwise the system's own text font.
+   Everything is in this block: delete it to get the monospace look back. */
+:root { --mx-dim: #b6bdc9; }
+#mix { font: 400 14.5px/1.4 "Atkinson Hyperlegible Next", "Atkinson Hyperlegible", Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+#mix h2 { font-family: inherit; font-size: 12.5px; font-weight: 700; letter-spacing: 0.1em; }
+#mix b { font-weight: 600; }
+/* names: what you look for first */
+#mix .mx-title, #mix .mx-state-t { font-size: 21px; font-weight: 700; }
+#mix .mx-host-h > b { font-size: 16.5px; font-weight: 700; }
+#mix .mx-vm-n { font-size: 14.5px; font-weight: 600; }
+#mix .mx-mname { font-size: 14px; font-weight: 600; }
+#mix .mx-app-t span:first-child { font-size: 14px; font-weight: 600; }
+#mix .mx-tabs button { font-size: 14px; font-weight: 600; }
+#mix .mx-tip-h { font-size: 14px; font-weight: 600; }
+/* numbers */
+#mix .mx-weather b { font-size: 17.5px; font-weight: 700; }
+#mix .mx-store-h b, #mix .mx-bk b, #mix .mx-mrow b, #mix .mx-mini-t b { font-weight: 600; }
+#mix .mx-badge { font-size: 12px; font-weight: 700; }
+/* secondary text: one step larger everywhere */
+#mix .mx-date, #mix .mx-state .mx-dim, #mix .mx-host-h, #mix .mx-chip { font-size: 13.5px; }
+#mix .mx-tip .mx-dim, #mix .mx-alert .mx-dim, #mix .mx-more, #mix .mx-store > .mx-dim, #mix .mx-line, #mix .mx-vm-h,
+#mix .mx-cluster .mx-host-h > span:last-child { font-size: 13px; }
+#mix .mx-hint, #mix .mx-auto, #mix .mx-mrow, #mix .mx-mini-t, #mix .mx-app-t .mx-dim { font-size: 12.5px; }
+#mix .mx-abbr { font-size: 11px; font-weight: 700; }
+
+/* ---- v3 "compact rack" (2026-12-16): the rack as rows, apps as chips, one screen ------------ */
+#mix .mx-pause { width: 26px; height: 26px; padding: 0; border: 0; border-radius: 7px; background: var(--mx-chip); color: var(--mx-dim); display: grid; place-items: center; cursor: pointer; }
+#mix .mx-pause:hover, #mix .mx-pause:focus-visible { color: var(--mx-text); }
+#mix .mx-rackp, #mix .mx-cluster { display: flex; flex-direction: column; gap: 8px; }
+#mix .mx-rows { display: flex; flex-direction: column; }
+#mix .mx-row { display: grid; grid-template-columns: 150px 90px 118px minmax(0, 1fr); gap: 14px; align-items: center; padding: 6px 0; border-top: 1px solid rgb(255 255 255 / 0.05); }
+#mix .mx-row.down .mx-row-n b { color: var(--mx-bad); }
+#mix .mx-row-n { display: flex; flex-direction: column; min-width: 0; }
+#mix .mx-row-n .mx-dim { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mix .mx-row-bars { display: flex; flex-direction: column; gap: 4px; }
+#mix .mx-net { display: flex; flex-direction: column; font-size: 11px; color: var(--mx-dim); line-height: 1.45; white-space: nowrap; }
+/* Download in the theme's accent, upload in its third glow colour (ice: blue and purple), here and in the internet pill. */
+#mix .mx-net i { font-style: normal; } #mix .mx-net .rx { color: var(--mx-ice); } #mix .mx-net .tx { color: rgb(var(--mx-g3)); }
+#mix .mx-chipset { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+#mix .mx-achip, #mix .mx-tchip { display: inline-flex; align-items: center; gap: 7px; padding: 3px 9px 3px 3px; border-radius: 9px; background: rgb(0 0 0 / 0.25); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.05); min-width: 0; }
+#mix .mx-tchip { display: flex; padding-right: 8px; }
+#mix .mx-tchip > span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mix .mx-achip:hover, #mix .mx-tchip:hover { box-shadow: inset 0 0 0 1px rgb(var(--mx-ice-rgb) / 0.4); }
+#mix .mx-achip > i, #mix .mx-tchip > i { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--mx-ok); }
+#mix .mx-achip > i.bad, #mix .mx-tchip > i.bad { background: var(--mx-bad); } #mix .mx-achip > i.none, #mix .mx-tchip > i.none { background: var(--mx-track); }
+#mix .mx-apps.seven { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+#mix .mx-links { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 9px 14px; }
+#mix .mx-links .mx-ico, #mix .mx-links .mx-abbr { margin-right: 4px; }
+#mix .mx-links a.l { padding: 4px 10px; border-radius: 8px; background: rgb(255 255 255 / 0.04); font-size: 12px; white-space: nowrap; }
+#mix .mx-links a.l:hover { color: var(--mx-ice); }
+@media (max-width: 1400px) { #mix .mx-apps.seven { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@media (max-width: 900px) {
+  #mix .mx-row { grid-template-columns: minmax(0, 1fr) 90px; }
+  #mix .mx-net { display: none; }
+  #mix .mx-chipset { grid-column: 1 / -1; }
+  #mix .mx-apps.seven { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ---- Bookmarks panel in the v3 look (2026-12-16): the page's charcoal and glow, glass cards,
+   instead of the navy of the earlier designs. Overrides the "Bookmarks panel" rules above. ---- */
+#bookmarks {
+  background: radial-gradient(600px 400px at 100% -10%, rgb(var(--mx-g1) / calc(0.14 * var(--mx-glow))), transparent 65%),
+    radial-gradient(500px 500px at 0% 110%, rgb(var(--mx-g3) / calc(0.08 * var(--mx-glow))), transparent 60%), var(--mx-bg) !important;
+  border-left: 1px solid rgb(255 255 255 / 0.07);
+  box-shadow: -24px 0 60px rgb(0 0 0 / 0.6);
+}
+#bookmarks .bookmark-group-name { color: var(--mx-dim) !important; }
+#bookmarks li > a,
+#bookmarks li > div {
+  background: var(--mx-glass) !important;
+  border: 0;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
+}
+#bookmarks li > a:hover { box-shadow: inset 0 0 0 1px rgb(var(--mx-ice-rgb) / 0.45); }
+#bm-toggle {
+  color: var(--mx-text);
+  background: rgb(255 255 255 / 0.06);
+  border: 0;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08), 0 10px 30px rgb(0 0 0 / 0.45);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+#bm-toggle:hover { background: rgb(255 255 255 / 0.09); }
+body.bm-open #bm-toggle { color: #fff; box-shadow: inset 0 0 0 1px rgb(var(--mx-ice-rgb) / 0.5), 0 10px 30px rgb(0 0 0 / 0.45); }
+
+/* ---- v3 polish (2026-12-16) ---- */
+/* Bookmarks: the button sits in the header next to the bell; the floating one only shows while THE
+   MIX has not drawn (custom.js's fallback). */
+body.mix-on #bm-toggle { display: none !important; }
+#mix .mx-bm { border: 0; color: inherit; font: inherit; cursor: pointer; }
+body.bm-open #mix .mx-bm { box-shadow: inset 0 0 0 1px rgb(var(--mx-ice-rgb) / 0.5), var(--mx-edge); color: #fff; }
+/* Bars and their labels: CPU ice blue, memory lavender, disk grey. Amber and red (past 80 / 90 %)
+   still win: the .warn/.bad rules come first in specificity order below. */
+#mix .mx-bar.mem > i { background: var(--mx-mem); }
+#mix .mx-bar.dsk > i { background: var(--mx-dsk); }
+#mix .mx-bar.mem > i.warn, #mix .mx-bar.dsk > i.warn { background: var(--mx-warn); }
+#mix .mx-bar.mem > i.bad, #mix .mx-bar.dsk > i.bad { background: var(--mx-bad); }
+#mix .mx-k.cpu { color: var(--mx-ice); } #mix .mx-k.mem { color: var(--mx-mem); } #mix .mx-k.dsk { color: var(--mx-dsk); }
+#mix .mx-legend { display: inline-flex; gap: 12px; font-size: 12px; }
+#mix .mx-legend > span { display: inline-flex; align-items: center; gap: 5px; }
+#mix .mx-legend i { display: block; width: 14px; height: 3px; border-radius: 3px; background: currentColor; }
+/* The summary line under Healthy / Degraded: hover or focus it for what is down. */
+#mix .mx-sum { position: relative; display: block; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; text-align: left; color: inherit; cursor: default; }
+#mix .mx-sum > .mx-dim { display: block; text-decoration: underline dotted rgb(255 255 255 / 0.25); text-underline-offset: 3px; }
+#mix .mx-sum:hover .mx-tip, #mix .mx-sum:focus .mx-tip { display: flex; }
+#mix .mx-sum .mx-tip .mx-dim { white-space: normal; overflow: visible; }
+#mix .mx-tip-l { display: flex; flex-direction: column; gap: 2px; }
+#mix .mx-tip-l b { font-size: 12.5px; font-weight: 600; }
+/* An alert's summary from Alertmanager, under its name. */
+#mix .mx-alert .mx-sumline { font-size: 12px; color: rgb(230 233 238 / 0.8); white-space: normal; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+/* App chips: only the name stretches. (The icon of an mdi- tile is a span too, and the old
+   ".mx-tchip > span" rule stretched it, which pushed Grimmory's and Nodes' names to the middle.) */
+#mix .mx-tchip > span.mx-ico, #mix .mx-tchip > span.mx-abbr { flex: none; }
+#mix .mx-tchip > span.mx-nm, #mix .mx-achip > span.mx-nm { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mix .mx-achip > span.mx-nm { flex: 0 1 auto; }
+#mix .mx-state .mx-sum > .mx-dim { white-space: normal; }
+/* Zoomed in (narrower windows): the host matrix goes to four columns before its bars get too short
+   to read, VM rows keep their network numbers next to the bars down to phone width, and a VM with no
+   apps leaves no empty line under it. */
+@media (max-width: 1400px) { #mix .mx-mgrid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+#mix .mx-chipset:empty { display: none; }
+@media (max-width: 900px) and (min-width: 641px) {
+  #mix .mx-row { grid-template-columns: minmax(0, 1fr) 120px 100px; }
+  #mix .mx-net { display: flex; }
+}
+/* The ring and the word link to the scoring docs page; hovering either shows the short version. */
+#mix .mx-state { position: relative; }
+#mix a.mx-score { cursor: help; }
+#mix a.mx-score.mx-state-t:hover { text-decoration: underline dotted rgb(255 255 255 / 0.35); text-underline-offset: 4px; }
+#mix .mx-state:has(a.mx-score:hover) > .mx-score-tip, #mix .mx-state:has(a.mx-score:focus-visible) > .mx-score-tip { display: flex; }
+#mix .mx-score-tip { width: 300px; }
+#mix .mx-score-tip .mx-dim { white-space: normal; overflow: visible; }
+#mix .mx-tip-more { font-size: 12px; color: var(--mx-ice); }
+
+/* ---- Themes (2026-12-16): picked with the palette button in the header, kept in this browser
+   (custom.js, THEMES). Each one only changes the variables in :root; amber and red (warnings) and
+   green (fine) stay the same in every theme so they always mean the same thing. To add one: a
+   block here and a line in THEMES. ---- */
+/* Amethyst, toned down 2026-12-17 (it was too purple): a lavender-grey on near-black, no pink */
+html[data-mx-theme="amethyst"] {
+  --mx-bg: #0b0b10; --mx-text: #eceaf3; --mx-dim: #9c99ab; --mx-track: #2a2934; --mx-chip: #18171f; --mx-pop: #15141b;
+  --mx-ice: #b9b4ec; --mx-ice-rgb: 185 180 236; --mx-g1: 139 132 214; --mx-g2: 185 180 236; --mx-g3: 147 165 240;
+  --mx-mem: #e5e7eb; --mx-dsk: #8c8a9c;
+}
+html[data-mx-theme="graphite"] {
+  --mx-bg: #111113; --mx-text: #ededef; --mx-dim: #9a9aa2; --mx-track: #2e2e33; --mx-chip: #1c1c20; --mx-pop: #19191c;
+  --mx-ice: #e4e4e7; --mx-ice-rgb: 228 228 231; --mx-g1: 161 161 170; --mx-g2: 212 212 216; --mx-g3: 113 113 122; --mx-glow: 0.6;
+  --mx-mem: #7dd3fc; --mx-dsk: #71717a;
+}
+html[data-mx-theme="oled"] {
+  --mx-bg: #000; --mx-text: #e6e9ee; --mx-dim: #8b93a0; --mx-track: #23272e; --mx-chip: #111318; --mx-pop: #0b0c0f;
+  --mx-glass: rgb(255 255 255 / 0.03); --mx-glow: 0;
+}
+/* Frost, Cobalt, Smoke (2026-12-17) */
+html[data-mx-theme="frost"] {
+  --mx-bg: #0e1116; --mx-text: #edf2fa; --mx-dim: #9ba6b7; --mx-track: #2a313d; --mx-chip: #181d26; --mx-pop: #151a22;
+  --mx-ice: #dbeafe; --mx-ice-rgb: 219 234 254; --mx-g1: 147 197 253; --mx-g2: 191 219 254; --mx-g3: 165 180 252; --mx-glow: 0.7;
+  --mx-mem: #a5b4fc; --mx-dsk: #9ba6b7;
+}
+html[data-mx-theme="cobalt"] {
+  --mx-bg: #0c0e12; --mx-text: #e8ecf3; --mx-dim: #96a0b0; --mx-track: #262c37; --mx-chip: #161a21; --mx-pop: #13161c;
+  --mx-ice: #60a5fa; --mx-ice-rgb: 96 165 250; --mx-g1: 59 130 246; --mx-g2: 96 165 250; --mx-g3: 147 197 253;
+  --mx-mem: #a5b4fc; --mx-dsk: #96a0b0;
+}
+/* The palette button and its menu. */
+#mix .mx-themes { position: relative; display: flex; }
+#mix .mx-theme-btn { border: 0; color: inherit; font: inherit; cursor: pointer; }
+#mix .mx-theme-menu { position: absolute; right: 0; top: calc(100% + 8px); z-index: 20; display: flex; flex-direction: column; gap: 2px; min-width: 190px; padding: 6px;
+  border-radius: 12px; background: var(--mx-pop); box-shadow: 0 0 0 1px var(--mx-track), 0 14px 34px rgb(0 0 0 / 0.55); }
+#mix .mx-theme-menu button { display: flex; align-items: center; gap: 10px; padding: 7px 9px; border: 0; border-radius: 8px; background: none; color: var(--mx-text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+#mix .mx-theme-menu button:hover { background: rgb(255 255 255 / 0.06); }
+#mix .mx-theme-menu button.on { box-shadow: inset 0 0 0 1px rgb(var(--mx-ice-rgb) / 0.5); }
+#mix .mx-swatch { display: flex; width: 34px; height: 14px; flex: none; border-radius: 4px; overflow: hidden; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1); }
+#mix .mx-swatch > i { flex: 1; }
+#mix .mx-theme-menu small { margin-left: auto; color: var(--mx-dim); font-size: 11px; }
+/* Calendar: the next event in the header, today's events under storage. */
+#mix .mx-next .mx-cal-ic { display: flex; color: var(--mx-ice); }
+#mix .mx-next.on { box-shadow: inset 0 0 0 1px rgb(var(--mx-ice-rgb) / 0.45), var(--mx-edge); }
+#mix .mx-next .mx-dim { max-width: 300px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mix .mx-cal { display: flex; gap: 10px; padding: 8px 0; }
+#mix .mx-cal > b { flex: none; width: 64px; font-size: 12.5px; font-weight: 600; }
+#mix .mx-cal.on > b { color: var(--mx-ice); }
+#mix .mx-cal > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+#mix .mx-cal span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mix .mx-cal .mx-dim { font-size: 12px; }
+#mix .mx-cal-none, #mix .mx-cal-next { font-size: 12px; }
+/* A planned app: no link, no status dot, dimmed. */
+#mix .mx-tchip.planned, #mix .mx-achip.planned { opacity: 0.55; cursor: default; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.05); background: none; border: 1px dashed rgb(255 255 255 / 0.12); }
+#mix .planned > small { flex: none; font-size: 10.5px; color: var(--mx-dim); }
+/* The cluster's apps, one row per kind (custom.js TALOS_KINDS). */
+#mix .mx-kinds { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+#mix .mx-kind { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; align-items: center; }
+#mix .mx-kind-n { font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--mx-dim); }
+#mix .mx-kind-apps { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+@media (max-width: 1400px) { #mix .mx-kind-apps { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 900px) { #mix .mx-kind { grid-template-columns: minmax(0, 1fr); gap: 4px; } #mix .mx-kind-apps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+#mix .mx-kind { align-items: start; }
+#mix .mx-kind-n { padding-top: 8px; }
+/* Argo CD apps that aren't Synced + Healthy, under the cluster's header (custom.js argoCallout) */
+#mix .mx-callout { margin: 8px 0 2px; padding: 6px 10px; border-left: 3px solid var(--mx-warn); background: var(--mx-chip); border-radius: 6px; display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+#mix .mx-callout.bad { border-left-color: var(--mx-bad); }
+#mix .mx-callout-h { color: var(--mx-dim); font-size: 11px; letter-spacing: 0.04em; }
+#mix .mx-callout-r { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; color: var(--mx-text); text-decoration: none; }
+#mix .mx-callout-r:hover b { text-decoration: underline; }
+/* The rack's VM rows: the name */
+#mix .mx-row-nm { display: flex; align-items: center; gap: 6px; min-width: 0; }
+/* The weather next to the date: the left group wraps instead of overflowing when narrow */
+#mix .mx-brand { flex-wrap: wrap; }
+/* The internet throughput pill, top right (custom.js header, D.wan) */
+#mix .mx-wan { gap: 12px; text-decoration: none; color: inherit; font-variant-numeric: tabular-nums; }
+#mix .mx-wan b { font-size: 13px; font-weight: 600; }
+#mix .mx-wan i { font-style: normal; }
+#mix .mx-wan .rx, #mix .mx-wan span:first-child b { color: var(--mx-ice); }
+#mix .mx-wan .tx, #mix .mx-wan span:last-child b { color: rgb(var(--mx-g3)); }
+#mix .mx-wan span.warn .tx, #mix .mx-wan span.warn b { color: var(--mx-warn); }
+/* Collapsed header (under 1100px): the title, the date and time and the weather stacked on the left;
+   the internet pill, bell, bookmarks and theme stay together in the top right corner. The next
+   calendar event moves under the weather (custom.js clones it; only one of the two shows). */
+#mix .mx-next-col { display: none; }
+@media (max-width: 1100px) {
+  #mix .mx-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+  #mix .mx-brand { flex-direction: column; align-items: flex-start; flex-wrap: nowrap; gap: 3px; min-width: 0; }
+  #mix .mx-brand .mx-weather { padding: 0; background: none; box-shadow: none; gap: 8px; margin-top: 4px; }
+  #mix .mx-brand .mx-weather b { font-size: 15px; }
+  #mix .mx-brand .mx-next-col { display: flex; padding: 0; margin-top: 2px; max-width: 100%; }
+  #mix .mx-tools { flex-wrap: nowrap; align-items: center; gap: 8px; }
+  #mix .mx-tools > .mx-next { display: none; }
+  #mix .mx-tools .mx-bell { padding: 7px 10px; }
+  #mix .mx-wan { padding: 6px 10px; gap: 8px; }
+  #mix .mx-wan b { font-size: 12px; }
+}
+@media (max-width: 640px) {
+  /* Phone: the title shares the top row with the corner; the date, weather and next event use the
+     full width under it. The pill shows the two numbers stacked so the corner stays narrow. */
+  #mix .mx-brand { display: contents; }
+  #mix .mx-title { grid-column: 1; grid-row: 1; align-self: center; }
+  #mix .mx-tools { grid-column: 2; grid-row: 1; gap: 6px; }
+  #mix .mx-date, #mix .mx-brand .mx-weather, #mix .mx-brand .mx-next-col { grid-column: 1 / -1; }
+  #mix .mx-head { row-gap: 4px; }
+  #mix .mx-wan { flex-direction: column; align-items: flex-end; gap: 0; line-height: 1.25; }
+}

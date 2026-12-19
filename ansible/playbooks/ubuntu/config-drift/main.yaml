@@ -35,6 +35,7 @@
     drift_user: hughboi
     drift_repo: /home/hughboi/homelab
     drift_metrics: /var/lib/prometheus/node-exporter/config_drift.prom
+    ansible_drift_metrics: /var/lib/prometheus/node-exporter/ansible_drift.prom
 
   tasks:
     - name: The repo checkout and the age key are there
@@ -64,14 +65,17 @@
         name: [jq, curl, git]
         state: present
 
-    - name: Metrics file, writable by the user the check runs as
+    - name: Metrics files, writable by the user the checks run as (the folder is root's)
       ansible.builtin.copy:
-        dest: "{{ drift_metrics }}"
+        dest: "{{ item }}"
         content: ""
         force: false
         owner: "{{ drift_user }}"
         group: "{{ drift_user }}"
         mode: "0644"
+      loop:
+        - "{{ drift_metrics }}"
+        - "{{ ansible_drift_metrics }}"
 
     - name: Units
       ansible.builtin.copy:
@@ -108,15 +112,44 @@
             Persistent=true
             [Install]
             WantedBy=timers.target
+        # The hosts themselves (#481): the Semaphore template ansible-drift runs the check-mode-safe
+        # config playbooks with --check --diff, nightly, away from the backups (04:30) and the dumps.
+        - name: ansible-drift.service
+          content: |
+            # Managed by ansible/playbooks/ubuntu/config-drift
+            [Unit]
+            Description=Hosts vs their playbooks (Ansible --check through Semaphore) -> Prometheus metrics
+            Wants=network-online.target
+            After=network-online.target
+            [Service]
+            Type=oneshot
+            User={{ drift_user }}
+            WorkingDirectory={{ drift_repo }}
+            ExecStartPre=-/usr/bin/git -C {{ drift_repo }} pull --ff-only --quiet
+            ExecStart={{ drift_repo }}/scripts/ansible-drift.sh --metrics {{ ansible_drift_metrics }}
+            TimeoutStartSec=1h
+            SuccessExitStatus=1 2
+        - name: ansible-drift.timer
+          content: |
+            # Managed by ansible/playbooks/ubuntu/config-drift
+            [Unit]
+            Description=Nightly drift check of the hosts against their playbooks
+            [Timer]
+            OnCalendar=*-*-* 02:30:00 America/Denver
+            RandomizedDelaySec=600
+            Persistent=true
+            [Install]
+            WantedBy=timers.target
       loop_control:
         label: "{{ item.name }}"
 
-    - name: Enable the timer
+    - name: Enable the timers
       ansible.builtin.systemd:
-        name: config-drift.timer
+        name: "{{ item }}"
         enabled: true
         state: started
         daemon_reload: true
+      loop: [config-drift.timer, ansible-drift.timer]
       when: not ansible_check_mode
 
 - name: The read-only key on the Proxmox hosts and PBS

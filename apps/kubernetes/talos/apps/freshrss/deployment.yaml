@@ -1,3 +1,6 @@
+# FreshRSS from its own image (freshrss/freshrss, Debian with Apache), not linuxserver's: since the
+# move from Docker (2026-12-14). The volume holds FreshRSS's data folder only (settings, users, the
+# SQLite databases); the application itself comes from the image.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -15,31 +18,39 @@ spec:
       labels:
         app: freshrss
     spec:
+      initContainers:
+        # The data came from linuxserver's image, which wrote it as user 1000. Apache in this image
+        # runs as www-data (33). Does nothing once the files are owned correctly.
+        - name: own-data
+          image: busybox:1.36
+          command: ["sh", "-c", "chown -R 33:33 /data"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
       containers:
         - name: freshrss
-          image: lscr.io/linuxserver/freshrss:1.28.0
+          image: freshrss/freshrss:1.29.0
           ports:
             - containerPort: 80
               name: http
           env:
-            - name: PUID
-              value: "1000"
-            - name: PGID
-              value: "1000"
             - name: TZ
               value: America/Denver
+            # Feeds are refreshed by cron inside the container, at these minutes of every hour.
+            - name: CRON_MIN
+              value: "7,37"
           volumeMounts:
-            - name: config
-              mountPath: /config
+            - name: data
+              mountPath: /var/www/FreshRSS/data
           readinessProbe:
             httpGet:
-              path: /
+              path: /i/
               port: 80
             initialDelaySeconds: 15
             periodSeconds: 15
           livenessProbe:
             httpGet:
-              path: /
+              path: /i/
               port: 80
             initialDelaySeconds: 30
             periodSeconds: 30
@@ -51,6 +62,6 @@ spec:
               cpu: 500m
               memory: 512Mi
       volumes:
-        - name: config
+        - name: data
           persistentVolumeClaim:
             claimName: freshrss-config

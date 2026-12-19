@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/manual]
+---
+
 # Ansible by hand
 
 Last checked against the automation: 2026-12-08. Today none of this is needed: Semaphore on Athena has Ansible and its key, the Mac runs playbooks with its own key, and new VMs get their keys from OpenTofu ([README.md](README.md)). These are the steps for a machine without that pipeline.

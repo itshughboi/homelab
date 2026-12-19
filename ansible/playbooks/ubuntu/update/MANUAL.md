@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/manual]
+---
+
 # Ubuntu release upgrade, by hand
 
 Moving a VM to the next Ubuntu Server LTS. The playbook next to this file only does package updates within a release.

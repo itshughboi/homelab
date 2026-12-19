@@ -6,9 +6,11 @@ log:
 
 runner:
   file: .runner
-  # Two jobs at once: the VM has 4 cores and 6 GB, and a CI run is ~15 small jobs (it had 1 on Athena,
-  # which also ran Gitea, Semaphore and BIND).
-  capacity: 2
+  # Four jobs at once (2 until 2026-12-17): the VM has 4 cores and 6 GB, and most of a CI run's ~15
+  # jobs are small and wait on the network. With 2, a second run (another PR, a merge, a deploy)
+  # queued behind the first one's jobs and runs looked one at a time. Watch the runner's memory in
+  # Grafana (Nodes, instance runner): if it nears its limit, go back to 3.
+  capacity: 4
   envs: {}
   env_file: .env
   timeout: 3h
@@ -42,14 +44,20 @@ container:
   privileged: false
   # DNS for job containers: BIND only, like every server (docs/1-networking/DNS-Design.md). Their
   # queries leave the VM as 10.10.10.11 (NAT), which BIND allows (acl home-vlans).
-  options: "--dns 10.10.10.8"
+  # --dns-search . : no search domain. With the VM's "hughboi.cc", a failed lookup of github.com was
+  # retried as github.com.hughboi.cc, which the *.hughboi.cc record sends to the edge Traefik: CI
+  # then failed with a certificate error for github.com (2026-12-16) instead of a plain DNS error.
+  options: "--dns 10.10.10.8 --dns-search ."
   workdir_parent:
   valid_volumes: []
   # "-": act_runner still uses the socket to start job containers, but does NOT mount it into
   # them. No workflow needs Docker inside a job (compose-check only runs `docker compose config`),
   # and a mounted socket would give any job root on the VM (security backlog #3).
   docker_host: "-"
-  force_pull: false  # Use cached images for faster job startup
+  # true: a job checks the registry for a newer image first (a manifest check, about a second; layers
+  # only when they changed). Needed for the CI image the Ansible Lint job uses (:latest, rebuilt by
+  # the Semaphore template ci-image), which would otherwise stay at whatever was pulled first.
+  force_pull: true
   force_rebuild: false
   require_docker: false
   docker_timeout: 0s

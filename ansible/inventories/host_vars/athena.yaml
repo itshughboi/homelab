@@ -1,0 +1,32 @@
+---
+# Athena (opentofu/vms, VM 108): BIND, Gitea, Semaphore, the docs site.
+
+# Who may reach the ports Athena's containers publish: everything else is dropped
+# (playbooks/docker/published-ports-firewall; Audit-2026-12 S-40, T4). Athena's own jobs (merge-watch,
+# Semaphore's playbooks, the image builds) reach Gitea and Semaphore from the host or its containers,
+# which the chain never sees. BIND (53) runs with the host's network, so it isn't a published port.
+# Sources: 10.10.10.14 = the edge VM's Traefik (gitea, semaphore and docs.hughboi.cc), 10.10.10.11 =
+# the CI runner, 10.10.10.12 = the monitor VM's Prometheus, the Talos nodes = Argo CD and Homepage
+# (pod traffic leaves as its node's address), 10.10.80.10 = the Tailscale gateway (your Mac, SNAT).
+# Starts in watch mode: the log shows what would be dropped (journalctl -k | grep published-ports)
+# before it is switched to enforce.
+published_ports_mode: watch
+published_ports_allow:
+  - what: "Gitea web and API: Traefik, the runner, Argo CD and Homepage on the Talos nodes, you"
+    port: 3000
+    from: [10.10.10.14, 10.10.10.11, 10.10.30.51, 10.10.30.52, 10.10.30.53, 10.10.30.61, 10.10.30.62, 10.10.30.63, 10.10.80.10]
+  - what: "Gitea SSH (git over ssh): you"
+    port: 222
+    from: [10.10.80.10]
+  - what: "Semaphore: Traefik (semaphore.hughboi.cc) and the CI runner (deploy/apply on merge); your scripts go through Traefik over HTTPS"
+    port: 3001
+    from: [10.10.10.14, 10.10.10.11]
+  - what: "Docs site: Traefik (docs.hughboi.cc)"
+    port: 3003
+    from: [10.10.10.14]
+  - what: "Alloy's own metrics: the monitor VM's Prometheus"
+    port: 12345
+    from: [10.10.10.12]
+  - what: "cAdvisor: the monitor VM's Prometheus"
+    port: 18080
+    from: [10.10.10.12]

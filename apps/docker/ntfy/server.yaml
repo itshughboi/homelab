@@ -69,13 +69,26 @@ cache-duration: "48h"
 
 
 # User accounts (2026-10-25), so the web app can sign in and sync your subscribed topics to every
-# browser (Account → the topic list follows you). Publishing stays anonymous: every sender on the
-# LAN (Alertmanager, Proxmox, PBS, CI, Ansible, backup-report) keeps working without a login.
-# Create your login once (prompts for a password; save it in Vaultwarden):
+# browser (Account → the topic list follows you). Create your login once (prompts for a password;
+# save it in Vaultwarden):
 #   docker exec -it ntfy ntfy user add --role=admin hughboi
+# Anonymous: publish only (audit S-23, step 1, 2026-12-16). Every sender (Alertmanager, Proxmox,
+# PBS, CI, Ansible, backup-report) keeps working without a login, but reading a topic needs one:
+# the phone and the web app sign in as hughboi.
+# Step 2 (2026-12-17): every sender gets its own user and token (apps/docker/ntfy/senders.tsv,
+# scripts/ntfy-senders.sh). They come from .env.sops as NTFY_AUTH_USERS / _ACCESS / _TOKENS, which
+# ntfy provisions at start (they win over anything in this file). Once no sender publishes
+# anonymously any more (the publish log below, README "Who still publishes anonymously"), this
+# becomes deny-all.
 auth-file: "/var/lib/ntfy/user.db"
-auth-default-access: "read-write"
+auth-default-access: "write-only"
 enable-login: true
+
+# Every publish logged (JSON, to Loki through the monitor VM's Alloy): who sent it (user_name, or
+# none for anonymous) and from where. This is how step 2 finds the senders still without a token.
+log-format: json
+log-level-overrides:
+  - "tag=publish -> debug"
 enable-signup: false
 
 # Attachments: messages over 4 KB become a text attachment instead of being rejected with HTTP

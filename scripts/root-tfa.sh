@@ -18,10 +18,16 @@ PBS_HOSTS=${PBS_HOSTS:-"root@10.10.10.6"}
 command -v jq >/dev/null || { echo "needs jq"; exit 2; }
 worst=0
 check() { # host command
-  local out
-  if ! out=$(ssh -o BatchMode=yes -o ConnectTimeout=8 -i "$KEY" "$1" "$2" </dev/null 2>&1); then
-    echo "$1: could not read: $(head -c 200 <<<"$out")"; worst=2; return
+  # Only stdout is the answer: Proxmox writes warnings about its own config to stderr (an access
+  # entry for a token that was deleted, say), and those are not a reason for this check to fail.
+  local out err
+  err=$(mktemp)
+  if ! out=$(ssh -o BatchMode=yes -o ConnectTimeout=8 -i "$KEY" "$1" "$2" </dev/null 2>"$err"); then
+    echo "$1: could not read: $(cat "$err" - <<<"$out" | head -c 200)"; rm -f "$err"; worst=2; return
   fi
+  [[ -s $err ]] && echo "$1: note: $(head -c 200 "$err" | tr '\n' ' ')"
+  rm -f "$err"
+  out=$(sed -n '/^[[:space:]]*\[/,$p' <<<"$out")   # and from where the list starts, should a warning come on stdout
   local factors recovery
   factors=$(jq -r '[.[] | select(.type == "totp" or .type == "webauthn" or .type == "yubico" or .type == "u2f")] | length' <<<"$out" 2>/dev/null) \
     || { echo "$1: unexpected answer: $(head -c 200 <<<"$out")"; worst=2; return; }

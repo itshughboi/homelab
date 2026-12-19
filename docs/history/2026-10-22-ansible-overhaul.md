@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/history]
+---
+
 # 2026-10-22: Ansible overhaul (what changed and why)
 
 Moved from `ansible/README.md`. The rules that came out of it are in that README under Gotchas.

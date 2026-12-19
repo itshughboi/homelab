@@ -1,0 +1,33 @@
+# Reloader chart values (argocd/apps/reloader.yaml). Restarts a workload when a Secret or ConfigMap
+# it uses changes, so a secret changed in git (SOPS, applied by Argo CD) reaches the pods without a
+# manual rollout. Opt-in: only workloads annotated reloader.stakater.com/auto: "true", which the
+# component components/reload-on-change adds to an app (docs/9-talos/08-Secrets-SOPS.md).
+reloader:
+  autoReloadAll: false
+  # Annotations, not env vars: the restart is a changed annotation on the pod template. An added env
+  # entry would be a difference from git that Argo CD's self-heal undoes, restarting the pods again.
+  reloadStrategy: annotations
+  watchGlobally: true
+  # Only Deployments, StatefulSets and DaemonSets. Jobs and CronJobs pick up the new value at their
+  # next run anyway.
+  ignoreJobs: true
+  ignoreCronJobs: true
+  readOnlyRootFileSystem: true
+  deployment:
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 65534
+      runAsGroup: 65534
+      seccompProfile: {type: RuntimeDefault}
+    containerSecurityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities: {drop: [ALL]}
+    resources:
+      requests: {cpu: 10m, memory: 64Mi}
+      limits: {memory: 256Mi}
+  # Metrics (port 9090 on the pod; the chart has no Service by default, so a PodMonitor rather than
+  # a ServiceMonitor). kube-prometheus-stack picks up every one; ReloaderDown in
+  # monitoring/homelab-rules.yaml.
+  podMonitor:
+    enabled: true

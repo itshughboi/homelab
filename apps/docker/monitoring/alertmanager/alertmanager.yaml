@@ -9,7 +9,8 @@
 # healthchecks.io alerts you. Talos's own Watchdog is dropped: "cluster gone" is detected here by
 # TalosMetricsMissing and the uptime checks instead.
 # Secrets (Discord webhook, healthchecks ping URL) are files in secrets/, SOPS-encrypted in git
-# (*.sops) and decrypted on deploy. ntfy needs no secret (anonymous publish on the LAN).
+# (*.sops) and decrypted on deploy. ntfy: the token of sender "alertmanager" (apps/docker/ntfy/senders.tsv,
+# scripts/ntfy-senders.sh), sent as a bearer token from the file ntfy-token.
 # The ntfy title and text are ntfy templates in the URL (tpl=yes), percent-encoded. Decoded:
 #   title    {{if eq .status "resolved"}}✅ resolved:{{else}}<icon>{{end}} {{.commonLabels.alertname}}
 #            <icon>: ⚠️ for info, 🚨 for warning and critical, 🚨 💾 for backups. The icon is in the
@@ -38,7 +39,7 @@ route:
     - cluster!="talos"
     group_wait: 0s
     group_interval: 1m
-    repeat_interval: 50s
+    repeat_interval: 1m   # a ping a minute; Alertmanager checks once per group_interval anyway
   - receiver: 'null'
     matchers:
     - alertname="Watchdog"
@@ -60,16 +61,6 @@ route:
       matchers: ['backup=~"pocket-id|pocket-id-check"']
     - receiver: backup-restic
       matchers: ['backup=~"restic.*"']
-    - receiver: backup-paperless
-      matchers: ['backup="paperless"']
-    - receiver: backup-grimmory
-      matchers: ['backup="grimmory"']
-    - receiver: backup-ezbookkeeping
-      matchers: ['backup="ezbookkeeping"']
-    - receiver: backup-mealie
-      matchers: ['backup="mealie"']
-    - receiver: backup-hoarder
-      matchers: ['backup="hoarder"']
     - receiver: backup-gitea
       matchers: ['backup="gitea"']
     - receiver: backup-semaphore
@@ -111,11 +102,17 @@ receivers:
 - name: 'null'
 - name: ntfy
   webhook_configs:
-  - url: https://ntfy.hughboi.cc/talos-alerts?tpl=yes&title=%7B%7Bif%20eq%20.status%20%22resolved%22%7D%7D%E2%9C%85%20resolved%3A%7B%7Belse%7D%7D%E2%9A%A0%EF%B8%8F%7B%7Bend%7D%7D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7Bif%20and%20%28eq%20%24.status%20%22firing%22%29%20%28eq%20.status%20%22resolved%22%29%7D%7D%E2%9C%85%20%7B%7Bend%7D%7D%7B%7Bor%20.annotations.summary%20.annotations.description%20.labels.alertname%7D%7D%7B%7Bif%20.labels.pod%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%2F%7B%7B.labels.pod%7D%7D%29%7B%7Belse%20if%20.labels.namespace%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%29%7B%7Bend%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D
+  - url: https://ntfy.hughboi.cc/talos-alerts?tpl=yes&title=%7B%7Bif%20eq%20.status%20%22resolved%22%7D%7D%E2%9C%85%20resolved%3A%7B%7Belse%7D%7D%E2%9A%A0%EF%B8%8F%7B%7Bend%7D%7D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7Bif%20and%20%28eq%20%24.status%20%22firing%22%29%20%28eq%20.status%20%22resolved%22%29%7D%7D%E2%9C%85%20%7B%7Bend%7D%7D%7B%7Bor%20.annotations.summary%20.annotations.description%20.labels.alertname%7D%7D%7B%7Bif%20.labels.pod%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%2F%7B%7B.labels.pod%7D%7D%29%7B%7Belse%20if%20.labels.namespace%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%29%7B%7Bend%7D%7D%7B%7Bif%20.annotations.runbook_url%7D%7D%20%E2%86%92%20%7B%7B.annotations.runbook_url%7D%7D%7B%7Bend%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D
+    http_config:
+      authorization:
+        credentials_file: /etc/alertmanager/secrets/alertmanager-receivers/ntfy-token
     send_resolved: true
 - name: ntfy-and-discord
   webhook_configs:
-  - url: https://ntfy.hughboi.cc/talos-alerts?tpl=yes&title=%7B%7Bif%20eq%20.status%20%22resolved%22%7D%7D%E2%9C%85%20resolved%3A%7B%7Belse%7D%7D%F0%9F%9A%A8%7B%7Bend%7D%7D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7Bif%20and%20%28eq%20%24.status%20%22firing%22%29%20%28eq%20.status%20%22resolved%22%29%7D%7D%E2%9C%85%20%7B%7Bend%7D%7D%7B%7Bor%20.annotations.summary%20.annotations.description%20.labels.alertname%7D%7D%7B%7Bif%20.labels.pod%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%2F%7B%7B.labels.pod%7D%7D%29%7B%7Belse%20if%20.labels.namespace%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%29%7B%7Bend%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&priority=high
+  - url: https://ntfy.hughboi.cc/talos-alerts?tpl=yes&title=%7B%7Bif%20eq%20.status%20%22resolved%22%7D%7D%E2%9C%85%20resolved%3A%7B%7Belse%7D%7D%F0%9F%9A%A8%7B%7Bend%7D%7D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7Bif%20and%20%28eq%20%24.status%20%22firing%22%29%20%28eq%20.status%20%22resolved%22%29%7D%7D%E2%9C%85%20%7B%7Bend%7D%7D%7B%7Bor%20.annotations.summary%20.annotations.description%20.labels.alertname%7D%7D%7B%7Bif%20.labels.pod%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%2F%7B%7B.labels.pod%7D%7D%29%7B%7Belse%20if%20.labels.namespace%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%29%7B%7Bend%7D%7D%7B%7Bif%20.annotations.runbook_url%7D%7D%20%E2%86%92%20%7B%7B.annotations.runbook_url%7D%7D%7B%7Bend%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&priority=high
+    http_config:
+      authorization:
+        credentials_file: /etc/alertmanager/secrets/alertmanager-receivers/ntfy-token
     send_resolved: true
   discord_configs:
   - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
@@ -123,98 +120,90 @@ receivers:
 # One receiver per backup topic: same message, different ntfy topic (URLs can't be templated).
 - name: backup-vaultwarden
   webhook_configs:
-  - url: https://ntfy.hughboi.cc/vaultwarden?tpl=yes&title=%7B%7Bif%20eq%20.status%20%22resolved%22%7D%7D%E2%9C%85%20resolved%3A%7B%7Belse%7D%7D%F0%9F%9A%A8%20%F0%9F%92%BE%7B%7Bend%7D%7D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7Bif%20and%20%28eq%20%24.status%20%22firing%22%29%20%28eq%20.status%20%22resolved%22%29%7D%7D%E2%9C%85%20%7B%7Bend%7D%7D%7B%7Bor%20.annotations.summary%20.annotations.description%20.labels.alertname%7D%7D%7B%7Bif%20.labels.pod%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%2F%7B%7B.labels.pod%7D%7D%29%7B%7Belse%20if%20.labels.namespace%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%29%7B%7Bend%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&priority=urgent
+  - url: https://ntfy.hughboi.cc/vaultwarden?tpl=yes&title=%7B%7Bif%20eq%20.status%20%22resolved%22%7D%7D%E2%9C%85%20resolved%3A%7B%7Belse%7D%7D%F0%9F%9A%A8%20%F0%9F%92%BE%7B%7Bend%7D%7D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7Bif%20and%20%28eq%20%24.status%20%22firing%22%29%20%28eq%20.status%20%22resolved%22%29%7D%7D%E2%9C%85%20%7B%7Bend%7D%7D%7B%7Bor%20.annotations.summary%20.annotations.description%20.labels.alertname%7D%7D%7B%7Bif%20.labels.pod%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%2F%7B%7B.labels.pod%7D%7D%29%7B%7Belse%20if%20.labels.namespace%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%29%7B%7Bend%7D%7D%7B%7Bif%20.annotations.runbook_url%7D%7D%20%E2%86%92%20%7B%7B.annotations.runbook_url%7D%7D%7B%7Bend%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&priority=urgent
+    http_config:
+      authorization:
+        credentials_file: /etc/alertmanager/secrets/alertmanager-receivers/ntfy-token
     send_resolved: true
   discord_configs:
   - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
     send_resolved: true
 - name: backup-pocket-id
   webhook_configs:
-  - url: https://ntfy.hughboi.cc/pocket-id?tpl=yes&title=%7B%7Bif%20eq%20.status%20%22resolved%22%7D%7D%E2%9C%85%20resolved%3A%7B%7Belse%7D%7D%F0%9F%9A%A8%20%F0%9F%92%BE%7B%7Bend%7D%7D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7Bif%20and%20%28eq%20%24.status%20%22firing%22%29%20%28eq%20.status%20%22resolved%22%29%7D%7D%E2%9C%85%20%7B%7Bend%7D%7D%7B%7Bor%20.annotations.summary%20.annotations.description%20.labels.alertname%7D%7D%7B%7Bif%20.labels.pod%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%2F%7B%7B.labels.pod%7D%7D%29%7B%7Belse%20if%20.labels.namespace%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%29%7B%7Bend%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&priority=urgent
+  - url: https://ntfy.hughboi.cc/pocket-id?tpl=yes&title=%7B%7Bif%20eq%20.status%20%22resolved%22%7D%7D%E2%9C%85%20resolved%3A%7B%7Belse%7D%7D%F0%9F%9A%A8%20%F0%9F%92%BE%7B%7Bend%7D%7D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7Bif%20and%20%28eq%20%24.status%20%22firing%22%29%20%28eq%20.status%20%22resolved%22%29%7D%7D%E2%9C%85%20%7B%7Bend%7D%7D%7B%7Bor%20.annotations.summary%20.annotations.description%20.labels.alertname%7D%7D%7B%7Bif%20.labels.pod%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%2F%7B%7B.labels.pod%7D%7D%29%7B%7Belse%20if%20.labels.namespace%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%29%7B%7Bend%7D%7D%7B%7Bif%20.annotations.runbook_url%7D%7D%20%E2%86%92%20%7B%7B.annotations.runbook_url%7D%7D%7B%7Bend%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&priority=urgent
+    http_config:
+      authorization:
+        credentials_file: /etc/alertmanager/secrets/alertmanager-receivers/ntfy-token
     send_resolved: true
   discord_configs:
   - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
     send_resolved: true
 - name: backup-restic
   webhook_configs:
-  - url: https://ntfy.hughboi.cc/restic?tpl=yes&title=%7B%7Bif%20eq%20.status%20%22resolved%22%7D%7D%E2%9C%85%20resolved%3A%7B%7Belse%7D%7D%F0%9F%9A%A8%20%F0%9F%92%BE%7B%7Bend%7D%7D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7Bif%20and%20%28eq%20%24.status%20%22firing%22%29%20%28eq%20.status%20%22resolved%22%29%7D%7D%E2%9C%85%20%7B%7Bend%7D%7D%7B%7Bor%20.annotations.summary%20.annotations.description%20.labels.alertname%7D%7D%7B%7Bif%20.labels.pod%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%2F%7B%7B.labels.pod%7D%7D%29%7B%7Belse%20if%20.labels.namespace%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%29%7B%7Bend%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&priority=urgent
-    send_resolved: true
-  discord_configs:
-  - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
-    send_resolved: true
-- name: backup-paperless
-  webhook_configs:
-  - url: https://ntfy.hughboi.cc/paperless?tpl=yes&title=%7B%7Bif%20eq%20.status%20%22resolved%22%7D%7D%E2%9C%85%20resolved%3A%7B%7Belse%7D%7D%F0%9F%9A%A8%20%F0%9F%92%BE%7B%7Bend%7D%7D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7Bif%20and%20%28eq%20%24.status%20%22firing%22%29%20%28eq%20.status%20%22resolved%22%29%7D%7D%E2%9C%85%20%7B%7Bend%7D%7D%7B%7Bor%20.annotations.summary%20.annotations.description%20.labels.alertname%7D%7D%7B%7Bif%20.labels.pod%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%2F%7B%7B.labels.pod%7D%7D%29%7B%7Belse%20if%20.labels.namespace%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%29%7B%7Bend%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&priority=urgent
-    send_resolved: true
-  discord_configs:
-  - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
-    send_resolved: true
-- name: backup-grimmory
-  webhook_configs:
-  - url: https://ntfy.hughboi.cc/grimmory?tpl=yes&title=%7B%7Bif%20eq%20.status%20%22resolved%22%7D%7D%E2%9C%85%20resolved%3A%7B%7Belse%7D%7D%F0%9F%9A%A8%20%F0%9F%92%BE%7B%7Bend%7D%7D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7Bif%20and%20%28eq%20%24.status%20%22firing%22%29%20%28eq%20.status%20%22resolved%22%29%7D%7D%E2%9C%85%20%7B%7Bend%7D%7D%7B%7Bor%20.annotations.summary%20.annotations.description%20.labels.alertname%7D%7D%7B%7Bif%20.labels.pod%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%2F%7B%7B.labels.pod%7D%7D%29%7B%7Belse%20if%20.labels.namespace%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%29%7B%7Bend%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&priority=urgent
-    send_resolved: true
-  discord_configs:
-  - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
-    send_resolved: true
-- name: backup-ezbookkeeping
-  webhook_configs:
-  - url: https://ntfy.hughboi.cc/ezbookkeeping?tpl=yes&title=%7B%7Bif%20eq%20.status%20%22resolved%22%7D%7D%E2%9C%85%20resolved%3A%7B%7Belse%7D%7D%F0%9F%9A%A8%20%F0%9F%92%BE%7B%7Bend%7D%7D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7Bif%20and%20%28eq%20%24.status%20%22firing%22%29%20%28eq%20.status%20%22resolved%22%29%7D%7D%E2%9C%85%20%7B%7Bend%7D%7D%7B%7Bor%20.annotations.summary%20.annotations.description%20.labels.alertname%7D%7D%7B%7Bif%20.labels.pod%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%2F%7B%7B.labels.pod%7D%7D%29%7B%7Belse%20if%20.labels.namespace%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%29%7B%7Bend%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&priority=urgent
-    send_resolved: true
-  discord_configs:
-  - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
-    send_resolved: true
-- name: backup-mealie
-  webhook_configs:
-  - url: https://ntfy.hughboi.cc/mealie?tpl=yes&title=%7B%7Bif%20eq%20.status%20%22resolved%22%7D%7D%E2%9C%85%20resolved%3A%7B%7Belse%7D%7D%F0%9F%9A%A8%20%F0%9F%92%BE%7B%7Bend%7D%7D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7Bif%20and%20%28eq%20%24.status%20%22firing%22%29%20%28eq%20.status%20%22resolved%22%29%7D%7D%E2%9C%85%20%7B%7Bend%7D%7D%7B%7Bor%20.annotations.summary%20.annotations.description%20.labels.alertname%7D%7D%7B%7Bif%20.labels.pod%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%2F%7B%7B.labels.pod%7D%7D%29%7B%7Belse%20if%20.labels.namespace%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%29%7B%7Bend%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&priority=urgent
-    send_resolved: true
-  discord_configs:
-  - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
-    send_resolved: true
-- name: backup-hoarder
-  webhook_configs:
-  - url: https://ntfy.hughboi.cc/hoarder?tpl=yes&title=%7B%7Bif%20eq%20.status%20%22resolved%22%7D%7D%E2%9C%85%20resolved%3A%7B%7Belse%7D%7D%F0%9F%9A%A8%20%F0%9F%92%BE%7B%7Bend%7D%7D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7Bif%20and%20%28eq%20%24.status%20%22firing%22%29%20%28eq%20.status%20%22resolved%22%29%7D%7D%E2%9C%85%20%7B%7Bend%7D%7D%7B%7Bor%20.annotations.summary%20.annotations.description%20.labels.alertname%7D%7D%7B%7Bif%20.labels.pod%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%2F%7B%7B.labels.pod%7D%7D%29%7B%7Belse%20if%20.labels.namespace%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%29%7B%7Bend%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&priority=urgent
+  - url: https://ntfy.hughboi.cc/restic?tpl=yes&title=%7B%7Bif%20eq%20.status%20%22resolved%22%7D%7D%E2%9C%85%20resolved%3A%7B%7Belse%7D%7D%F0%9F%9A%A8%20%F0%9F%92%BE%7B%7Bend%7D%7D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7Bif%20and%20%28eq%20%24.status%20%22firing%22%29%20%28eq%20.status%20%22resolved%22%29%7D%7D%E2%9C%85%20%7B%7Bend%7D%7D%7B%7Bor%20.annotations.summary%20.annotations.description%20.labels.alertname%7D%7D%7B%7Bif%20.labels.pod%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%2F%7B%7B.labels.pod%7D%7D%29%7B%7Belse%20if%20.labels.namespace%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%29%7B%7Bend%7D%7D%7B%7Bif%20.annotations.runbook_url%7D%7D%20%E2%86%92%20%7B%7B.annotations.runbook_url%7D%7D%7B%7Bend%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&priority=urgent
+    http_config:
+      authorization:
+        credentials_file: /etc/alertmanager/secrets/alertmanager-receivers/ntfy-token
     send_resolved: true
   discord_configs:
   - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
     send_resolved: true
 - name: backup-gitea
   webhook_configs:
-  - url: https://ntfy.hughboi.cc/gitea?tpl=yes&title=%7B%7Bif%20eq%20.status%20%22resolved%22%7D%7D%E2%9C%85%20resolved%3A%7B%7Belse%7D%7D%F0%9F%9A%A8%20%F0%9F%92%BE%7B%7Bend%7D%7D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7Bif%20and%20%28eq%20%24.status%20%22firing%22%29%20%28eq%20.status%20%22resolved%22%29%7D%7D%E2%9C%85%20%7B%7Bend%7D%7D%7B%7Bor%20.annotations.summary%20.annotations.description%20.labels.alertname%7D%7D%7B%7Bif%20.labels.pod%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%2F%7B%7B.labels.pod%7D%7D%29%7B%7Belse%20if%20.labels.namespace%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%29%7B%7Bend%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&priority=urgent
+  - url: https://ntfy.hughboi.cc/gitea?tpl=yes&title=%7B%7Bif%20eq%20.status%20%22resolved%22%7D%7D%E2%9C%85%20resolved%3A%7B%7Belse%7D%7D%F0%9F%9A%A8%20%F0%9F%92%BE%7B%7Bend%7D%7D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7Bif%20and%20%28eq%20%24.status%20%22firing%22%29%20%28eq%20.status%20%22resolved%22%29%7D%7D%E2%9C%85%20%7B%7Bend%7D%7D%7B%7Bor%20.annotations.summary%20.annotations.description%20.labels.alertname%7D%7D%7B%7Bif%20.labels.pod%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%2F%7B%7B.labels.pod%7D%7D%29%7B%7Belse%20if%20.labels.namespace%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%29%7B%7Bend%7D%7D%7B%7Bif%20.annotations.runbook_url%7D%7D%20%E2%86%92%20%7B%7B.annotations.runbook_url%7D%7D%7B%7Bend%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&priority=urgent
+    http_config:
+      authorization:
+        credentials_file: /etc/alertmanager/secrets/alertmanager-receivers/ntfy-token
     send_resolved: true
   discord_configs:
   - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
     send_resolved: true
 - name: backup-semaphore
   webhook_configs:
-  - url: https://ntfy.hughboi.cc/semaphore?tpl=yes&title=%7B%7Bif%20eq%20.status%20%22resolved%22%7D%7D%E2%9C%85%20resolved%3A%7B%7Belse%7D%7D%F0%9F%9A%A8%20%F0%9F%92%BE%7B%7Bend%7D%7D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7Bif%20and%20%28eq%20%24.status%20%22firing%22%29%20%28eq%20.status%20%22resolved%22%29%7D%7D%E2%9C%85%20%7B%7Bend%7D%7D%7B%7Bor%20.annotations.summary%20.annotations.description%20.labels.alertname%7D%7D%7B%7Bif%20.labels.pod%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%2F%7B%7B.labels.pod%7D%7D%29%7B%7Belse%20if%20.labels.namespace%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%29%7B%7Bend%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&priority=urgent
+  - url: https://ntfy.hughboi.cc/semaphore?tpl=yes&title=%7B%7Bif%20eq%20.status%20%22resolved%22%7D%7D%E2%9C%85%20resolved%3A%7B%7Belse%7D%7D%F0%9F%9A%A8%20%F0%9F%92%BE%7B%7Bend%7D%7D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7Bif%20and%20%28eq%20%24.status%20%22firing%22%29%20%28eq%20.status%20%22resolved%22%29%7D%7D%E2%9C%85%20%7B%7Bend%7D%7D%7B%7Bor%20.annotations.summary%20.annotations.description%20.labels.alertname%7D%7D%7B%7Bif%20.labels.pod%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%2F%7B%7B.labels.pod%7D%7D%29%7B%7Belse%20if%20.labels.namespace%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%29%7B%7Bend%7D%7D%7B%7Bif%20.annotations.runbook_url%7D%7D%20%E2%86%92%20%7B%7B.annotations.runbook_url%7D%7D%7B%7Bend%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&priority=urgent
+    http_config:
+      authorization:
+        credentials_file: /etc/alertmanager/secrets/alertmanager-receivers/ntfy-token
     send_resolved: true
   discord_configs:
   - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
     send_resolved: true
 - name: backup-bind9
   webhook_configs:
-  - url: https://ntfy.hughboi.cc/bind9?tpl=yes&title=%7B%7Bif%20eq%20.status%20%22resolved%22%7D%7D%E2%9C%85%20resolved%3A%7B%7Belse%7D%7D%F0%9F%9A%A8%20%F0%9F%92%BE%7B%7Bend%7D%7D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7Bif%20and%20%28eq%20%24.status%20%22firing%22%29%20%28eq%20.status%20%22resolved%22%29%7D%7D%E2%9C%85%20%7B%7Bend%7D%7D%7B%7Bor%20.annotations.summary%20.annotations.description%20.labels.alertname%7D%7D%7B%7Bif%20.labels.pod%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%2F%7B%7B.labels.pod%7D%7D%29%7B%7Belse%20if%20.labels.namespace%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%29%7B%7Bend%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&priority=urgent
+  - url: https://ntfy.hughboi.cc/bind9?tpl=yes&title=%7B%7Bif%20eq%20.status%20%22resolved%22%7D%7D%E2%9C%85%20resolved%3A%7B%7Belse%7D%7D%F0%9F%9A%A8%20%F0%9F%92%BE%7B%7Bend%7D%7D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7Bif%20and%20%28eq%20%24.status%20%22firing%22%29%20%28eq%20.status%20%22resolved%22%29%7D%7D%E2%9C%85%20%7B%7Bend%7D%7D%7B%7Bor%20.annotations.summary%20.annotations.description%20.labels.alertname%7D%7D%7B%7Bif%20.labels.pod%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%2F%7B%7B.labels.pod%7D%7D%29%7B%7Belse%20if%20.labels.namespace%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%29%7B%7Bend%7D%7D%7B%7Bif%20.annotations.runbook_url%7D%7D%20%E2%86%92%20%7B%7B.annotations.runbook_url%7D%7D%7B%7Bend%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&priority=urgent
+    http_config:
+      authorization:
+        credentials_file: /etc/alertmanager/secrets/alertmanager-receivers/ntfy-token
     send_resolved: true
   discord_configs:
   - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
     send_resolved: true
 - name: backup-proxmox
   webhook_configs:
-  - url: https://ntfy.hughboi.cc/proxmox?tpl=yes&title=%7B%7Bif%20eq%20.status%20%22resolved%22%7D%7D%E2%9C%85%20resolved%3A%7B%7Belse%7D%7D%F0%9F%9A%A8%20%F0%9F%92%BE%7B%7Bend%7D%7D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7Bif%20and%20%28eq%20%24.status%20%22firing%22%29%20%28eq%20.status%20%22resolved%22%29%7D%7D%E2%9C%85%20%7B%7Bend%7D%7D%7B%7Bor%20.annotations.summary%20.annotations.description%20.labels.alertname%7D%7D%7B%7Bif%20.labels.pod%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%2F%7B%7B.labels.pod%7D%7D%29%7B%7Belse%20if%20.labels.namespace%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%29%7B%7Bend%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&priority=urgent
+  - url: https://ntfy.hughboi.cc/proxmox?tpl=yes&title=%7B%7Bif%20eq%20.status%20%22resolved%22%7D%7D%E2%9C%85%20resolved%3A%7B%7Belse%7D%7D%F0%9F%9A%A8%20%F0%9F%92%BE%7B%7Bend%7D%7D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7Bif%20and%20%28eq%20%24.status%20%22firing%22%29%20%28eq%20.status%20%22resolved%22%29%7D%7D%E2%9C%85%20%7B%7Bend%7D%7D%7B%7Bor%20.annotations.summary%20.annotations.description%20.labels.alertname%7D%7D%7B%7Bif%20.labels.pod%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%2F%7B%7B.labels.pod%7D%7D%29%7B%7Belse%20if%20.labels.namespace%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%29%7B%7Bend%7D%7D%7B%7Bif%20.annotations.runbook_url%7D%7D%20%E2%86%92%20%7B%7B.annotations.runbook_url%7D%7D%7B%7Bend%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&priority=urgent
+    http_config:
+      authorization:
+        credentials_file: /etc/alertmanager/secrets/alertmanager-receivers/ntfy-token
     send_resolved: true
   discord_configs:
   - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
     send_resolved: true
 - name: backup-pbs
   webhook_configs:
-  - url: https://ntfy.hughboi.cc/pbs?tpl=yes&title=%7B%7Bif%20eq%20.status%20%22resolved%22%7D%7D%E2%9C%85%20resolved%3A%7B%7Belse%7D%7D%F0%9F%9A%A8%20%F0%9F%92%BE%7B%7Bend%7D%7D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7Bif%20and%20%28eq%20%24.status%20%22firing%22%29%20%28eq%20.status%20%22resolved%22%29%7D%7D%E2%9C%85%20%7B%7Bend%7D%7D%7B%7Bor%20.annotations.summary%20.annotations.description%20.labels.alertname%7D%7D%7B%7Bif%20.labels.pod%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%2F%7B%7B.labels.pod%7D%7D%29%7B%7Belse%20if%20.labels.namespace%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%29%7B%7Bend%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&priority=urgent
+  - url: https://ntfy.hughboi.cc/pbs?tpl=yes&title=%7B%7Bif%20eq%20.status%20%22resolved%22%7D%7D%E2%9C%85%20resolved%3A%7B%7Belse%7D%7D%F0%9F%9A%A8%20%F0%9F%92%BE%7B%7Bend%7D%7D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7Bif%20and%20%28eq%20%24.status%20%22firing%22%29%20%28eq%20.status%20%22resolved%22%29%7D%7D%E2%9C%85%20%7B%7Bend%7D%7D%7B%7Bor%20.annotations.summary%20.annotations.description%20.labels.alertname%7D%7D%7B%7Bif%20.labels.pod%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%2F%7B%7B.labels.pod%7D%7D%29%7B%7Belse%20if%20.labels.namespace%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%29%7B%7Bend%7D%7D%7B%7Bif%20.annotations.runbook_url%7D%7D%20%E2%86%92%20%7B%7B.annotations.runbook_url%7D%7D%7B%7Bend%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&priority=urgent
+    http_config:
+      authorization:
+        credentials_file: /etc/alertmanager/secrets/alertmanager-receivers/ntfy-token
     send_resolved: true
   discord_configs:
   - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url
     send_resolved: true
 - name: backup-backups
   webhook_configs:
-  - url: https://ntfy.hughboi.cc/backups?tpl=yes&title=%7B%7Bif%20eq%20.status%20%22resolved%22%7D%7D%E2%9C%85%20resolved%3A%7B%7Belse%7D%7D%F0%9F%9A%A8%20%F0%9F%92%BE%7B%7Bend%7D%7D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7Bif%20and%20%28eq%20%24.status%20%22firing%22%29%20%28eq%20.status%20%22resolved%22%29%7D%7D%E2%9C%85%20%7B%7Bend%7D%7D%7B%7Bor%20.annotations.summary%20.annotations.description%20.labels.alertname%7D%7D%7B%7Bif%20.labels.pod%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%2F%7B%7B.labels.pod%7D%7D%29%7B%7Belse%20if%20.labels.namespace%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%29%7B%7Bend%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&priority=urgent
+  - url: https://ntfy.hughboi.cc/backups?tpl=yes&title=%7B%7Bif%20eq%20.status%20%22resolved%22%7D%7D%E2%9C%85%20resolved%3A%7B%7Belse%7D%7D%F0%9F%9A%A8%20%F0%9F%92%BE%7B%7Bend%7D%7D%20%7B%7B.commonLabels.alertname%7D%7D&message=%7B%7Brange%20.alerts%7D%7D%7B%7Bif%20and%20%28eq%20%24.status%20%22firing%22%29%20%28eq%20.status%20%22resolved%22%29%7D%7D%E2%9C%85%20%7B%7Bend%7D%7D%7B%7Bor%20.annotations.summary%20.annotations.description%20.labels.alertname%7D%7D%7B%7Bif%20.labels.pod%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%2F%7B%7B.labels.pod%7D%7D%29%7B%7Belse%20if%20.labels.namespace%7D%7D%20%28%7B%7B.labels.namespace%7D%7D%29%7B%7Bend%7D%7D%7B%7Bif%20.annotations.runbook_url%7D%7D%20%E2%86%92%20%7B%7B.annotations.runbook_url%7D%7D%7B%7Bend%7D%7D%7B%7B%22%5Cn%22%7D%7D%7B%7Bend%7D%7D&priority=urgent
+    http_config:
+      authorization:
+        credentials_file: /etc/alertmanager/secrets/alertmanager-receivers/ntfy-token
     send_resolved: true
   discord_configs:
   - webhook_url_file: /etc/alertmanager/secrets/alertmanager-receivers/discord-webhook-url

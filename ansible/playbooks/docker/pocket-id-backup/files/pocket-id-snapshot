@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pocket ID snapshot (dock-prod, every 15 min, pocket-id-snapshot.timer). Managed by
+# Pocket ID snapshot (auth VM, every 15 min, pocket-id-snapshot.timer). Managed by
 # ansible/playbooks/docker/pocket-id-backup.
 # 1. SQLite online backup of pocket-id.db (consistent while Pocket ID keeps running; includes
 #    whatever is still in the WAL), then PRAGMA integrity_check on the copy

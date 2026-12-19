@@ -9,11 +9,12 @@ nfs_pool: /mnt/The Archive       # every "share" below is a path under this pool
 nfs_mounts:
   dock-prod:
     - {name: immich, share: Epoch-2/Pictures, opts: "defaults,_netdev,nofail,hard", used_by: [immich]}
-    - {name: liyah, share: Liyah, opts: "defaults,_netdev,nofail,hard", used_by: [immich-eros]}
+    - {name: immich-2, share: immich-2, opts: "defaults,_netdev,nofail,hard", used_by: [immich-2]}
     - {name: restic, share: Restic, opts: "defaults,_netdev,nofail,hard", used_by: [restic]}
     - {name: jellyfin, share: Jellyfin, opts: "defaults,vers=3,_netdev,nofail,hard", used_by: [jellyfin]}
     - {name: yt-audios, share: YT-Audios, opts: "defaults,_netdev,nofail,hard", used_by: [tube-archivist]}
-    - {name: yt-archive, share: YT-Archive, opts: "defaults,_netdev,nofail,hard", used_by: [pinchflat]}
+    - {name: yt-archive, share: YT-Archive, opts: "defaults,_netdev,nofail,hard", used_by: []}   # Pinchflat used it until 2026-12-14 (retired); the downloads stay on TrueNAS
+    - {name: immich-2-archiver, share: immich-2/Archiver, opts: "defaults,_netdev,nofail,hard", used_by: [immich-2]}
   athena: []
 
 # Folders under /mnt/truenas that are deliberately NOT mounts (plain folders on the host's own disk).

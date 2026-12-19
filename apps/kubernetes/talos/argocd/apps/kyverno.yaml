@@ -1,0 +1,44 @@
+# Kyverno: policy as code (docs/9-talos/18-Policy.md). Audit mode first: every policy reports, none
+# blocks, and if Kyverno is down the API server carries on without it (values.yaml).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kyverno
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"   # before kyverno-policies (wave 2): it brings the policy CRDs
+spec:
+  project: talos
+  sources:
+    - repoURL: https://kyverno.github.io/kyverno/
+      chart: kyverno
+      targetRevision: 3.9.1
+      helm:
+        releaseName: kyverno
+        valueFiles:
+          - $values/apps/kubernetes/talos/platform/kyverno/values.yaml
+    - repoURL: http://10.10.10.8:3000/hughboi/homelab.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kyverno
+  # The chart writes empty "annotations: {}" and "labels: {}" into its policies.kyverno.io CRDs; the
+  # API server drops empty maps, so Argo CD saw those eleven CRDs as OutOfSync forever (2026-12-17,
+  # the diff in the Argo CD UI). Ignored only while they are empty.
+  ignoreDifferences:
+    - group: apiextensions.k8s.io
+      kind: CustomResourceDefinition
+      jqPathExpressions:
+        - .metadata.annotations | select(. == {})
+        - .metadata.labels | select(. == {})
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    # ServerSideApply: Kyverno's CRDs are too big for the last-applied annotation of a client-side apply
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: restricted   # docs/9-talos/16-Pod-Security.md
+    retry:
+      limit: 5
+      backoff: {duration: 30s, factor: 2, maxDuration: 10m}

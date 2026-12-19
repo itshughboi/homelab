@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # unifi-poller: UniFi numbers for Prometheus
 
 unpoller runs on the `unifi` VM, next to the controller it reads (UniFi OS Server, `ansible/playbooks/ubuntu/setup-unifi`). It logs in with the view-only account `unifi-poller`, asks the controller once a minute and serves the result on `10.10.10.13:9130`. Prometheus on the monitor VM scrapes that.

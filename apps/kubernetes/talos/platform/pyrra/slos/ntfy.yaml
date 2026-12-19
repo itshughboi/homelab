@@ -1,0 +1,15 @@
+# ntfy answers at ntfy.hughboi.cc in 99.5 % of the checks over four weeks. Every alert goes through it.
+apiVersion: pyrra.dev/v1alpha1
+kind: ServiceLevelObjective
+metadata:
+  name: ntfy
+  namespace: pyrra
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  target: "99.5"
+  window: 4w
+  description: ntfy answers over HTTPS (every alert is delivered through it).
+  indicator:
+    bool_gauge:
+      metric: probe_success{job="slo", service="ntfy"}

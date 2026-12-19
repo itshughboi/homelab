@@ -1,5 +1,6 @@
-# Let's Encrypt certificate for the production name. Traefik's default certificate only covers
-# *.talos.hughboi.cc (platform/traefik/wildcard-cert.yaml); romm.talos.hughboi.cc still gets that one.
+# Let's Encrypt certificate for the production name. (Traefik's default certificate,
+# platform/traefik/wildcard-cert.yaml, covers *.hughboi.cc too since 2026-12-16; this one stays, so
+# the app doesn't depend on it.)
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:

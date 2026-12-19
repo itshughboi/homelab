@@ -1,0 +1,63 @@
+---
+# One certificate (main.yaml loops over them): key on the host, signature on the controller.
+- name: "Key, made here and never copied: {{ cert.name }}"
+  ansible.builtin.command: openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out {{ tls_dir }}/{{ cert.name }}.key
+  args:
+    creates: "{{ tls_dir }}/{{ cert.name }}.key"
+
+- name: "Key permissions: {{ cert.name }}"
+  ansible.builtin.file:
+    path: "{{ tls_dir }}/{{ cert.name }}.key"
+    owner: root
+    group: "{{ key_group }}"
+    mode: "0640"
+
+- name: "Good past the renewal window, from this CA, for this name and key: {{ cert.name }}"
+  ansible.builtin.shell: |
+    set -euo pipefail
+    c={{ tls_dir }}/{{ cert.name }}.crt
+    [ -s "$c" ]
+    openssl verify -CAfile {{ tls_dir }}/ca.crt "$c" >/dev/null
+    openssl x509 -in "$c" -noout -checkend {{ renew_days * 86400 }} >/dev/null
+    [ "$(openssl x509 -in "$c" -noout -pubkey)" = "$(openssl pkey -in {{ tls_dir }}/{{ cert.name }}.key -pubout)" ]
+    openssl x509 -in "$c" -noout -ext subjectAltName | grep -q "DNS:{{ inventory_hostname }}"
+    {% for s in cert.sans %}
+    openssl x509 -in "$c" -noout -ext subjectAltName | grep -q "{{ 'IP Address' if s.startswith('ip:') else 'DNS' }}:{{ s.split(':', 1)[1] }}"
+    {% endfor %}
+  args:
+    executable: /bin/bash
+  register: cert_ok
+  changed_when: false
+  failed_when: false
+
+- name: "New certificate: {{ cert.name }}"
+  when: cert_ok.rc != 0 or force | bool
+  block:
+    - name: "Request: {{ cert.name }}"
+      ansible.builtin.command: openssl req -new -key {{ tls_dir }}/{{ cert.name }}.key -subj /CN={{ inventory_hostname }}
+      register: csr
+      changed_when: false
+
+    - name: "Signed by the lab CA on the controller: {{ cert.name }}"
+      ansible.builtin.shell: |
+        set -o pipefail
+        sops -d --extract '["ca_key"]' {{ ca_key_src | quote }} \
+          | {{ ansible_playbook_python }} {{ (playbook_dir ~ '/files/sign.py') | quote }} {{ ca_crt_src | quote }} \
+              {{ csr.stdout | b64encode }} {{ inventory_hostname }} {{ cert.kind }} {{ valid_days }} {{ cert.sans | map('quote') | join(' ') }}
+      args:
+        executable: /bin/bash
+      delegate_to: localhost
+      become: false
+      register: signed
+      changed_when: true
+      no_log: true
+
+    - name: "Install: {{ cert.name }}"
+      ansible.builtin.copy:
+        content: "{{ signed.stdout }}\n"
+        dest: "{{ tls_dir }}/{{ cert.name }}.crt"
+        mode: "0644"
+
+    - name: "Remember to restart its readers: {{ cert.name }}"
+      ansible.builtin.set_fact:
+        renewed: true

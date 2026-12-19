@@ -1,3 +1,7 @@
+---
+tags: [area/network, type/history]
+---
+
 # 2026-05-21: the original network plan
 
 Moved from `apps/docker/unifi/README.md`, where it had been since the first commit. The networks as they are today are `network/unifi/networks.tsv`; this is the reasoning that shaped them (Corosync on its own VLAN, jumbo frames on Storage). One idea from the same notes, still open: restrict the internal DNS servers to the subnets that should use them.

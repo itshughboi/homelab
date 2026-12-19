@@ -97,3 +97,35 @@ ingress:
   - subnet: 10.10.30.0/24
   - subnet: 10.10.10.0/24
   - subnet: 10.244.0.0/16
+---
+# Kubernetes API logins through Pocket ID (docs/9-talos/15-SSO.md, "Kubernetes API and Headlamp"):
+# the API server accepts Pocket ID ID tokens made for either of the two clients below, the way a
+# company cluster trusts Entra ID. Users become pocket:<username>, groups pocket:<group>; what they
+# may do is RBAC (apps/kubernetes/talos/platform/headlamp/oidc-admins.yaml: pocket:admin is
+# cluster-admin). The admin certificate in rendered/kubeconfig doesn't depend on any of this.
+# Talos replaces this whole document's configuration, so the anonymous health checks (Talos'
+# default) are repeated here. The client IDs are written by
+# apps/kubernetes/talos/platform/headlamp/pocket-client.sh (they aren't secret).
+apiVersion: v1alpha1
+kind: KubeAuthenticationConfig
+configuration:
+  anonymous:
+    enabled: true
+    conditions:
+      - path: /livez
+      - path: /readyz
+      - path: /healthz
+  jwt:
+    - issuer:
+        url: https://pocket.hughboi.cc
+        audiences:
+          - c1b58b18-e5ba-4d94-9a32-11a718a38d09  # Talos Headlamp
+          - 7b21352e-f6f0-4564-85bd-aef1446bd33a  # Talos kubectl
+        audienceMatchPolicy: MatchAny
+      claimMappings:
+        username:
+          claim: preferred_username
+          prefix: "pocket:"
+        groups:
+          claim: groups
+          prefix: "pocket:"

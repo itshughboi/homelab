@@ -1,3 +1,7 @@
+---
+tags: [area/opentofu, type/readme]
+---
+
 # opentofu/talos: the Talos cluster on the mini PCs
 
 Builds the 6-node Talos cluster on the mini-PC Proxmox cluster (pve-srv-2/3/4, VLAN 30) with

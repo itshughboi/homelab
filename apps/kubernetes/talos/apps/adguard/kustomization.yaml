@@ -4,7 +4,6 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: adguard            # = the folder name = Argo CD's destination namespace
 resources:
-  - adguard-configmap.yaml
   - adguard-deployment.yaml
   - adguard-namespace.yaml
   - adguard-pvc.yaml
@@ -12,6 +11,16 @@ resources:
   - ingressroute.yaml
   - sso-middleware.yaml
   - networkpolicy-lan.yaml
+# AdGuardHome.yaml is the whole config (git is its source of truth). The generated ConfigMap's
+# name carries a hash of its content, so a change rolls the Deployment and AdGuard restarts with it.
+configMapGenerator:
+  - name: adguard-config
+    files: [AdGuardHome.yaml]
+    options:
+      labels: {app.kubernetes.io/name: adguard}
+# The web UI's breakglass login (bcrypt hash), SOPS-encrypted: adguard-users.sops.yaml
+generators:
+  - ksops.yaml
 patches:
   # lab size (was 10Gi)
   - target: {kind: PersistentVolumeClaim, name: adguard-pvc}
@@ -30,3 +39,5 @@ patches:
 components:
   - ../../components/default-deny-ingress
   - ../../components/keep-volumes   # volume claims are never pruned (R-22)
+  - ../../components/reload-on-change   # restart when its secrets change (Reloader)
+  - ../../components/fast-failover   # off a dead node in 60 s, not 300 (#215)

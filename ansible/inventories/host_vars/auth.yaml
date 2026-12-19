@@ -1,0 +1,26 @@
+---
+# The auth VM (opentofu/vms, VM 116): Pocket ID, oauth2-proxy, Vaultwarden (docs/Roadmap.md, Phase 4).
+
+# The second disk (opentofu/vms data_disk), formatted and mounted by playbooks/ubuntu/vm-base. At
+# /home/hughboi/data, where every Docker host keeps its services' data, so the stacks' paths match.
+data_disk:
+  device: /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1
+  label: data
+  mount: /home/hughboi/data
+
+# This repo, checked out at ~hughboi/homelab with a read-only deploy key (playbooks/docker/repo-checkout).
+repo_checkout_managed: true
+
+# Who may reach the ports its stacks publish (playbooks/docker/published-ports-firewall); everything
+# else is dropped. 10.10.10.14 = the edge VM's Traefik, 10.10.10.10 = dock-prod's Traefik (its
+# pocket-login middleware, until its last routes have moved).
+published_ports_allow:
+  - what: "Pocket ID (pocket.hughboi.cc): the edge's Traefik"
+    port: 1411
+    from: [10.10.10.14]
+  - what: "oauth2-proxy (auth.hughboi.cc, middleware pocket-login): the edge's and dock-prod's Traefik"
+    port: 4180
+    from: [10.10.10.10, 10.10.10.14]
+  - what: "Vaultwarden (vaultwarden.hughboi.cc): the edge's Traefik"
+    port: 8222
+    from: [10.10.10.14]

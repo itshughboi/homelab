@@ -87,7 +87,7 @@ flowchart TD
 | Semaphore | Athena | No Docker deploys, no playbook runs | – | Run `sops-deploy` from the Ansible CLI on Athena ([Deploy on merge](6-docker/Deploy-On-Merge.md#doing-it-by-hand-no-workflow-no-script)) |
 | Traefik | dock-prod | Every `*.hughboi.cc` UI on Docker unreachable by name | ✅ | IP:port fallbacks (Gitea `:3000`, Semaphore `:3001`). Proxmox and PBS don't go through Traefik: each serves its own name and certificate ([Certificates](5-security/Certificates.md)) |
 | Central monitoring (`monitoring`) | monitor (VM 112) | No metric alerts from anywhere (Docker or Talos); Grafana and Loki gone. With dock-prod down instead, Grafana and the Talos routes are unreachable by name (Traefik), but alerts still go out | ✅ | The dead man's switch fires when the Watchdog stops; the Talos Alertmanager still routes the cluster's own alerts |
-| ntfy | dock-prod | Push notifications stop | – | Discord gets warnings and worse; an uptime check alerts "ntfy down" via Discord |
+| ntfy | monitor (routed by edge) | Push notifications stop | – | Discord gets warnings and worse; an uptime check alerts "ntfy down" via Discord |
 | Pocket ID | dock-prod | SSO logins fail | – | Local `root@pam` logins on Proxmox/PBS; 15-min snapshots on Athena |
 | AdGuard | dock-prod | Little today: per `network/unifi/dhcp.tsv` no network has it as its first DNS server (Talos and Tailscale list it second; IoT, Home and Guest ask Quad9). Moving the home network onto AdGuard is planned ([DNS-Design](1-networking/DNS-Design.md)) | – | Servers use BIND9, not AdGuard |
 | UniFi controller | dock-prod | Can't *change* network config; traffic keeps flowing | – | Not in the data path |
@@ -150,7 +150,7 @@ Ordered by impact:
 ## Related
 
 - [Firewall lockout recovery](1-networking/Unifi/Firewall/Recovery.md)
-- [Docker network pool incident](6-docker/Docker-Network-Pool-Incident.md)
+- [Docker network pool incident](incidents/2026-07-16-docker-network-pool.md)
 - [Corosync / cluster quorum](2-proxmox/pve/Corosync.md)
 - [DNS target design](1-networking/Unifi/Networks/DNS.md)
 - [Network inventory (authoritative IPs/placement)](1-networking/Unifi/Assignments/MAC%20Reservations.md)

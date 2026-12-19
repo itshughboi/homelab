@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # NFS mounts from git
 
 The NFS mounts of the Docker hosts are one list, `mounts.yaml`. This playbook writes them into `/etc/fstab` as a marked block, mounts what is missing, and reports anything that doesn't match. Nobody edits fstab on the host by hand.

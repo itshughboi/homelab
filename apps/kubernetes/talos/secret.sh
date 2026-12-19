@@ -5,6 +5,14 @@
 #   secret.sh put    <dir> <namespace> <name> KEY [KEY...]  prompt for each value (hidden) and
 #                                                          write <dir>/<name>.sops.yaml
 #   secret.sh import <dir> <namespace> <name>              encrypt an existing in-cluster Secret
+#   secret.sh from-docker <docker-app> <dir> <namespace> <name> [KEY...]
+#                                                          the Docker app's secrets (apps/docker/<app>/.env.sops)
+#                                                          as this Secret, replacing it: for a move from Docker.
+#                                                          With KEYs, only those (e.g. two of a retired app's)
+#   secret.sh from-docker-file <docker-app> <file.sops> <dir> <namespace> <name>
+#                                                          one whole encrypted file of the Docker app (e.g.
+#                                                          config.yaml.sops) as this Secret, under the
+#                                                          file's name without .sops
 #   secret.sh edit   <file.sops.yaml>                      change values in your $EDITOR (sops)
 #   secret.sh argocd-repo                                  Argo CD's read-only Gitea token (bootstrap/)
 #   secret.sh snmp-v3 <dir> <namespace> <name> <auth>      SNMP v3 user for snmp_exporter: prompts
@@ -70,6 +78,54 @@ case $cmd in
       python3 -I -c 'import sys,json,yaml; print(yaml.safe_dump(json.load(sys.stdin), sort_keys=False))' |
       encrypt_to "$dir" "$name"
     ;;
+  from-docker)
+    # The values never show and never touch disk: decrypted into this shell, encrypted again for the
+    # cluster's recipients.
+    app=$1 dir=$2 ns=$3 name=$4; shift 4
+    src="$HERE/../../docker/$app/.env.sops"
+    [[ -f $src ]] || { echo "no $src"; exit 1; }
+    # The Docker files open only with Athena's key. Where this machine's key doesn't fit, the
+    # encrypted file is sent to sops on Athena over SSH and the answer comes back down the same
+    # connection, straight into this shell. SOPS_HOST names another machine.
+    if ! env_lines=$(sops --decrypt --input-type dotenv --output-type dotenv "$src" 2>/dev/null); then
+      host=${SOPS_HOST:-athena}
+      echo "this machine's key doesn't open the Docker file: asking sops on $host"
+      env_lines=$(ssh -o BatchMode=yes "$host" 'sops --decrypt --input-type dotenv --output-type dotenv /dev/stdin' < "$src") ||
+        { echo "sops on $host couldn't open it either: nothing was changed"; exit 1; }
+    fi
+    env_lines=$(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' <<<"$env_lines" || true)
+    if [[ $# -gt 0 ]]; then   # only the KEYs asked for, and all of them
+      for key in "$@"; do grep -q "^$key=" <<<"$env_lines" || { echo "$src has no $key: nothing was changed"; exit 1; }; done
+      env_lines=$(grep -E "^($(IFS='|'; echo "$*"))=" <<<"$env_lines")
+    fi
+    [[ -n $env_lines ]] || { echo "$src holds no KEY=value lines: nothing was changed"; exit 1; }
+    if grep -qE "^[A-Za-z_][A-Za-z0-9_]*=[\"']" <<<"$env_lines"; then
+      echo "a value in $src starts with a quote: Docker strips those and Kubernetes would keep them. Nothing was changed."; exit 1
+    fi
+    echo "keys: $(cut -d= -f1 <<<"$env_lines" | tr '\n' ' ')"
+    printf '%s\n' "$env_lines" | kubectl create secret generic "$name" -n "$ns" \
+      --from-env-file=/dev/stdin --dry-run=client -o yaml | encrypt_to "$dir" "$name"
+    unset env_lines
+    ;;
+  from-docker-file)
+    # Like from-docker, for a file that is encrypted whole (sops "binary": a JSON wrapper). The
+    # content goes from sops straight into the Secret; it is never shown or written to disk.
+    app=$1 file=$2 dir=$3 ns=$4 name=$5
+    src="$HERE/../../docker/$app/$file"
+    [[ -f $src ]] || { echo "no $src"; exit 1; }
+    key=${file%.sops}
+    if ! plain=$(sops --decrypt --input-type binary --output-type binary "$src" 2>/dev/null); then
+      host=${SOPS_HOST:-athena}
+      echo "this machine's key doesn't open the Docker file: asking sops on $host"
+      plain=$(ssh -o BatchMode=yes "$host" 'sops --decrypt --input-type binary --output-type binary /dev/stdin' < "$src") ||
+        { echo "sops on $host couldn't open it either: nothing was changed"; exit 1; }
+    fi
+    [[ -n $plain ]] || { echo "$src decrypts to nothing: nothing was changed"; exit 1; }
+    echo "$key: $(wc -l <<<"$plain" | tr -d ' ') lines"
+    printf '%s\n' "$plain" | kubectl create secret generic "$name" -n "$ns" \
+      --from-file="$key=/dev/stdin" --dry-run=client -o yaml | encrypt_to "$dir" "$name"
+    unset plain
+    ;;
   edit)
     sops "$1"
     ;;
@@ -101,5 +157,5 @@ print(y, end="")' | kubectl create secret generic "$name" -n "$ns" \
       encrypt_to bootstrap homelab-repo
     ;;
   *)
-    sed -n '2,17p' "$0"; exit 1 ;;
+    sed -n '2,24p' "$0"; exit 1 ;;
 esac

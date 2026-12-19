@@ -1,0 +1,93 @@
+# Static config of the edge Traefik (changes need a restart, which the deploy does).
+# Routes: dynamic/routes.yaml.
+
+# No calls home (docs/5-security/Telemetry.md). Renovate tracks new versions.
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+
+entryPoints:
+  http:
+    address: ":80"
+    http:
+      redirections:
+        entryPoint:
+          to: https
+          scheme: https
+  https:
+    address: ":443"
+    # No read/write/idle timeout: long transfers and websockets (the same setting as dock-prod's Traefik).
+    transport:
+      respondingTimeouts:
+        readTimeout: "0s"
+        writeTimeout: "0s"
+        idleTimeout: "0s"
+    # Every HTTP router on this entrypoint is served over TLS with the one wildcard certificate,
+    # so the routes in dynamic/routes.yaml carry no tls section of their own.
+    http:
+      # Gitea names branches with a slash (renovate/cilium-1.x) and its API and web pages put them in
+      # the path as %2F, which Traefik v3 refuses by default (400). Only slashes: the other encoded
+      # characters stay refused. The one route matched by path (alertmanager-talos) only gets
+      # narrower with it: an encoded path does not match its prefix and goes to the login route.
+      encodedCharacters:
+        allowEncodedSlash: true
+      tls:
+        certResolver: cloudflare
+        domains:
+          - main: hughboi.cc
+            sans:
+              - "*.hughboi.cc"
+  # Prometheus metrics and /ping (the healthcheck). Published, but the host firewall only lets the
+  # monitor VM in (host_vars/edge.yaml, published_ports_allow).
+  metrics:
+    address: ":8082"
+
+ping:
+  entryPoint: metrics
+
+# The dashboard (read-only), only through the router "edge-dashboard" in dynamic/routes.yaml:
+# https://edge.hughboi.cc, LAN and Tailscale only, behind the Pocket ID login. Not insecure mode:
+# nothing listens on a port of its own.
+api:
+  dashboard: true
+
+# Request metrics per entrypoint, router and service (Grafana: Infrastructure → Traefik).
+metrics:
+  prometheus:
+    entryPoint: metrics
+    addEntryPointsLabels: true
+    addRoutersLabels: true
+    addServicesLabels: true
+    buckets: [0.05, 0.1, 0.3, 1.0, 3.0, 10.0]
+
+providers:
+  file:
+    directory: /dynamic
+    watch: true
+
+certificatesResolvers:
+  cloudflare:
+    acme:
+      email: cloudflare@hughboi.cc
+      storage: /acme/acme.json
+      dnsChallenge:
+        provider: cloudflare
+        # Traefik normally checks that the record is visible before asking Let's Encrypt. Neither of
+        # its two checks can pass on this network, so it waits a fixed time instead:
+        # - the check at Cloudflare's own nameservers is blocked: the firewall lets no host ask any
+        #   DNS server but Quad9 (network/unifi/firewall.yaml, "DNS only to Quad9");
+        # - the check through the resolvers below (requireAllRNS) asks them a non-recursive
+        #   question, which Quad9 answers with REFUSED (lego v4.30.1, challenge/dns01/precheck.go).
+        # Cloudflare serves a new record within seconds; 90 s is the margin. Tried and failed on
+        # 2026-12-15: the default, disableANSChecks alone (no check and no wait), requireAllRNS.
+        propagation:
+          disableChecks: true
+          delayBeforeChecks: 90s
+        resolvers:   # Quad9: the only outside DNS the firewall allows (docs/1-networking/DNS-Design.md)
+          - "9.9.9.9:53"
+          - "149.112.112.112:53"
+
+log:
+  level: "INFO"
+# Access log to stdout, which is the journal here (compose.yaml), then Loki.
+accessLog: {}

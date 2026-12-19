@@ -15,3 +15,4 @@ files:
   - ./grafana-admin.sops.yaml
   - ./grafana-oidc.sops.yaml
   - ./oauth2-proxy.sops.yaml
+  - ./headlamp-oidc.sops.yaml

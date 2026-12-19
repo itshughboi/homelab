@@ -1,4 +1,8 @@
-> **This is a public snapshot of my private homelab repository** (last taken 2026-12-13 from commit `d9bbc266`). It holds what runs (Compose files, Kubernetes manifests, Ansible, OpenTofu, CI, scripts) and how it is built, with every secret, the security audits and the firewall layout left out. Some links point to files that stay private. It is published automatically by `scripts/public-export.sh`; nothing is changed here directly, and issues and pull requests are not watched.
+---
+tags: [area/gitops, type/reference]
+---
+
+> **This is a public snapshot of my private homelab repository** (last taken 2026-12-18 from commit `85c30b27`). It holds what runs (Compose files, Kubernetes manifests, Ansible, OpenTofu, CI, scripts) and how it is built, with every secret, the security audits and the firewall layout left out. Some links point to files that stay private, and a few names are replaced: `immich-2` is a second, standalone Immich used to test the passed-through GPU. It is published automatically by `scripts/public-export.sh`; nothing is changed here directly, and issues and pull requests are not watched.
 
 # Homelab
 
@@ -85,13 +89,13 @@ A service runs on **Docker** (dock-prod or Athena) or on **Talos** (the cluster 
 | Service | Why it stays on Docker |
 |---|---|
 | Jellyfin | GPU transcoding: the Intel Arc A380 is passed through to dock-prod. The mini PCs only have AMD Radeon iGPUs, benchmarked as a real downgrade for concurrent 4K/HDR transcoding. |
-| Immich | Uses the Arc GPU too (transcoding, ML), and the photo libraries are large and on TrueNAS. Two instances: `immich.hughboi.cc` and `eros.hughboi.cc`. |
+| Immich | Uses the Arc GPU too (transcoding, ML), and the photo libraries are large and on TrueNAS. Two instances: `immich.hughboi.cc` and `immich-2.hughboi.cc`. |
 | Restic | Backs up dock-prod's own filesystem, so it has to run on that host. |
 | UniFi | Core network management: not the place to pilot migrations. |
 | Vaultwarden | The real vault, used by every client; passwords stay on the proven tier. |
 | Traefik, BIND9, Gitea, Semaphore, Pocket ID, ntfy, AdGuard, monitoring | Foundations: reverse proxy, DNS, git, deploys, SSO, notifications, alerting. They must work when the cluster doesn't ([Roadmap Phase 3](docs/Roadmap.md#phase-3-docker-down-to-its-essentials)). |
 
-**On Talos:** adguard, ezbookkeeping, fasten-health, freshrss, hoarder, homepage, mealie, paperless-ngx, romm, searxng, syncthing, tube-archivist (ntfy, pocket-id and home-assistant retired from the cluster 2026-12-02). Most are fresh instances that prove the app runs there; production data stays on Docker until an app is deliberately migrated (RomM was, on 2026-12-09). Status per app: [apps/kubernetes/talos/README.md](apps/kubernetes/talos/README.md) and [docs/9-talos/11-Apps.md](docs/9-talos/11-Apps.md).
+**On Talos:** adguard, ezbookkeeping, fasten-health, freshrss, hoarder, homepage, mealie, paperless-ngx, romm, searxng, syncthing (ntfy, pocket-id and home-assistant retired from the cluster 2026-12-02). Most are fresh instances that prove the app runs there; production data stays on Docker until an app is deliberately migrated (RomM was, on 2026-12-09). Status per app: [apps/kubernetes/talos/README.md](apps/kubernetes/talos/README.md) and [docs/9-talos/11-Apps.md](docs/9-talos/11-Apps.md).
 
 ---
 

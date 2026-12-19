@@ -1,6 +1,6 @@
 name: Public mirror
 
-# Publishes the public copy of this repo to github.com/itshughboi/homelab, once a week. What is in it:
+# Publishes the public copy of this repo to github.com/itshughboi/homelab, every 6 hours. What is in it:
 # public/allowlist.txt; the export and its safety checks: scripts/public-export.sh (a refused export
 # publishes nothing). Each run that changed something is ONE new commit there ("Snapshot of homelab @
 # <sha>"): the private history never leaves. Success and failure both go to ntfy /ci.
@@ -9,7 +9,7 @@ name: Public mirror
 # (docs/5-security/rotation.tsv, public-mirror-token).
 on:
   schedule:
-    - cron: "17 12 * * 0"   # Sundays 12:17 UTC (05:17 in Denver in winter, 06:17 in summer)
+    - cron: "17 */6 * * *"   # every 6 hours at :17 UTC; a run with nothing new publishes nothing
   workflow_dispatch:
 
 jobs:
@@ -55,13 +55,17 @@ jobs:
           echo "published $(git diff --stat HEAD~1 2>/dev/null | tail -1 || echo 'the first snapshot')"
       - name: Tell ntfy the public copy is updated
         if: success() && steps.publish.outputs.pushed == 'true'
+        env:
+          NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}   # sender "ci" (apps/docker/ntfy/senders.tsv)
         run: |
-          curl -sf -m 15 -H "Title: Public homelab updated (${GITHUB_SHA::8})" -H "Tags: white_check_mark" \
+          printf 'Authorization: Bearer %s\n' "$NTFY_TOKEN" | curl -sf -m 15 -H @- -H "Title: Public homelab updated (${GITHUB_SHA::8})" -H "Priority: low" -H "Tags: white_check_mark" \
             -H "Click: https://github.com/itshughboi/homelab" \
             -d "A new snapshot of the homelab repo is on GitHub. Tap to open it." https://ntfy.hughboi.cc/ci || true
       - name: Ping ntfy if it failed or was refused
         if: failure()
+        env:
+          NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
         run: |
-          curl -sf -m 15 -H "Title: Public mirror failed or refused (${GITHUB_SHA::8})" -H "Priority: high" -H "Tags: rotating_light" \
+          printf 'Authorization: Bearer %s\n' "$NTFY_TOKEN" | curl -sf -m 15 -H @- -H "Title: Public mirror failed or refused (${GITHUB_SHA::8})" -H "Priority: high" -H "Tags: rotating_light" \
             -H "Click: https://gitea.hughboi.cc/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_NUMBER}" \
             -d "Nothing was published. Tap to open the run: a refused export names the file and the reason." https://ntfy.hughboi.cc/ci || true

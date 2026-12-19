@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # repo-mirror-check
 
 Every six hours Athena checks that the private GitHub copy of this repo (`github.com/itshughboi/homelab-mirror`, pushed by Gitea's push mirror) is at the same commit as Gitea, and that it is still private. It reports like a backup (`repo-mirror`), so a mirror that stops or a repo that turns public is a critical alert and an urgent ntfy.

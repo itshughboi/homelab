@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # Drift report
 
 Lists, per host, everything that was configured outside the OS packages: the things a rebuild would lose unless a playbook (or a note in the docs) recreates them. It only reads.

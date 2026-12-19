@@ -61,3 +61,43 @@ hubble:
     enabled: true
   ui:
     enabled: true
+  # Flow metrics for the egress baseline (Roadmap 5b), on each agent at :9965:
+  # - flows_to_world: connections from pods to anything outside the cluster, by namespace, address
+  #   and port (SYNs only for TCP, so one per connection). The ServiceMonitor keeps the private
+  #   addresses only: that is what the baseline will block, so it says which allows each app needs.
+  # - drop: what Cilium dropped and why, by namespace: the check once the baseline is in.
+  # Static, not hubble.metrics.dynamic: Cilium refuses both at once, and the cert job below makes
+  # the metrics certificate only for the static list.
+  metrics:
+    enabled:
+      - "flows-to-world:sourceContext=namespace;destinationContext=ip;port;syn-only"
+      - "drop:sourceContext=namespace;destinationContext=namespace"
+    # TLS with a certificate from the same in-cluster CA as Hubble's (tls.auto, cronJob); Prometheus
+    # checks it against that CA. Prometheus has no client certificate (no mutual TLS yet).
+    tls:
+      enabled: true
+      server:
+        # Chart bug (1.20.3 and 1.20.5): the cert job writes this name with a stray " | quote }}"
+        # after it, so the certificate never matches the serverName the ServiceMonitor checks.
+        # Listing the name again adds a correct one. Drop this when the chart writes it right.
+        extraDnsNames: [default.hubble-metrics.cilium.io]
+    serviceMonitor:
+      enabled: true    # kube-prometheus-stack picks up every ServiceMonitor; remote write sends it on
+      interval: 30s
+      tlsConfig:
+        ca:
+          secret:
+            name: hubble-metrics-server-certs
+            key: ca.crt
+      metricRelabelings:
+        # Keep flows_to_world only for private destinations (10/8, 172.16/12, 192.168/16). Internet
+        # addresses are many and changing, and the baseline leaves them alone.
+        - sourceLabels: [__name__, destination]
+          regex: 'hubble_flows_to_world_total;(10|192\.168|172\.(1[6-9]|2[0-9]|3[01]))\..*'
+          targetLabel: __tmp_private
+          replacement: "true"
+        - sourceLabels: [__name__, __tmp_private]
+          regex: 'hubble_flows_to_world_total;'
+          action: drop
+        - regex: __tmp_private
+          action: labeldrop

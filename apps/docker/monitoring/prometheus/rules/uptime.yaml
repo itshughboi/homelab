@@ -9,21 +9,27 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#endpointdown
           summary: '{{ $labels.group }}: {{ $labels.name }} is down'
           description: '{{ $labels.instance }} has failed its {{ $labels.module }} check for 2 minutes.'
       - alert: TLSCertificateExpiring
-        expr: probe_ssl_earliest_cert_expiry{job="uptime"} - time() < 7 * 86400
+        # 21 days: Traefik and cert-manager renew 30 days before the end and retry daily, so by now
+        # renewal has failed nine days running. It was 7 until 2026-12-15, when dock-prod's Traefik
+        # had been failing since 12-03 unnoticed (the firewall blocked its propagation check).
+        expr: probe_ssl_earliest_cert_expiry{job="uptime"} - time() < 21 * 86400
         for: 1h
         labels:
           severity: warning
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#tlscertificateexpiring
           summary: '{{ $labels.name }}: TLS certificate expires in {{ $value | humanizeDuration }}'
-          description: 'The certificate served by {{ $labels.instance }} expires within 7 days: renewal has been failing for weeks.'
+          description: 'The certificate served by {{ $labels.instance }} expires within 21 days: it should have been renewed nine days ago, so renewal is failing. Traefik: docker logs edge-traefik on the edge VM (apps/docker/edge); the Talos ones: kubectl get certificate -A.'
       - alert: TLSCertificateExpiryCritical
         expr: probe_ssl_earliest_cert_expiry{job="uptime"} - time() < 2 * 86400
         for: 10m
         labels:
           severity: critical
         annotations:
+          runbook_url: https://docs.hughboi.cc/runbooks/alerts/#tlscertificateexpirycritical
           summary: '{{ $labels.name }}: TLS certificate expires in {{ $value | humanizeDuration }}'
           description: 'The certificate served by {{ $labels.instance }} expires within 48 hours.'

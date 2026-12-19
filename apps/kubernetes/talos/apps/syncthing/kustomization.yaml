@@ -37,3 +37,4 @@ patches:
 components:
   - ../../components/default-deny-ingress
   - ../../components/keep-volumes   # volume claims are never pruned (R-22)
+  - ../../components/fast-failover   # off a dead node in 60 s, not 300 (#215)

@@ -1,0 +1,21 @@
+---
+# dock-prod (opentofu/vms, VM 110): the Docker apps.
+
+# Who may reach the ports dock-prod's containers publish: everything else is dropped
+# (playbooks/docker/published-ports-firewall; Audit-2026-12 S-40, T4). Traefik is the front door for
+# the apps still here, so 80 and 443 are open to every address that can route to it (the firewall
+# in UniFi decides which networks those are); the rest is one sender each.
+# Starts in watch mode: the log shows what would be dropped (journalctl -k | grep published-ports)
+# before it is switched to enforce. IPv4 only, like the networks here.
+published_ports_mode: watch
+published_ports_allow:
+  - what: "Traefik (http, redirects to https)"
+    port: 80
+    from: [any]
+  - what: "Traefik (https)"
+    port: 443
+    from: [any]
+  - what: "Alloy's syslog receiver: the UniFi gateway's syslog"
+    port: 1542
+    proto: udp
+    from: [10.10.10.254]

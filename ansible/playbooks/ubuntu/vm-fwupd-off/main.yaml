@@ -12,7 +12,7 @@
 #   systemctl unmask fwupd-refresh.timer fwupd.service && systemctl enable --now fwupd-refresh.timer
 
 - name: Turn off firmware update checks on VMs
-  hosts: docker:runners:tofu_vms
+  hosts: docker:runners:tofu_vms:dns_secondary
   gather_facts: false
   become: true
   tasks:
@@ -45,6 +45,7 @@
         executable: /bin/bash
       register: fw_check
       changed_when: false
+      check_mode: false   # only reads: runs in --check too, so the drift check sees its result
 
     - name: Result
       ansible.builtin.debug:

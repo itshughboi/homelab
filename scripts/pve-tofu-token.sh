@@ -9,12 +9,18 @@
 # opentofu/bootstrap (tofu@pve!plan, role "TofuPlan": see VMs, storage and the host, change nothing),
 # written to opentofu/vms/proxmox-plan.sops.yaml. scripts/tofu.sh uses it for everything but apply.
 #
+# WORKSPACE talos-plan: the same read-only token for the mini-PC cluster (pve-srv-2/3/4), for the
+# hourly drift plan of opentofu/talos: terraform@pve!plan (the existing OpenTofu user there), role
+# TofuPlan, written to opentofu/talos/proxmox-plan.sops.yaml. Nothing else is changed on the mini PCs
+# (no Tofu role, user or storage settings: those belong to pve-srv-1's workspaces).
+#
 # WORKSPACE: pbs (default, opentofu/pbs) or vms (opentofu/vms). The token is named after it
 # (tofu@pve!pbs, tofu@pve!vms) and goes to opentofu/<WORKSPACE>/proxmox.sops.yaml.
 #
 # On pve-srv-1: role "Tofu" (create, clone, configure and power VMs, cloud-init, use storage and the
 # bridge, upload images; no user, permission or host management), and the content type "import" on
-# the storage local (for opentofu/vms/template.tf), user tofu@pve (PVE realm, no system account), one
+# the storage local (for opentofu/vms/template.tf), role "TofuImages" on /storage/local only (replace
+# the template's image there: deleting the old file needs Datastore.Allocate), user tofu@pve (PVE realm, no system account), one
 # token per workspace without privilege separation (it has exactly the user's role), ACL on /.
 # The secret goes from Proxmox into opentofu/pbs/proxmox.sops.yaml without being printed or
 # written to disk in plaintext. Then commit that file. The mini-PC cluster has its own token
@@ -27,8 +33,8 @@ MODE=look
 case ${1:-} in --apply|--rotate) MODE=$1; shift ;; esac
 WS=${1:-pbs}
 case $WS in
-  pbs|vms|vms-plan) ;;
-  *) echo "usage: $0 [--apply|--rotate] [pbs|vms|vms-plan]"; exit 1 ;;
+  pbs|vms|vms-plan|talos-plan) ;;
+  *) echo "usage: $0 [--apply|--rotate] [pbs|vms|vms-plan|talos-plan]"; exit 1 ;;
 esac
 REL=opentofu/$WS/proxmox.sops.yaml
 HOST=root@10.10.10.1
@@ -42,6 +48,11 @@ if [[ $WS == vms-plan ]]; then
   # VM.Config.Disk: Proxmox lets a token read a VM's disk volumes (the provider does, for every VM
   # with a disk) only with this, so it is not strictly read-only: it could detach a disk. It cannot
   # create, start, stop or delete anything, and the full token sits on Athena anyway (Semaphore apply).
+  PLAN_PRIVS="VM.Audit VM.GuestAgent.Audit VM.Config.Disk Datastore.Audit Sys.Audit"
+fi
+if [[ $WS == talos-plan ]]; then
+  HOST=root@10.10.10.2; PVEUSER=terraform@pve
+  REL=opentofu/talos/proxmox-plan.sops.yaml; TOKEN=plan; PLAN_ROLE=TofuPlan; PRIVSEP=1
   PLAN_PRIVS="VM.Audit VM.GuestAgent.Audit VM.Config.Disk Datastore.Audit Sys.Audit"
 fi
 TID="$PVEUSER!$TOKEN"
@@ -58,11 +69,14 @@ has_user()  { pve "pveum user list --output-format json" | grep -q "\"userid\":\
 has_token() { pve "pveum user token list $PVEUSER --output-format json" 2>/dev/null | grep -q "\"tokenid\":\"$TOKEN\""; }
 yn() { if "$@"; then echo yes; else echo no; fi; }
 
-echo "pve-srv-1: role $ROLE: $(yn has_role), user $PVEUSER: $(yn has_user), token $TID: $(yn has_token)"
+echo "$HOST: role $ROLE: $(yn has_role), user $PVEUSER: $(yn has_user), token $TID: $(yn has_token)"
 if [[ -s $REPO/$REL ]]; then echo "$REL: present"; else echo "$REL: missing"; fi
 if [[ $MODE == look ]]; then echo "nothing changed. --apply $WS creates what is missing, --rotate $WS replaces the token"; exit 0; fi
 
 command -v sops >/dev/null || { echo "sops not found"; exit 1; }
+if [[ $WS == talos-plan ]]; then
+  has_user || { echo "$PVEUSER doesn't exist on $HOST: the mini-PC cluster's OpenTofu user should"; exit 1; }
+else
 if has_role; then pve "pveum role modify $ROLE --privs '$PRIVS'"; else pve "pveum role add $ROLE --privs '$PRIVS'"; fi
 has_user || pve "pveum user add $PVEUSER --comment 'OpenTofu (opentofu/pbs, opentofu/vms)'"
 pve "pveum acl modify / --users $PVEUSER --roles $ROLE"
@@ -80,6 +94,27 @@ case ",$content," in
   *,import,*) ;;
   *) pve "pvesm set local --content '$content,import'"; echo "storage local: content type import added" ;;
 esac
+# A newer cloud image replaces the old one, and Proxmox lets a token delete a file from a storage
+# only with Datastore.Allocate on it (without it the apply destroys the template, then stops at the
+# old image: 2026-12-14). Given on /storage/local alone, in its own role: on / it would also allow
+# changing or removing every storage. A role on a path replaces the one inherited from /, so this
+# one repeats the storage privileges of the role above.
+IMG_ROLE=TofuImages
+IMG_PRIVS="Datastore.Allocate Datastore.AllocateSpace Datastore.AllocateTemplate Datastore.Audit"
+if pve "pveum role list --output-format json" | grep -q "\"roleid\":\"$IMG_ROLE\""; then
+  pve "pveum role modify $IMG_ROLE --privs '$IMG_PRIVS'"
+else
+  pve "pveum role add $IMG_ROLE --privs '$IMG_PRIVS'"
+fi
+pve "pveum acl modify /storage/local --users $PVEUSER --roles $IMG_ROLE"
+fi   # talos-plan: none of the pve-srv-1 roles, users or storage settings
+if [[ $PRIVSEP == 1 ]] && [[ $WS == talos-plan ]]; then
+  if pve "pveum role list --output-format json" | grep -q "\"roleid\":\"$PLAN_ROLE\""; then
+    pve "pveum role modify $PLAN_ROLE --privs '$PLAN_PRIVS'"
+  else
+    pve "pveum role add $PLAN_ROLE --privs '$PLAN_PRIVS'"
+  fi
+fi
 if has_token; then
   if [[ $MODE == --rotate ]]; then pve "pveum user token remove $PVEUSER $TOKEN"
   elif [[ -s $REPO/$REL ]]; then echo "token and file exist already: nothing to do (--rotate replaces the token)"; exit 0

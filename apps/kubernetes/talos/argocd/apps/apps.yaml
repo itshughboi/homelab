@@ -23,7 +23,7 @@ spec:
     metadata:
       name: "{{ .path.basename }}"
     spec:
-      project: talos
+      project: talos-apps
       source:
         repoURL: http://10.10.10.8:3000/hughboi/homelab.git
         targetRevision: main

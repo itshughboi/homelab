@@ -8,4 +8,5 @@ metadata:
       exec:
         path: ksops
 files:
+  - ./fasten-health-config.sops.yaml
   - ./fasten-health-env.sops.yaml

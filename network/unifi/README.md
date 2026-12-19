@@ -1,3 +1,7 @@
+---
+tags: [area/network, type/readme]
+---
+
 # UniFi in git
 
 UniFi is changed with scripts, not by hand in the UI. Each script reads what it should set from a file in this folder (or holds it in the script when it is one small thing), shows what it would change, and only writes with `--apply`. Running a script twice changes nothing the second time, so the files here are the record of how the controller is set up and can be applied again after a rebuild.
@@ -27,7 +31,7 @@ The admin login is stored with `scripts/unifi-apply-secret.sh` (hidden prompt, t
 
 Every script here works with both kinds of controller and finds out which one it is talking to: the old standalone controller (retired 2026-12-10, `apps/docker/_sunset/unifi`) and UniFi OS Server on the `unifi` VM (`ansible/playbooks/ubuntu/setup-unifi`). They talk to `https://unifi.hughboi.cc` unless told otherwise. One run against the server directly, past Traefik (its own certificate is self-signed, hence the second variable): `UNIFI_URL=https://10.10.10.13:11443 UNIFI_INSECURE=1 scripts/unifi-networks.sh`. How it tells them apart and what differs: the top of `scripts/unifi-login.sh`. Two things UniFi OS does differently that the scripts allow for: it refuses logins that come too fast (HTTP 429 after a handful within a few minutes), so the hourly drift check logs in once and shares that session between its checks; and from Network 11 IGMP snooping is one site setting with a list of networks, so the IGMP column of `networks.tsv` is compared with, and written to, that list.
 
-What still happens in the UI: creating a Wi-Fi network (its password is a secret and is not kept in git), deleting anything (the scripts never delete; they list what is on the controller but not in the file as `extra`), the order of firewall policies, and settings no file covers yet (port names, switch ports). When one of those is needed a second time, it gets a script.
+What still happens in the UI: creating a Wi-Fi network (its password is a secret and is not kept in git), deleting anything except a firewall policy (the compare scripts never delete; they list what is on the controller but not in the file as `extra`; `scripts/unifi-firewall.sh delete-policy` removes a firewall policy), the order of firewall policies, and settings no file covers yet (port names, switch ports). When one of those is needed a second time, it gets a script.
 
 They log in at `https://unifi.hughboi.cc`, so they work from the Mac at home or over Tailscale.
 
@@ -68,11 +72,13 @@ Run `export` after any of them. What the API wants (found 2026-11-27, undocument
 ## Firewall workflow
 
 1. Edit the policy in `firewall.yaml`, or add a new block. Keep the quoting as it is: every value after the colon is written the way `export` writes it. A new policy needs `name`, `action`, `from`, `to`, `allow_return` and `why`; leave `order` out.
-2. `scripts/unifi-firewall.sh apply` shows the plan: `update` with the fields that differ, `create` for a new policy, `extra` for a policy on the controller that is not in the file (never touched).
+2. `scripts/unifi-firewall.sh apply` shows the plan: `update` with the fields that differ, `create` for a new policy, `extra` for a policy on the controller that is not in the file (never touched by `apply`).
 3. `UNIFI_USER=homelab-api scripts/unifi-firewall.sh apply --apply` writes it.
 4. `scripts/unifi-firewall.sh export` refreshes the file (it fills in `order`), then commit it in a PR with the issue it belongs to.
 
-To retire a rule, set `enabled: false` and apply: rules are paused, not deleted. A policy that uses something `apply` has no name for (a port group, a schedule under a key it does not know) is refused with a message; change that one in the UI and run `export`.
+To retire a rule, set `enabled: false` and apply: rules are paused, not deleted.
+
+To delete a policy for good (a leftover that `apply` lists as `extra`, or one first taken out of the file): `UNIFI_USER=homelab-api scripts/unifi-firewall.sh delete-policy "<name>"` shows it, the same with `--apply` deletes it and reads the list again to check it is gone. It refuses a policy that is still in the file, a built-in one, and a name that two policies share. A policy that uses something `apply` has no name for (a port group, a schedule under a key it does not know) is refused with a message; change that one in the UI and run `export`.
 
 `diff` before starting tells you whether someone (you, last month) changed something in the UI without recording it.
 

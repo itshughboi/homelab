@@ -1,3 +1,7 @@
+---
+tags: [area/proxmox, type/retired]
+---
+
 # Packer (sunset)
 
 Nothing live here. The Packer template build in [`_sunset/proxmox-iso-ubuntu/`](_sunset/proxmox-iso-ubuntu/README.md)

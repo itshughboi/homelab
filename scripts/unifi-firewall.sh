@@ -11,6 +11,9 @@
 #   scripts/unifi-firewall.sh apply [--apply]   make the controller match the policies in the file:
 #                                      shows the plan (reads only); with --apply it updates policies
 #                                      that differ and creates the ones that are missing
+#   scripts/unifi-firewall.sh delete-policy <name> [--apply]   delete a policy that is on the controller
+#                                      but not in the file (what apply lists as "extra"): shows it
+#                                      (reads only); with --apply it deletes it and checks it is gone
 #                                      The commands that write to the controller need an admin login:
 #                                      UNIFI_USER=homelab-api, the password is asked for
 #
@@ -26,10 +29,18 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 FILE=network/unifi/firewall.yaml
 BASE=${UNIFI_URL:-https://unifi.hughboi.cc}; SITE=${UNIFI_SITE:-default}
-cmd=${1:-}; [[ $cmd == export || $cmd == diff || $cmd == rename-zone || $cmd == create-zone || $cmd == rename-policies || $cmd == apply ]] || { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+cmd=${1:-}; [[ $cmd == export || $cmd == diff || $cmd == rename-zone || $cmd == create-zone || $cmd == rename-policies || $cmd == apply || $cmd == delete-policy ]] || { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 WRITE=${2:-}
-if [[ $cmd == apply && $WRITE == --apply ]]; then
-  : "${UNIFI_USER:?apply --apply writes to the controller: set UNIFI_USER to an admin account (homelab-api)}"
+if [[ $cmd == delete-policy ]]; then
+  NAME=${2:?delete-policy <name> [--apply]}; WRITE=${3:-}
+  [[ -f $FILE ]] || { echo "$FILE does not exist yet: run export first" >&2; exit 2; }
+  # A policy the file has would come back with the next apply: it leaves the file first.
+  if grep -qxF -- "  - name: $(jq -cn --arg n "$NAME" '$n')" "$FILE"; then
+    echo "\"$NAME\" is in $FILE: apply would create it again. Take it out of the file first (its own commit), then delete it here." >&2; exit 4
+  fi
+fi
+if [[ ($cmd == apply || $cmd == delete-policy) && $WRITE == --apply ]]; then
+  : "${UNIFI_USER:?$cmd --apply writes to the controller: set UNIFI_USER to an admin account (homelab-api)}"
   [[ -n ${UNIFI_PASS:-} ]] || { printf 'Password for %s: ' "$UNIFI_USER" >&2; read -rs UNIFI_PASS; echo >&2; }
 fi
 if [[ $cmd == rename-zone || $cmd == create-zone || $cmd == rename-policies ]]; then
@@ -108,7 +119,7 @@ if [[ -z $D ]]; then
     echo "$n renamed. Run: scripts/unifi-firewall.sh export"
     exit 0
   fi
-  [[ $cmd == apply ]] || unifi_logout
+  [[ $cmd == apply || $cmd == delete-policy ]] || unifi_logout
 fi
 
 # One deterministic rendering, so "diff" is a plain text diff. Values are JSON-quoted (valid YAML).
@@ -215,7 +226,7 @@ case $cmd in
           todo=$(jq '[.[] | select(.op != "extra")] | length' "$D/plan.json")
           if [[ $WRITE != --apply || -z ${JAR:-} ]]; then
             [[ -z ${JAR:-} ]] || unifi_logout
-            echo "$todo would change. Nothing was changed: run again with --apply. (\"extra\" policies are never touched: pause or delete them in the UI, or run export to put them in the file.)"; exit 0
+            echo "$todo would change. Nothing was changed: run again with --apply. (\"extra\" policies are never touched by apply: scripts/unifi-firewall.sh delete-policy \"<name>\" removes one, export puts them in the file.)"; exit 0
           fi
           i=0
           while [[ $i -lt $(jq length "$D/plan.json") ]]; do
@@ -233,6 +244,39 @@ case $cmd in
           done
           unifi_logout
           echo "$todo changed. Run: scripts/unifi-firewall.sh export" ;;
+  delete-policy)
+          # Only a custom policy, only one, only by its exact name. Shown as export would write it.
+          n=$(jq --arg n "$NAME" '[.[] | select(.name == $n)] | length' "$D/policies.json")
+          if [[ $n != 1 ]]; then
+            [[ -z ${JAR:-} ]] || unifi_logout
+            if [[ $n == 0 ]]; then echo "no policy named \"$NAME\" on the controller. Custom policies there that the file does not have: $(jq -c '.[] | select(.predefined | not) | .name' "$D/policies.json" | while IFS= read -r q; do grep -qxF -- "  - name: $q" "$FILE" || printf '%s  ' "$q"; done)" >&2
+            else echo "the controller has $n policies named \"$NAME\": rename one first (rename-policies)" >&2; fi
+            exit 4
+          fi
+          if jq -e --arg n "$NAME" '.[] | select(.name == $n) | .predefined' "$D/policies.json" >/dev/null; then
+            [[ -z ${JAR:-} ]] || unifi_logout
+            echo "\"$NAME\" is a built-in policy: those are not deleted" >&2; exit 4
+          fi
+          id=$(jq -r --arg n "$NAME" '.[] | select(.name == $n) | ._id' "$D/policies.json")
+          render | awk -v want="  - name: $(jq -cn --arg n "$NAME" '$n')" '$0 == want { p = 1; print; next } p && /^  - name: / { p = 0 } p'
+          if [[ $WRITE != --apply || -z ${JAR:-} ]]; then
+            [[ -z ${JAR:-} ]] || unifi_logout
+            echo "1 policy would be deleted. Nothing was changed: run again with --apply."; exit 0
+          fi
+          # DELETE on the policy; a controller that does not take that (404/405) gets the list form
+          # the UI uses. Either way the proof is the next read: the policy is gone or this fails.
+          code=$(uc -sS -o "$D/out.json" -w '%{http_code}' -b "$JAR" -X DELETE "$BASE/v2/api/site/$SITE/firewall-policies/$id")
+          if [[ $code == 404 || $code == 405 ]]; then
+            code=$(uc -sS -o "$D/out.json" -w '%{http_code}' -b "$JAR" -X POST -H 'Content-Type: application/json' \
+              -d "$(jq -cn --arg i "$id" '[$i]')" "$BASE/v2/api/site/$SITE/firewall-policies/batch-delete")
+          fi
+          [[ $code == 200 || $code == 204 ]] || { echo "delete of \"$NAME\" failed (HTTP $code): $(head -c 400 "$D/out.json")" >&2; unifi_logout; exit 5; }
+          get policies "/v2/api/site/$SITE/firewall-policies"
+          unifi_logout
+          if jq -e --arg i "$id" 'any(.[]; ._id == $i)' "$D/policies.json" >/dev/null; then
+            echo "the controller answered HTTP $code but \"$NAME\" is still there" >&2; exit 5
+          fi
+          echo "deleted: $NAME. Check: scripts/unifi-firewall.sh diff" ;;
   export) mkdir -p "$(dirname "$FILE")"; render > "$FILE"
           echo "wrote $FILE: $(grep -c '^  - name:' "$FILE") policies, $(sed -n '/^groups:/,/^policies:/p' "$FILE" | grep -c '^  "') groups" ;;
   diff)   [[ -f $FILE ]] || { echo "$FILE does not exist yet: run export first" >&2; exit 2; }

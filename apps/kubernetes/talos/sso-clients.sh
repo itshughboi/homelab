@@ -7,13 +7,15 @@
 #
 # Clients (Pocket ID → Admin → OIDC Clients), each limited to the Pocket ID group "admin":
 #   Talos Argo CD      → platform/argocd-oidc.sops.yaml   (Secret argocd-oidc, ns argocd)
-#   Talos Grafana      → platform/grafana-oidc.sops.yaml  (Secret grafana-oidc, ns monitoring)
 #   Talos oauth2-proxy → platform/oauth2-proxy.sops.yaml  (Secret oauth2-proxy, ns oauth2-proxy;
-#                        the login gate for Longhorn, Hubble, Prometheus, Headlamp)
+#                        the login gate for Longhorn, Hubble, Prometheus, Headlamp, AdGuard)
+# Every run also sets each existing client's callback addresses to the ones below.
+#   Karakeep           → apps/hoarder/hoarder-oidc.sops.yaml (Secret hoarder-oidc, ns hoarder)
+#   Mealie             → apps/mealie/mealie-oidc.sops.yaml   (Secret mealie-oidc, ns mealie)
 #
 # Needs: a Pocket ID API key (Pocket ID → Settings → API Keys) in the macOS keychain
 # (service pocket-id-api) or POCKET_ID_API_KEY in the environment; sops + an age key for the repo.
-# Then commit the three .sops.yaml files; Argo CD applies them.
+# Then commit the .sops.yaml files it wrote; Argo CD applies them.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../../.." && pwd)"
@@ -52,6 +54,12 @@ print(json.dumps({"name": sys.argv[1], "callbackURLs": [sys.argv[2]],
     api PUT "/oidc/clients/$id/allowed-user-groups" "{\"userGroupIds\": [\"$GROUP_ID\"]}" >/dev/null
     echo "$id new"
   else
+    # Keep an existing client's addresses as written here (a renamed host is then one run).
+    api PUT "/oidc/clients/$id" "$(python3 -c '
+import json, sys
+print(json.dumps({"name": sys.argv[1], "callbackURLs": [sys.argv[2]],
+                  "logoutCallbackURLs": [sys.argv[3]] if sys.argv[3] else [],
+                  "isPublic": False, "pkceEnabled": sys.argv[4] == "true"}))' "$name" "$cb" "$logout" "$pkce")" >/dev/null
     echo "$id existing"
   fi
 }
@@ -90,13 +98,21 @@ make() {  # make NAME CALLBACK LOGOUT PKCE FILE NS SECRET LABELS KEYMAP...
   echo "$name: $state client, secret stored"
 }
 
-make "Talos Argo CD" https://argocd.talos.hughboi.cc/auth/callback https://argocd.talos.hughboi.cc/login false \
+make "Talos Argo CD" https://argo.hughboi.cc/auth/callback https://argo.hughboi.cc/login false \
   $P/argocd-oidc.sops.yaml argocd argocd-oidc '{"app.kubernetes.io/part-of": "argocd"}' \
   client-id=CLIENT_ID client-secret=CLIENT_SECRET
-make "Talos Grafana" https://grafana.talos.hughboi.cc/login/generic_oauth https://grafana.talos.hughboi.cc/login true \
-  $P/grafana-oidc.sops.yaml monitoring grafana-oidc '{}' \
-  GF_AUTH_GENERIC_OAUTH_CLIENT_ID=CLIENT_ID GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET=CLIENT_SECRET
+# "Talos Grafana" is no longer made here: the cluster's Grafana was retired on 2026-12-16 (its Pocket ID
+# client can be deleted in Pocket ID; platform/grafana-oidc.sops.yaml is unused).
 make "Talos oauth2-proxy" https://auth.talos.hughboi.cc/oauth2/callback "" true \
   $P/oauth2-proxy.sops.yaml oauth2-proxy oauth2-proxy '{}' \
   client-id=CLIENT_ID client-secret=CLIENT_SECRET cookie-secret=COOKIE_SECRET
-echo "Done. Commit $P/{argocd-oidc,grafana-oidc,oauth2-proxy}.sops.yaml"
+# Apps with a sign-in of their own. Each Secret holds only the two client values; the app's
+# deployment reads it after its main Secret (envFrom order), so these win over older values there.
+A=apps/kubernetes/talos/apps
+make "Karakeep" https://hoarder.hughboi.cc/api/auth/callback/custom "" false \
+  $A/hoarder/hoarder-oidc.sops.yaml hoarder hoarder-oidc '{}' \
+  OAUTH_CLIENT_ID=CLIENT_ID OAUTH_CLIENT_SECRET=CLIENT_SECRET
+make "Mealie" https://mealie.hughboi.cc/login "" false \
+  $A/mealie/mealie-oidc.sops.yaml mealie mealie-oidc '{}' \
+  OIDC_CLIENT_ID=CLIENT_ID OIDC_CLIENT_SECRET=CLIENT_SECRET
+echo "Done. Commit $P/{argocd-oidc,grafana-oidc,oauth2-proxy}.sops.yaml, $A/hoarder/hoarder-oidc.sops.yaml and $A/mealie/mealie-oidc.sops.yaml"

@@ -1,3 +1,7 @@
+---
+tags: [area/network, type/reference]
+---
+
 
 | Spec | Value                    |
 | ---- | ------------------------ |

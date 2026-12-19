@@ -1,11 +1,28 @@
 # Headlamp: Kubernetes web UI (nodes, workloads, events, logs, exec). It acts with the
 # LOGGED-IN user's token, so its own ServiceAccount needs no cluster-admin (chart default).
-# Lab login: a token for the headlamp-admin ServiceAccount (admin-sa.yaml):
+# Login: "Sign in" goes through Pocket ID (client "Talos Kubernetes"); the API server trusts those
+# tokens (talos/lab/patches/controlplane.yaml) and RBAC decides the rest (oidc-admins.yaml). The
+# client settings are the Secret headlamp-oidc (../headlamp-oidc.sops.yaml). Break-glass when Pocket
+# ID is down: a token for the headlamp-admin ServiceAccount (admin-sa.yaml):
 #   kubectl -n headlamp create token headlamp-admin --duration=24h
-# Behind the Pocket ID login gate (oauth2-proxy, docs/9-talos/15-SSO.md). Native OIDC needs the
-# API server to trust Pocket ID first (Talos machine config); planned for the distributed cluster.
+# Also behind the Pocket ID login gate (oauth2-proxy, docs/9-talos/15-SSO.md).
 clusterRoleBinding:
   create: false
+config:
+  oidc:
+    secret:
+      create: false
+    # OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, OIDC_ISSUER_URL, OIDC_SCOPES, OIDC_CALLBACK_URL
+    externalSecret:
+      enabled: true
+      name: headlamp-oidc
+      hasScopes: true
+    # Switches on the callback argument; the address is OIDC_CALLBACK_URL in env below (it wins over
+    # the copy in the Secret, which pocket-client.sh wrote for the old name).
+    callbackURL: https://headlamp.hughboi.cc/oidc-callback
+env:
+  - name: OIDC_CALLBACK_URL
+    value: https://headlamp.hughboi.cc/oidc-callback
 replicaCount: 1
 # Pod Security restricted (docs/9-talos/16-Pod-Security.md). The chart already runs Headlamp as
 # user 100; these add the rest.

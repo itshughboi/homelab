@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # config-drift
 
 Checks every hour that the live configuration still matches git, and alerts when it does not. It only reads.
@@ -29,6 +33,12 @@ The two job checks read as root over SSH, like the scripts do from the Mac, but 
 Metric: `homelab_config_drift{check="..."}` is 0 (in sync), 1 (drift) or 2 (the check could not run). Alerts in `apps/docker/monitoring/prometheus/rules/drift.yaml`: `ConfigDrift`, `ConfigDriftCheckFailing`, `ConfigDriftCheckStale`.
 
 Not checked: `scripts/unifi-ports.sh` (a one-off change, not a file) and `scripts/unifi-speedtest.sh`.
+
+## The hosts themselves (nightly)
+
+The checks above compare files with APIs. The hosts' own configuration (what the config playbooks set) is checked nightly a different way: `ansible-drift.timer` (02:30 Denver, installed by this playbook) runs `scripts/ansible-drift.sh`, which starts the Semaphore template `ansible-drift`: the playbooks in `ansible/playbooks/ubuntu/drift-check/main.yaml`, with `--check --diff`, never applied. A task that would change something means the host drifted: `homelab_config_drift{check="ansible-<host>"}` is 1, and `ConfigDrift` fires as for the other checks; a failed or unreachable host is 2. The diff of every would-be change is in Semaphore's task history and in `~/.local/state/ansible-drift/last.log` on Athena. `AnsibleDriftCheckStale` fires when the run itself stops.
+
+Only playbooks that are clean in check mode are in the list (read-only command tasks carry `check_mode: false`); its header says how to add one. The secondary BIND (`dns_secondary`) is left out until it is live.
 
 ## Set up
 

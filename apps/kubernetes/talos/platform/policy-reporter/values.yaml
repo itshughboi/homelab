@@ -1,0 +1,19 @@
+# Policy Reporter chart values (argocd/apps/policy-reporter.yaml). Only the metrics: the UI, the
+# plugins and every outside target (Slack, Loki, ...) stay off, which is the chart's default.
+metrics:
+  enabled: true
+  # One series per failing resource, policy and rule, so the dashboard can name them. Passing
+  # results are left out: there are far more of them and the dashboard doesn't need them.
+  mode: detailed
+  filter:
+    status:
+      include: [fail, warn, error]
+
+# The ServiceMonitor (kube-prometheus-stack picks up every one). Its Grafana dashboards are off:
+# the cluster's Grafana is retired and the central one has its own (Talos / Kyverno policies).
+monitoring:
+  enabled: true
+  grafana:
+    namespace: monitoring
+    dashboards:
+      enabled: false

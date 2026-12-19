@@ -20,11 +20,13 @@ services:
         labels: "com.docker.compose.project,com.docker.compose.service"
     command:
       - run
+      - --disable-reporting   # no usage report to stats.grafana.org (docs/5-security/Telemetry.md)
       - --server.http.listen-addr=0.0.0.0:12345
       - --storage.path=/var/lib/alloy/data
       - /etc/alloy/config.alloy
     volumes:
       - ./config.alloy:/etc/alloy/config.alloy:ro
+      - /etc/lab-tls:/etc/lab-tls:ro   # this host's certificate for Loki (lab-tls playbook)
       - alloy_data:/var/lib/alloy/data
       # Read-only log files of json-file containers; the Docker socket is NOT mounted.
       - /var/lib/docker/containers:/var/lib/docker/containers:ro

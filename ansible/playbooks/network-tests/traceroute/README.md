@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # traceroute
 
 Maps the network path from each host to a set of targets, showing every hop with per-hop RTT and packet loss. Used to identify where latency is introduced, verify traffic takes the expected routing path, and diagnose routing asymmetry after network changes.

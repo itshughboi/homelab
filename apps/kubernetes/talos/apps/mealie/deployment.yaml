@@ -24,6 +24,9 @@ spec:
           envFrom:
             - secretRef:
                 name: mealie-env
+            # The Pocket ID client's ID and secret (sso-clients.sh)
+            - secretRef:
+                name: mealie-oidc
           env:
             - name: PUID
               value: "1000"
@@ -33,6 +36,16 @@ spec:
               value: America/Denver
             - name: BASE_URL
               value: https://mealie.hughboi.cc
+            # Sign in with Pocket ID. An account is matched by its email; no account is made for an
+            # email Mealie doesn't know (signup off), so set your Mealie email to your Pocket ID one first.
+            - name: OIDC_AUTH_ENABLED
+              value: "true"
+            - name: OIDC_CONFIGURATION_URL
+              value: https://pocket.hughboi.cc/.well-known/openid-configuration
+            - name: OIDC_PROVIDER_NAME
+              value: Pocket ID
+            - name: OIDC_SIGNUP_ENABLED
+              value: "false"
           volumeMounts:
             - name: data
               mountPath: /app/data

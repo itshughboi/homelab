@@ -1,0 +1,43 @@
+---
+# VS Code Remote (SSH) installs a new server into ~/.vscode-server on every VS Code update and never
+# removes the old ones: 5.8 GB on Athena by 2026-12-17. This keeps the two newest and removes the
+# rest, on every Ubuntu host, as the login user. A server that a running VS Code is using is never
+# removed (it is skipped and goes next week). Also its cached extension installers (re-downloaded
+# when needed). VS Code puts the current server back by itself the next time it connects.
+#
+#   Semaphore: vscode-server-cleanup (weekly, ansible/semaphore/scheduled-jobs.tsv)
+#   CLI:       ansible-playbook playbooks/ubuntu/vscode-server-cleanup/main.yaml [-l athena]
+
+- name: Old VS Code Remote servers
+  hosts: docker:mgmt:runners:tofu_vms:dns_secondary:tailscale_gateway:torrent
+  gather_facts: false
+  become: false
+
+  tasks:
+    - name: Remove all but the two newest servers, and the cached installers
+      ansible.builtin.shell: |
+        set -euo pipefail
+        d="$HOME/.vscode-server"
+        [ -d "$d" ] || { echo "no ~/.vscode-server"; exit 0; }
+        before=$(du -sm "$d" | cut -f1)
+        # cli/servers/Stable-<commit> (current VS Code) and bin/<commit> (older ones)
+        for base in "$d/cli/servers" "$d/bin"; do
+          [ -d "$base" ] || continue
+          ls -1dt "$base"/*/ 2>/dev/null | tail -n +3 | while read -r v; do
+            v=${v%/}
+            if pgrep -u "$(id -u)" -f -- "$v" >/dev/null; then echo "in use, kept: $v"; continue; fi
+            rm -rf -- "$v" && echo "removed: $v"
+          done
+        done
+        rm -rf -- "$d/data/CachedExtensionVSIXs"
+        echo "size: ${before} MB -> $(du -sm "$d" | cut -f1) MB"
+      args:
+        executable: /bin/bash
+      vars:
+        ansible_become: false   # the keyword `become: false` loses to the inventory's ansible_become=yes
+      register: cleanup
+      changed_when: cleanup.stdout is search('removed:')
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: "{{ cleanup.stdout_lines }}"

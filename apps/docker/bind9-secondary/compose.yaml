@@ -1,0 +1,56 @@
+---
+# The secondary BIND on ns2 (the Le Potato, arm64): copies hughboi.cc and its reverse zone from
+# Athena and answers like it, so DNS keeps working when Athena or pve-srv-1 is down.
+# docs/1-networking/DNS-Design.md, phase 6. Deployed by ansible/playbooks/docker/bind9-secondary-deploy.
+# Outside names go to Unbound on the host (Ubuntu's package, 127.0.0.1:5335, unbound.conf here):
+# the Unbound image Athena uses has no arm64 build.
+services:
+  bind9:
+    container_name: bind9
+    # The same image as Athena's (apps/docker/bind9/compose.yaml), pinned by the same digest: the
+    # multi-arch index, so this host pulls its arm64 build. Renovate updates both together.
+    image: ubuntu/bind9:9.20-26.04_stable@sha256:c5361e04a32e46560f44b7a5bb6137ae3ffe9aee6c8102a554dd104360307017
+    command: ["--verbose", "--args", "dns-server", "-g", "-4", ";"]
+    restart: unless-stopped
+    user: root
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        tag: "{{.Name}}"
+        labels: "com.docker.compose.project,com.docker.compose.service"
+    environment:
+      - TZ=America/Denver
+    volumes:
+      - /home/hughboi/bind9/config:/etc/bind:rw
+      - cache:/var/cache/bind
+    network_mode: "host"
+
+  # Metrics (queries, transfers, SERVFAILs) for the cluster's Prometheus, like Athena's at :9119.
+  bind-exporter:
+    container_name: bind-exporter
+    image: prometheuscommunity/bind-exporter:v0.8.0
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    user: "65534:65534"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - --bind.stats-url=http://127.0.0.1:8053/
+      - --bind.stats-groups=server,view
+      - --web.listen-address=10.10.10.9:9119
+    depends_on:
+      - bind9
+    network_mode: "host"
+
+volumes:
+  cache:
+    name: bind9_cache

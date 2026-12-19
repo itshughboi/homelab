@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # audit-listening-ports
 
 Audits TCP/UDP ports listening on non-loopback interfaces across all hosts and flags anything unexpected.

@@ -1,3 +1,7 @@
+---
+tags: [area/talos, type/history]
+---
+
 # 2026-10-21: Hoarder became Karakeep
 
 Moved from `apps/docker/hoarder/README.md`.

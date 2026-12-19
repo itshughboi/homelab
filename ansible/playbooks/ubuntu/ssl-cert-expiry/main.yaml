@@ -149,6 +149,7 @@
         url: "{{ ntfy_url }}"
         method: POST
         headers:
+          Authorization: "Bearer {{ ntfy_token }}"
           Title: "SSL CRITICAL: Certs expiring soon"
           Priority: urgent
           Tags: rotating_light
@@ -166,6 +167,7 @@
         url: "{{ ntfy_url }}"
         method: POST
         headers:
+          Authorization: "Bearer {{ ntfy_token }}"
           Title: "SSL WARNING: Certs expiring within {{ warn_days }} days"
           Priority: high
           Tags: warning

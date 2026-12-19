@@ -1,184 +1,57 @@
+---
+tags: [area/athena, type/readme]
+reviewed: 2026-12-18
+---
+
 # 3. Athena
 
-Athena (10.10.10.8) is the management plane — the VM that replaces your laptop as the control center. The Git server, Ansible UI, and DNS run here. (The reverse proxy / Traefik and the password manager run on **dock-prod**, not Athena.)
+Athena (VM 108 on pve-srv-1, `10.10.10.8`) is the management plane and the bastion: git, the automation that changes the lab, internal DNS, and the keys that go with them. It is what must work to fix or rebuild anything else, so it runs only that. Apps run on Talos; the front door (Traefik) is the edge VM; sign-in and the vault move to the auth VM ([Roadmap](../Roadmap.md), Phase 4).
 
-> ▸ **Build order:** [BUILD.md](../BUILD.md) **Phase 5 (Athena)** — after storage; before OpenTofu (Athena holds its state), Docker and Talos.
+> ▸ **Build order:** [BUILD.md](../BUILD.md), Phase 5: after storage; before OpenTofu's other folders (Athena holds their state), Docker and Talos.
 
----
+## What runs here
 
-## What Runs Here
+Each is a Docker Compose stack under `apps/docker/<name>/`; `apps/docker/deploy-targets.txt` says how a merge deploys it.
 
-| Service | Purpose | URL |
-| --- | --- | --- |
-| Docker | Container runtime for the management services | — |
-| Gitea | Self-hosted Git — source of truth for all IaC; GitHub holds a private push mirror (`homelab-mirror`) | https://gitea.hughboi.cc |
-| Semaphore | Ansible Web UI: runs playbooks from here (it has no schedules of its own: scheduled jobs are started by the scheduled-jobs timers on Athena, `ansible/semaphore/scheduled-jobs.tsv`) | https://semaphore.hughboi.cc |
-| Bind9 | Authoritative LAN DNS — `network_mode: host`, resolves `*.hughboi.cc` internally | 10.10.10.8:53 |
+| Service | What | How you reach it |
+|---|---|---|
+| [Gitea](../../apps/docker/gitea/README.md) | The repo, CI (the runner is its own VM), the container registry. GitHub holds a private mirror and a public filtered copy ([8-gitops](../8-gitops/index.md#github-mirror)) | https://gitea.hughboi.cc through the edge; Argo CD uses `http://10.10.10.8:3000` |
+| [Semaphore](../../apps/docker/semaphore/README.md) | Runs every playbook: deploys on merge, scheduled jobs, by hand. Holds the SSH key to every host and the homelab age key | https://semaphore.hughboi.cc through the edge, Pocket ID sign-in |
+| [BIND](../../apps/docker/bind9/README.md) | Internal DNS: authoritative for `hughboi.cc`, recursive through its Unbound sidecar, query log to Loki. A secondary on the Le Potato (`ns2`, `10.10.10.9`, `apps/docker/bind9-secondary`) is built but not live yet (2026-12-18) | `10.10.10.8:53` (host network, so the address never changes) |
+| [tofu-state](../../apps/docker/tofu-state/README.md) | Postgres with OpenTofu's encrypted state | loopback only; `scripts/tofu.sh` tunnels to it |
+| [docs](../../apps/docker/docs/README.md) | This documentation as a site | https://docs.hughboi.cc |
+| Alloy (`apps/docker/alloy-athena`) | Ships Athena's logs and metrics to the monitor VM, with its lab CA certificate | — |
 
-> [!NOTE]
-> Bind9 runs with `network_mode: host` so it gets the stable host IP `10.10.10.8` directly.
-> This is why it doesn't run in Kubernetes: pod IPs change. The host IP is what every VLAN points to as their DNS server.
+Also on the host, installed by playbooks rather than Compose: the timers of the scheduled jobs and merge-watch (`ansible/playbooks/ubuntu/scheduled-jobs`, `ubuntu/merge-watch`), the hourly drift check (`ubuntu/config-drift`), the repo checkout they run from, and the cluster tools and credentials that make Athena the bastion for Talos (`ubuntu/cluster-access`).
 
-### The Handoff Model
+## Build it
 
-```
-Day 0: Laptop runs Ansible against Athena
-Day 1: Semaphore on Athena runs all future Ansible
-       Laptop retired — never needed again
+Athena's VM is in OpenTofu (`opentofu/bootstrap`, the one folder whose state stays in git, since Athena holds the others'). Normally it comes back from PBS; from nothing:
 
-Code changes → push to Gitea
-Infrastructure changes → Semaphore triggers playbooks  
-Secret changes → SOPS encrypted, pushed to Gitea
-```
+1. The VM: `scripts/tofu.sh bootstrap apply` from the Mac ([opentofu/bootstrap](../../opentofu/bootstrap/README.md)).
+2. The host, from the Mac (before Semaphore exists), in `ansible/`:
 
----
+   ```sh
+   ansible-playbook playbooks/ubuntu/setup-athena/main.yaml -l athena
+   ```
 
-## Bootstrap Athena
+   It installs Docker, OpenTofu and the static `age` and `sops` binaries, clones the repo, pins Athena's resolver to BIND (below), and starts BIND, Gitea and Semaphore.
+3. The homelab age key back in place, in both locations, from Vaultwarden ([sops-secrets.md](../8-gitops/sops-secrets.md#the-keys)).
+4. The other stacks (tofu-state, docs, Alloy) and Semaphore's first run (`apps/docker/semaphore/MANUAL.md`), then the Semaphore templates from git: `scripts/semaphore-templates.sh --apply`.
+5. From then on, playbooks run through Semaphore; the host timers come from their playbooks.
 
-Run from your laptop (before Semaphore exists):
+## Things that bite
 
-```sh
-cd ansible   # ansible.cfg sets the shared inventory, inventories/hosts.ini
-ansible-playbook playbooks/ubuntu/setup-athena/main.yaml -l athena
-```
+- **Athena resolves through BIND only.** systemd-resolved doesn't keep DHCP's server order and once picked Quad9, which can't answer internal names (git and curl then fail with "does not have any RR of the requested type" while `dig @10.10.10.8` works). Netplan's `nameservers:` doesn't survive either: cloud-init rewrites `/etc/netplan/50-cloud-init.yaml` at every boot. `setup-athena` writes a systemd-resolved drop-in (`/etc/systemd/resolved.conf.d/dns.conf`, `DNS=10.10.10.8`) instead. Check: `resolvectl status eth0` shows `Current DNS Server: 10.10.10.8`.
+- **The age key, not apt's.** `apt install age` is dynamically linked and silently fails inside Alpine containers (Semaphore's); `setup-athena` installs the static release binaries. Check: `file /usr/local/bin/age` says "statically linked".
+- **Two copies of the homelab key** (`~/.config/sops/age/keys.txt` and `/etc/sops/age/keys.txt` for Semaphore): replacing the key means both ([sops-secrets.md](../8-gitops/sops-secrets.md#the-keys)).
+- **Semaphore can't deploy itself**: a merge to `apps/docker/semaphore/` is deployed by hand on Athena (`deploy-targets.txt` says how).
+- **Ports are published on Athena's own addresses, not `0.0.0.0`**, and the published-ports firewall lets only the edge VM reach the web ports ([Docker](../6-docker/index.md)).
 
-This installs Docker, OpenTofu, SOPS, age, and all management services on Athena. After it completes, Semaphore is the operator.
+## Pages
 
-Container logs leave Athena through Alloy (`apps/docker/alloy-athena`), which reads Docker's json-file logs. The Docker Loki logging plugin this playbook used to install is retired (2026-11-27) and no compose file needs it.
-
-> [!WARNING]
-> **Pin Athena's own DNS resolver to bind9 explicitly — DHCP's server order isn't reliable, even
-> when DHCP itself is configured correctly.** UniFi's DHCP DNS Server list for this VLAN is
-> correctly ordered (`10.10.10.8, 10.10.10.10, 9.9.9.9` — bind9 first) — the bug is entirely on
-> Athena's side. systemd-resolved doesn't treat DHCP's order as a strict preference; it picked
-> `9.9.9.9` (Quad9) as `Current DNS Server` in practice, which obviously can't resolve
-> internal-only hostnames like `gitea.hughboi.cc`. This breaks anything on Athena doing a plain
-> hostname lookup (git, curl, etc.) with a confusing "does not have any RR of the requested type"
-> error, even though `dig @10.10.10.8 <host>` (bypassing the system resolver) works fine the whole
-> time.
->
-> **Don't fix this via netplan's `nameservers:` block** — it doesn't survive a reboot. Athena's
-> `/etc/netplan/50-cloud-init.yaml` is regenerated by cloud-init on every boot, silently wiping out
-> any manual edit (confirmed: the fix vanished after a routine reboot for an unrelated CPU-type
-> change). Use a **systemd-resolved drop-in** instead — cloud-init doesn't touch this path, so it
-> survives reboots:
->
-> ```sh
-> sudo mkdir -p /etc/systemd/resolved.conf.d
-> sudo tee /etc/systemd/resolved.conf.d/dns.conf > /dev/null <<'EOF'
-> [Resolve]
-> DNS=10.10.10.8
-> FallbackDNS=9.9.9.9
-> EOF
-> sudo systemctl restart systemd-resolved
-> ```
->
-> Verify with `resolvectl status eth0` — `Current DNS Server` should show `10.10.10.8`. If Athena
-> is ever rebuilt from scratch, this systemd-resolved drop-in is applied automatically by the
-> `setup-athena` Ansible playbook (`ansible/playbooks/ubuntu/setup-athena/main.yaml`, "Pin bind9
-> as the preferred DNS resolver") — no manual post-install step needed.
-
----
-
-## SOPS + Age (Secrets Before Anything Else)
-
-The full SOPS + Age workflow (`.sops.yaml`, encrypt/decrypt, what gets encrypted) is documented
-once in [8-gitops/sops-secrets.md](../8-gitops/sops-secrets.md). The **Athena-specific** points:
-
-> [!IMPORTANT]
-> **Run `age-setup.sh` on Athena, not your laptop.** The private key must live on the machine
-> that decrypts secrets at runtime — Athena, since Semaphore runs all playbooks there. Running
-> it on your laptop means Semaphore can't decrypt anything. The `setup-athena` playbook installs
-> the static `age`/`age-keygen` binaries to `/usr/local/bin` for you — **never** `apt install age`
-> by hand as a substitute: apt's build is dynamically linked against glibc and silently fails to
-> exec inside musl-based containers (Alpine — e.g. Semaphore's own image). Verify with
-> `file /usr/local/bin/age` — should say "statically linked."
-
-SSH into Athena after `setup-athena` completes, then run `./scripts/age-setup.sh` from the repo
-clone. It generates the keypair (`~/.config/sops/age/keys.txt`), patches `.sops.yaml`, and tells
-you to commit the **public** key.
-
-> [!NOTE]
-> **Semaphore needs its own copy of the private key**, at `/etc/sops/age/keys.txt` — not
-> `~/.config/sops/age/keys.txt` — since `$HOME` is `chmod 750` and Semaphore's container runs
-> as a different UID that can't traverse into it. See "Deploying from Semaphore" in
-> [sops-secrets.md](../8-gitops/sops-secrets.md) for the copy command. The two copies are not
-> kept in sync automatically — update both if you ever rotate the key.
-
-> [!DANGER]
-> **Back up the private key off-box immediately** — losing it makes every encrypted secret
-> permanently unreadable. (You keep it printed + in a cloud password vault — good.)
-> And if a plaintext secret ever touches Git history, assume it's compromised → rotate it.
-
----
-
-## Bind9 DNS — records from git
-
-DNS records are a file in git, `network/dns/hughboi.cc.tsv`, applied to BIND as signed (TSIG) dynamic updates by `scripts/dns-records.sh` on merge (Semaphore template `dns-records`). The zone is dynamic, so the zone file in git is only a seed. The Terraform integration that came before is retired (`opentofu/_sunset/bind9`); what it did, and how a dynamic zone behaves when its file is edited by hand, is in [Terraform Bind9.md](Terraform%20Bind9.md).
-
-Handy Athena-side check — query Bind9 directly, bypassing AdGuard (useful when DNS seems broken):
-
-```sh
-dig @10.10.10.8 pve-srv-1.hughboi.cc
-```
-
----
-
-## Git Handoff to Gitea
-
-From your laptop or any other client, `origin` should point at Gitea directly:
-
-```sh
-git remote add origin https://gitea.hughboi.cc/hughboi/homelab.git
-git push origin main
-```
-
-GitHub is a push mirror (auto-synced from Gitea, configured under the repo's Mirror Settings). GitHub links in docs are valid and intentional — Gitea is primary.
-
-> [!NOTE]
-> **`gitea.hughboi.cc` now resolves to dock-prod (`10.10.10.10`), not Athena.** Earlier this
-> pointed straight at Athena's own IP, which broke both VPN/Tailscale clients (direct subnet
-> access bypassed Traefik, hit a dead port 443) and Athena itself pulling its own public
-> hostname. Pointing the record at dock-prod instead means every client — LAN, VPN, Athena
-> itself, public — goes through Traefik first, which proxies to Athena over the LAN via the
-> static route in `apps/docker/traefik/data/config.yaml`. `http://10.10.10.8:3000/hughboi/homelab.git`
-> still works as a fallback if Traefik itself is ever down.
-
----
-
-## Semaphore Setup
-
-Access at `https://semaphore.hughboi.cc`. After first login:
-
-1. **Key Store** → Add SSH key (the `homelab-athena_id_ed25519` private key, the one the inventory names)
-2. **Repositories** → Add repository → point to Gitea repo URL
-3. **Inventory** → Add inventory → file: `ansible/inventories/hosts.ini`
-4. **Environment** → Add environment → `{}`
-5. **Task Templates** → apply them from git with `scripts/semaphore-templates.sh` (the list is `ansible/semaphore/templates.json`)
-
-From here, all Ansible runs through Semaphore. Semaphore itself has **no schedules**: a run is started by hand, by deploy-on-merge, or by the schedule in git, `ansible/semaphore/scheduled-jobs.tsv` (timers on Athena), which starts Semaphore templates (the generated list is [Schedules.md](../Schedules.md)).
-
----
-
-## Ansible Playbook Reference
-
-Every live playbook, with its hosts, kind (report / config / deploy / disruptive) and when it was
-last tested, is listed in [`ansible/playbooks/README.md`](../../ansible/playbooks/README.md). The
-operating model: [Ansible.md](Ansible.md).
-
----
-
-## Pocket ID (OIDC / SSO)
-
-Pocket ID is a lightweight OIDC provider that enables SSO across Proxmox, Gitea, Semaphore, and other services — one login for everything.
-
-Set up after Athena is running. See [`../6-docker/Pocket ID - Proxmox.md`](../6-docker/Pocket%20ID%20-%20Proxmox.md) for configuration.
-
----
-
-## Security Notes
-
-- Traefik runs on **dock-prod** (bound to `10.10.10.10`, not `0.0.0.0`) and reverse-proxies to Athena's services over the network — Athena does not run Traefik. See [6-docker/index.md](../6-docker/index.md).
-- `DOCKER-USER` iptables chain is used for host-level firewall rules that Docker can't bypass.
-- Never run Docker services with `--network=host` unless strictly necessary (Bind9 is the deliberate exception).
-- Web UIs are only reachable from VLAN 10 (Management) — never exposed to WAN.
+| Page | What |
+|---|---|
+| [Ansible.md](Ansible.md) | How playbooks run: where they start from, what they manage, where each spec lives |
+| [`ansible/playbooks/README.md`](../../ansible/playbooks/README.md) | Every playbook, its hosts, kind and when it was last tested |
+| [Schedules.md](../Schedules.md) | Everything that runs on a timer |

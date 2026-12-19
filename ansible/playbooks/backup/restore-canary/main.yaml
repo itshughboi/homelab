@@ -1,0 +1,103 @@
+---
+# Restore canary: once a week dock-prod restores the newest database dumps from the restic
+# repository, checks them against the copies on disk, loads every Postgres dump into a throwaway
+# container of the live database's image (no network), and checks every SQLite copy (script:
+# files/restore-canary). A restic backup that runs but cannot be read back, or a dump that does not
+# load, is found within a week (#490, Audit-2026-12 R-07). Reports as "restore-canary-dock-prod"
+# through backup-report: a failure is an urgent ntfy on "restic", no success in 8 days a critical
+# alert (BackupStale / BackupNeverReported).
+#
+# Which dumps: PG_MAP in /etc/restore-canary.conf (dump file = live database container), from
+# restore_canary_pg below. The dumps are unpacked to /var/tmp/restore-canary (local disk) and removed after.
+#
+#   ansible-playbook playbooks/backup/restore-canary/main.yaml        # install + one run now
+#   ansible-playbook playbooks/backup/restore-canary/main.yaml -e run_now=false
+- name: Restore canary (dock-prod)
+  hosts: dock-prod
+  gather_facts: false
+  become: true
+  vars:
+    restore_canary_pg:
+      immich-home.pgdump: immich_postgres
+      immich-2.pgdump: immich_postgres-2
+    run_now: true
+  tasks:
+    - name: Tools
+      ansible.builtin.apt:
+        name: [jq, python3]
+        state: present
+
+    - name: backup-report helper
+      ansible.builtin.copy:
+        src: "{{ backup_report_src }}"
+        dest: /usr/local/sbin/backup-report
+        mode: "0755"
+
+    - name: ntfy server for backup-report
+      ansible.builtin.copy:
+        dest: /etc/backup-report.conf
+        owner: root
+        group: "{{ backup_report_group }}"
+        mode: "0640"   # the ntfy token: root and the jobs' user only
+        content: "{{ backup_report_conf }}"
+
+    - name: Settings
+      ansible.builtin.copy:
+        dest: /etc/restore-canary.conf
+        mode: "0644"
+        content: |
+          # Managed by ansible/playbooks/backup/restore-canary
+          PG_MAP="{% for k, v in restore_canary_pg.items() %}{{ k }}={{ v }}{{ ' ' if not loop.last }}{% endfor %}"
+
+    - name: Script
+      ansible.builtin.copy:
+        src: files/restore-canary
+        dest: /usr/local/sbin/restore-canary
+        mode: "0755"
+
+    - name: Units
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        mode: "0644"
+        content: "{{ item.content }}"
+      loop:
+        - name: restore-canary.service
+          content: |
+            # Managed by ansible/playbooks/backup/restore-canary
+            [Unit]
+            Description=Restore canary: read the newest dumps back from restic and load them
+            Requires=docker.service
+            After=docker.service
+            [Service]
+            Type=oneshot
+            Nice=10
+            IOSchedulingClass=idle
+            TimeoutStartSec=2h
+            ExecStart=/usr/local/sbin/restore-canary
+        - name: restore-canary.timer
+          content: |
+            # Managed by ansible/playbooks/backup/restore-canary
+            # Sunday afternoon: after the dumps (night) and the noon backup, away from the prune (04:00).
+            [Unit]
+            Description=Weekly restore canary
+            [Timer]
+            OnCalendar=Sun *-*-* 14:30:00 America/Denver
+            Persistent=true
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Enable the timer
+      ansible.builtin.systemd:
+        name: restore-canary.timer
+        enabled: true
+        state: started
+        daemon_reload: true
+      when: not ansible_check_mode
+
+    - name: Run once now (fails the play if the canary fails)
+      ansible.builtin.systemd:
+        name: restore-canary.service
+        state: started
+      when: run_now | bool and not ansible_check_mode

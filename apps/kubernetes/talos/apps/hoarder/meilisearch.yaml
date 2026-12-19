@@ -23,6 +23,11 @@ spec:
           env:
             - name: MEILI_NO_ANALYTICS
               value: "true"
+            # Meilisearch sizes its indexing memory from the machine's RAM (two thirds of the node's),
+            # not from this container's limit, and was killed within seconds of starting to rebuild
+            # the index after the move from Docker (OOMKilled, 2026-12-14). This keeps it under the limit.
+            - name: MEILI_MAX_INDEXING_MEMORY
+              value: 768Mb
           envFrom:
             - secretRef:
                 name: hoarder-env
@@ -44,10 +49,10 @@ spec:
           resources:
             requests:
               cpu: 100m
-              memory: 256Mi
-            limits:
-              cpu: 500m
               memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1536Mi
       volumes:
         - name: data
           persistentVolumeClaim:

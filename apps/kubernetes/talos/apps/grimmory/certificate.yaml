@@ -1,0 +1,12 @@
+# Let's Encrypt certificate for the production name. (Traefik's default certificate,
+# platform/traefik/wildcard-cert.yaml, covers *.hughboi.cc too since 2026-12-16; this one stays, so
+# the app doesn't depend on it.)
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: grimmory-hughboi
+  namespace: grimmory
+spec:
+  secretName: grimmory-hughboi-tls
+  dnsNames: [grimmory.hughboi.cc]
+  issuerRef: {name: letsencrypt-production, kind: ClusterIssuer}

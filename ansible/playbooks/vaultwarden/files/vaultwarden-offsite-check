@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Vaultwarden's off-VM copy on Athena (daily, vaultwarden-offsite-check.timer, runs as hughboi).
+# Managed by ansible/playbooks/vaultwarden/backup.yaml. The auth VM uploads each day's encrypted
+# archive and its checksum here (write-only key). This checks the newest one: recent, checksum
+# matches, really age-encrypted (Athena has no key to open it, on purpose), then prunes and reports.
+set -euo pipefail
+DIR=/home/hughboi/backups/vaultwarden
+KEEP_DAYS=90
+MAX_AGE=$((26 * 3600))
+fail() { backup-report vaultwarden-offsite fail "$MAX_AGE" "$1"; exit 1; }
+trap 'fail "line $LINENO: $BASH_COMMAND"' ERR
+cd "$DIR"
+newest=$(ls -t vaultwarden-*.tar.gz.age 2>/dev/null | head -1 || true)
+[ -n "$newest" ] || fail "no archive on Athena"
+age_s=$(( $(date +%s) - $(stat -c %Y "$newest") ))
+[ "$age_s" -le "$MAX_AGE" ] || fail "newest archive $newest is $((age_s / 3600)) h old"
+[ -s "$newest.sha256" ] || fail "$newest has no checksum file"
+sha256sum --quiet -c "$newest.sha256" || fail "$newest does not match its checksum"
+[ "$(head -c 21 "$newest")" = "age-encryption.org/v1" ] || fail "$newest is not an age file"
+find "$DIR" -maxdepth 1 -type f \( -name 'vaultwarden-*.tar.gz.age' -o -name 'vaultwarden-*.tar.gz.age.sha256' \) -mtime +"$KEEP_DAYS" -delete
+count=$(ls vaultwarden-*.tar.gz.age | wc -l)
+echo "vaultwarden off-VM copy ok: $newest ($((age_s / 3600)) h old), $count archives kept"
+backup-report vaultwarden-offsite ok "$MAX_AGE" "$newest, $count archives"

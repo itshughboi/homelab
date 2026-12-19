@@ -7,10 +7,9 @@
  *   - dock-prod host /var/log/*log
  *   - docker container logs (json-file, the "docker" block below)
  *   - UniFi gateway syslog on :1515 (published as 1542)
- *   - AdGuard query log (JSON)
  *
  * Metrics -> Prometheus (10.10.10.12:9090, remote write): the exporters that live on this host's
- * Docker networks (Traefik, unbound-exporter, the Intel GPU and Jellyfin exporters,
+ * Docker networks (Traefik, the Intel GPU and Jellyfin exporters,
  * cAdvisor) and Alloy's own metrics. Same job names, labels and sample limits as when the
  * Prometheus scraped them itself on dock-prod, so the dashboards and alert rules are unchanged.
  */
@@ -20,7 +19,13 @@
 // (alloy_data) and retries while Loki is unreachable.
 loki.write "default" {
   endpoint {
-    url = "http://10.10.10.12:3100/loki/api/v1/push"
+    url = "https://10.10.10.12:3101/loki/api/v1/push"
+    // Mutual TLS with Loki's gate: this host's own lab CA certificate (ansible/playbooks/ubuntu/lab-tls)
+    tls_config {
+      ca_file   = "/etc/lab-tls/ca.crt"
+      cert_file = "/etc/lab-tls/host.crt"
+      key_file  = "/etc/lab-tls/host.key"
+    }
   }
 }
 
@@ -65,59 +70,6 @@ loki.process "unifi" {
   stage.drop {
     expression          = ".*mcad\\[\\d+\\]:.*inform interval.*"
     drop_counter_reason = "unifi_noise"
-  }
-  forward_to = [loki.write.default.receiver]
-}
-
-// ── AdGuard query log (JSON) ────────────────────────────────────────────────
-// Port of the adguard-queries job: parse querylog.json, use AdGuard's own
-// timestamp, derive blocked from Result.IsFiltered, keep low-cardinality labels
-// (client, blocked, qtype). Raw JSON stays as the log body for `| json` in Grafana.
-local.file_match "adguard" {
-  path_targets = [{
-    __address__ = "localhost",
-    __path__    = "/adguard-querylog/querylog.json",
-    job         = "adguard-queries",
-    host        = "dock-prod",
-  }]
-}
-
-loki.source.file "adguard" {
-  targets    = local.file_match.adguard.targets
-  forward_to = [loki.process.adguard.receiver]
-}
-
-loki.process "adguard" {
-  // Extract fields from the JSON line.
-  stage.json {
-    expressions = {
-      timestamp   = "T",
-      query       = "QH",
-      qtype       = "QT",
-      client      = "IP",
-      upstream    = "Upstream",
-      cached      = "Cached",
-      elapsed     = "Elapsed",
-      is_filtered = "Result.IsFiltered",
-    }
-  }
-  // Use AdGuard's own RFC3339Nano timestamp.
-  stage.timestamp {
-    source = "timestamp"
-    format = "RFC3339Nano"
-  }
-  // Derive blocked=true/false from Result.IsFiltered.
-  stage.template {
-    source   = "blocked"
-    template = "{{ if eq .is_filtered \"true\" }}true{{ else }}false{{ end }}"
-  }
-  // Low-cardinality labels only (domain intentionally stays in the JSON body).
-  stage.labels {
-    values = {
-      client  = "",
-      blocked = "",
-      qtype   = "",
-    }
   }
   forward_to = [loki.write.default.receiver]
 }
@@ -200,7 +152,13 @@ loki.process "docker" {
 // sample_limit: the global 2000 of prometheus.yaml, or the job's own where it had one.
 prometheus.remote_write "central" {
   endpoint {
-    url = "http://10.10.10.12:9090/api/v1/write"
+    url = "https://10.10.10.12:9091/api/v1/write"
+    // Mutual TLS with the monitor VM's gate: this host's own lab CA certificate (lab-tls playbook)
+    tls_config {
+      ca_file   = "/etc/lab-tls/ca.crt"
+      cert_file = "/etc/lab-tls/host.crt"
+      key_file  = "/etc/lab-tls/host.key"
+    }
   }
 }
 
@@ -211,15 +169,6 @@ prometheus.scrape "traefik" {
   targets         = [{__address__ = "traefik:8082", instance = "dock-prod"}]
   scrape_interval = "30s"
   sample_limit    = 20000
-  forward_to      = [prometheus.remote_write.central.receiver]
-}
-
-// unbound_exporter sidecar (adguard stack, on the metrics network).
-prometheus.scrape "unbound" {
-  job_name        = "unbound"
-  targets         = [{__address__ = "unbound-exporter:9167"}]
-  scrape_interval = "60s"
-  sample_limit    = 2000
   forward_to      = [prometheus.remote_write.central.receiver]
 }
 
@@ -238,6 +187,17 @@ prometheus.scrape "jellyfin" {
   targets         = [{__address__ = "jellyfin-exporter:8080"}]
   scrape_interval = "15s"
   sample_limit    = 2000
+  forward_to      = [prometheus.remote_write.central.receiver]
+}
+
+// Immich "immich-2" API metrics (IMMICH_TELEMETRY_INCLUDE=all, the server's port 8081, on the metrics
+// network). Over 2000 series, hence the sample limit. Was scraped by the monitor VM's Prometheus
+// through the published port 8091 until 2026-12-17.
+prometheus.scrape "immich_api" {
+  job_name        = "immich_api"
+  targets         = [{__address__ = "immich_server-2:8081", instance = "immich-2"}]
+  scrape_interval = "30s"
+  sample_limit    = 15000
   forward_to      = [prometheus.remote_write.central.receiver]
 }
 

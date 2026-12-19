@@ -93,11 +93,15 @@ the network (WiFi clients, the Synology, the internet, the other Proxmox hosts) 
 | .7 | pve-nas | The NAS box (Proxmox, standalone, not in the cluster): runs only TrueNAS and PBS. Storage network `10.10.40.7`. 32 GB RAM (the 2×16 GB from pve-srv-1: Proxmox ~3, PBS 6–8, TrueNAS ~20; boot disk ext4/LVM, not ZFS, so only TrueNAS caches); it gets the 2×32 GB when the tower is replaced, since a mini PC takes laptop memory. Not built yet |
 | .8 | athena | BIND9 (ns1), Gitea `:3000`, Semaphore |
 | .9 | ns2 | Reserved: second BIND on the Le Potato (`.9` was the old, dead BIND address, so anything still pointing there works again) |
-| .10 | dock-prod | Docker production, AdGuard, UniFi controller `:8443`, monitoring |
+| .10 | dock-prod | Docker production, AdGuard, UniFi controller `:8443`, monitoring. Once dock-prod is retired, the address (and VM ID 110) goes to the second edge VM on pve-nas, the other half of the front door (Roadmap Phase 4) |
 | .11 | runner | Gitea Actions runner VM on pve-srv-1 (ID 111), built by `opentofu/vms` |
 | .12 | monitor | The monitoring VM (ID 112, `opentofu/vms`): Prometheus, Alertmanager, Grafana, Loki, moved off dock-prod. On pve-srv-1 first, moved to a box of its own later, keeping the address |
 | .13 | unifi | The UniFi controller VM (ID 113, `opentofu/vms`): UniFi OS Server, UI `:11443`, device inform `:8080`. Being set up; the controller in use is still the one on dock-prod |
-| .15 | synology | Synology (until it moves off-site) |
+| .14 | edge | The edge VM (ID 114, `opentofu/vms`): Traefik only, the front door for every name (Roadmap Phase 4) |
+| .15 | media | Reserved: the media VM on pve-nas (ID 115): Jellyfin and Immich, with the GPU (Roadmap Phase 4). It was the Synology's address until 2026-12-15 |
+| .16 | auth | The auth VM (ID 116, `opentofu/vms`, DNS name `auth-vm`): Pocket ID, oauth2-proxy, Vaultwarden (Roadmap Phase 4). Being built |
+| .69 | edge-vip | Reserved: the shared address of the two edge VMs (`.14` and, once dock-prod is retired, `.10`), held by keepalived on whichever edge is healthy. Not in use yet: until the second edge exists, every name points at `.14` |
+| .87 | synology | Synology (until it moves off-site; it was .15 until 2026-12-15) |
 | .100–.200 | | DHCP pool |
 | .201–.253 | | Test and throwaway VMs (fixed, above the pool): pbs-test `.206` (VM 206) |
 | .254 | | UXG Max gateway |
@@ -136,7 +140,7 @@ Other networks (OOB 20, Talos 30, Storage 40, IoT 50, Home 60, Guest 70, Tailsca
 | 5 | **Servers mix resolvers** (pve-srv-1, Athena: BIND9 + AdGuard + 9.9.9.9; dock-prod: dead `10.10.10.9` + AdGuard) | Intermittent internal-name failures, timeouts on the dead server, lookups bypassing BIND9 | Management DHCP DNS = `10.10.10.8` only; fix dock-prod's netplan (drop .9); static resolver on Proxmox/TrueNAS/PBS |
 | 6 | **Unbound (behind AdGuard) fails ~1 in 3 cold lookups** (found 2026-10-20). It also tries IPv6 root/TLD servers, which dock-prod can't reach, and runs out of its send budget: SERVFAIL. 692 in 24 h, led by the root (`. NS`) itself | Random "can't be reached" on AdGuard networks (WiFi), slower cold lookups, CI downloads failing | Unbound `do-ip6: no` (A/B: 17 → 0 failures, 2× faster); `verbosity: 1` (was a 3.3 GB log). Then AdGuard optimistic caching |
 | 7 | **Mixed MTU on VLAN 10** (bridge 9000 leaks into Talos/TrueNAS; Athena/dock-prod/PBS pinned 1500) | Fragile: large UDP or tunnels between them break silently | VLAN 10 guests at 1500 (Proxmox `mtu=1500` on net0, or `mtu` in the Talos `LinkConfig`); jumbo only on VLAN 40 (storage NICs) |
-| 8 | **The same subnet on two host interfaces** (`vmbr1` untagged and `vmbr1.10` tagged VLAN 10 = 10.10.10.0/24, plus dock-prod's tagged-VLAN-10 NIC): the in-progress "move Management to VLAN 10" test (`Next.md`) | Two routes for one subnet; ARP can answer on the wrong interface | Finish the move (switch-port native VLAN → Management VLAN 10, host IP onto `vmbr1.10` or the untagged side, one interface per subnet) or roll the test back. Don't run both halves |
+| 8 | **The same subnet on two host interfaces** (`vmbr1` untagged and `vmbr1.10` tagged VLAN 10 = 10.10.10.0/24, plus dock-prod's tagged-VLAN-10 NIC): the in-progress "move Management to VLAN 10" test (#282) | Two routes for one subnet; ARP can answer on the wrong interface | Finish the move (switch-port native VLAN → Management VLAN 10, host IP onto `vmbr1.10` or the untagged side, one interface per subnet) or roll the test back. Don't run both halves |
 | 9 | Athena (the DNS server) gets its IP by DHCP | If DHCP is down at boot, DNS for everything is down | Static address in Athena's netplan (keep the reservation as documentation) |
 | 10 | **Untagged VM NICs are trunks for every VLAN.** On a VLAN-aware bridge (`bridge-vids 2-4094`), a VM NIC without `tag=` receives every VLAN's tagged frames: Cilium on the Talos nodes drops other VLANs' mDNS/SSDP (`VLAN_FILTERED` in Hubble) | Broadcast noise everywhere, and **VLAN isolation is only as strong as each VM**: a compromised VM can add a VLAN sub-interface and join IoT, Storage, … | Give every VM NIC an access VLAN (`tag=<vlan>`), or limit with `trunks=`; finishing the Management → VLAN 10 move makes `tag=10` possible for the Management VMs. Narrow `bridge-vids` to the VLANs in use |
 

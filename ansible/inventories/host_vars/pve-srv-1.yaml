@@ -18,6 +18,8 @@ pve_vm_startup:
   108:  { name: athena,            order: 3, up: 45, down: 120 }  # DNS (BIND), Gitea, Semaphore
   110:  { name: dock-prod,         order: 4, up: 45, down: 180 }  # needs TrueNAS + DNS; many containers to stop
   112:  { name: monitor,           order: 4, up: 30, down: 120 }  # needs DNS; up with dock-prod, so it sees the rest start
+  116:  { name: auth,              order: 4, up: 20, down: 90 }   # sign-in and the vault: needs DNS
+  114:  { name: edge,              order: 4, up: 20, down: 60 }   # Traefik only: needs DNS; nothing to stop but one container
   113:  { name: unifi,             order: 4, up: 30, down: 120 }  # the UniFi controller; the network runs without it, changes and stats need it
   106:  { name: pbs,               order: 5, down: 120 }          # nothing depends on it; the backup jobs: proxmox/backup-jobs.json
   111:  { name: runner,            order: 6, down: 60 }           # CI jobs; needs Gitea (Athena), nothing needs it

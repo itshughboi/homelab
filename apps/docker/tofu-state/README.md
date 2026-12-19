@@ -1,3 +1,7 @@
+---
+tags: [area/docker, type/readme]
+---
+
 # tofu-state
 
 The database that holds OpenTofu's state for the `opentofu/` folders (`vms`, `talos`, `pbs`, and whatever comes next). One Postgres database (`tofu_state`), one schema per folder, on Athena. `opentofu/bootstrap` (Athena's own VM) is the exception: its state stays in git, because Athena can't be rebuilt from a database that runs on Athena.

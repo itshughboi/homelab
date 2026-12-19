@@ -69,12 +69,21 @@ services:
       # failure (2026-12-10). Prune runs at 04:00, away from the backups at 00:00 and 12:00.
       - RUN_ON_STARTUP=false
       - PRUNE_CRON=0 0 4 * * *
+      # daily: stale after 26 h. A prune that keeps failing (the stale lock of November) alerts
+      # instead of quietly letting the repository grow (#489).
+      - POST_COMMANDS_SUCCESS=backup-report restic-prune-dock-prod ok 93600
+      - 'POST_COMMANDS_FAILURE=NTFY_TOPIC=restic backup-report restic-prune-dock-prod fail 93600 "restic prune failed (stale lock?), see: docker logs restic-prune"'
       - RESTIC_REPOSITORY=/restic
       - SKIP_INIT=true   # see the backup service
       - RESTIC_PASSWORD=${RESTIC_PASSWORD}
       - TZ=${TZ}
     volumes:
       - /mnt/truenas/restic:/restic
+      # backup-report (ansible/files/backup-report): metrics for the central Prometheus + an
+      # urgent ntfy on failure. Installed by ansible/playbooks/ubuntu/backup-report.
+      - /usr/local/sbin/backup-report:/usr/local/bin/backup-report:ro
+      - /etc/backup-report.conf:/etc/backup-report.conf:ro
+      - /var/lib/prometheus/node-exporter:/var/lib/prometheus/node-exporter
 
   check:
     container_name: restic-check

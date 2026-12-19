@@ -1,0 +1,3 @@
+# In-cluster mode: the homepage ServiceAccount reads pods/nodes/metrics, which powers the
+# cluster widget and each service's status, CPU and memory.
+mode: cluster

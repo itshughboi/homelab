@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # interface-stats
 
 Audits NIC interface health on each host: link speed, duplex mode, MTU, and error/drop/overrun counters. Flags any interface with non-zero errors so the playbook can be used as a scheduled health check in Semaphore.

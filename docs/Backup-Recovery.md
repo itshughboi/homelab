@@ -1,3 +1,8 @@
+---
+tags: [area/storage, type/reference]
+reviewed: 2026-12-18
+---
+
 # Backup and recovery
 
 > A backup you've never restored from is not a backup, it's a hope.
@@ -15,21 +20,22 @@ critical alert (repeated every 6 h until fixed) if it fails, goes stale or stops
 
 | What | How | Where the copy goes | When | Checked | Alert topic |
 |---|---|---|---|---|---|
-| Athena (108), dock-prod (110), monitor (112), unifi (113) VM images | **PBS** `daily-docker-hosts` | `zfs-backups` on pve-srv-1 | daily 04:30 | PBS verify; `pbs-freshness` hourly (newest snapshot ≤ 26 h) | pbs (+ Proxmox's own → proxmox) |
+| Athena (108), dock-prod (110), runner (111), monitor (112), unifi (113), edge (114), auth (116), torrent (910) VM images (every VM on pve-srv-1 but TrueNAS, PBS and the weekly tailscale-gateway, since 2026-12-17) | **PBS** `daily-docker-hosts` | `zfs-backups` on pve-srv-1 | daily 04:30 | PBS verify; `pbs-freshness` hourly (newest snapshot ≤ 26 h) | pbs (+ Proxmox's own → proxmox) |
 | Talos nodes (901-906), whole VMs including the Longhorn disks | **PBS** `talos-nodes` (mini-PC cluster, added 2026-11-30) | `zfs-backups`, namespace `talos` | daily 05:30 | PBS verify; `pbs-freshness` hourly on pve-srv-2 (newest snapshot ≤ 26 h) | pbs |
 | tailscale-gateway (1000) | **PBS** weekly job | `zfs-backups` | Sun 05:30 | `pbs-freshness` (≤ 8 days) | pbs |
 | dock-prod `/home/hughboi` (bind mounts **and** everything below that lands in `backups/`; minus media and caches, see `apps/docker/restic/excludes.txt`) | **restic** (`apps/docker/restic`) | TrueNAS NFS `The Archive/Restic` | every 12 h; check 10 %/day | restic check | restic |
 | Vaultwarden | `vaultwarden-backup.timer` (`ansible/playbooks/vaultwarden/backup.yaml`) | dock-prod `data/vaultwarden/backups` → restic | daily 08:00 | **test-restore every run** | vaultwarden |
 | Pocket ID | `pocket-id-snapshot` (15 min) + daily check (`docker/pocket-id-backup`) | Athena `backups/pocket-id` (+ Athena PBS) | 15 min | **test-restore daily** | pocket-id |
-| Postgres: Paperless · MariaDB: Grimmory · MySQL: ezBookkeeping | `dock-prod-dumps.timer` (`docker/db-dumps`): real dumps, not live files | `backups/dumps/<date>` → restic, 7 days | daily 23:30 | each dump read back (`pg_restore --list`, "Dump completed", archive listed) | the app's name |
+| Postgres: both Immich databases (Paperless, Grimmory and ezBookkeeping moved to Talos on 2026-12-14, where Longhorn backs up their volumes) | `dock-prod-dumps.timer` (`docker/db-dumps`): real dumps, not live files | `backups/dumps/<date>` → restic, 7 days | daily 23:30 | each dump read back (`pg_restore --list`, "Dump completed", archive listed) | the app's name |
 | Paperless documents | same job: `document_exporter` + data/media volumes | same | daily 23:30 | manifest present | paperless |
 | Named volumes (outside restic): mealie, hoarder | same job: tar of the volume | same | daily 23:30 | archive listed | the app's name |
 | Every other SQLite db under `/home/hughboi/data` (grafana, jellyfin, n8n, freshrss, syncthing, …) | same job: SQLite online backup | same | daily 23:30 | `quick_check` | backups |
 | Athena: Gitea (DB + repos/config), Semaphore DB, OpenTofu state DB (`tofu-state`), BIND zones | `athena-dumps.timer` (`backup/host-backups`), **age-encrypted**, pushed write-only to dock-prod | dock-prod `backups/athena` → restic | daily 23:15 | dumps read back | gitea, semaphore, tofu-state, bind9 |
-| Proxmox host config (`/etc/pve`, network, ssh, apt, …) on every Proxmox host (pve-srv-1 to 4, all four in `BackupNeverReported`) | `pve-config-backup.timer` (`backup/host-backups`), **age-encrypted**, pushed write-only to dock-prod | dock-prod `backups/pve-srv-N` → restic | daily 00:45 | size check | proxmox |
-| Immich (both) | Immich's own nightly DB dump, and since 2026-12-01 a checked `pg_dump` of each instance in `dock-prod-dumps` | `immich/upload/backups` and `backups/dumps` → restic; Immich-eros on TrueNAS | daily | the dump is listed with `pg_restore` | `immich-home`, `immich-eros` on backup-report |
+| Proxmox host config (`/etc/pve`, network, ssh, apt, …) on every Proxmox host (pve-srv-1 to 4, all four in `BackupNeverReported`) | `pve-config-backup.timer` (`backup/host-backups`): to **PBS, encrypted on the host** (key per installation in `host-backups/pbs-keys.sops.yaml`, through its backup-only PBS login), plus an **age-encrypted** tarball kept 14 days on the host; pve-srv-1's also pushed write-only to pve-srv-2 (PBS runs on pve-srv-1) | PBS `host/pve-srv-N` (pve-srv-1 at the top level, the mini PCs in namespace `talos`); pve-srv-2 `/var/backups/peers/pve-srv-1` | daily 00:45 | size check | proxmox |
+| Immich (both) | Immich's own nightly DB dump, and since 2026-12-01 a checked `pg_dump` of each instance in `dock-prod-dumps` | `immich/upload/backups` and `backups/dumps` → restic; immich-2 on TrueNAS | daily | the dump is listed with `pg_restore` | `immich-home`, `immich-2` on backup-report |
 | UniFi | the controller's own automatic backups (`.unf`), inside the `unifi` VM | the VM's daily PBS backup (row above) | daily | PBS verify; `pbs-freshness` | pbs |
 | Restore drill: a whole VM from PBS | `pbs-restore-drill.timer` on pve-srv-1 (`backup/pbs-restore-drill`): the newest backup of Athena restored to scratch VM 9900, booted with its network unplugged, guest agent checked, deleted | – | weekly, Wed 12:00 | **restore + boot every run** | pbs |
+| Restore canary: the restic repository and the database dumps | `restore-canary.timer` on dock-prod (`backup/restore-canary`): restores the newest dumps folder from the newest restic snapshot with `--verify`, compares it with the copies on disk, loads each Postgres dump into a throwaway container of the live database's image (no network) and integrity-checks each SQLite copy | – (restored to the share's `tmp-for-restore/canary`, removed after) | weekly, Sun 14:30 | **restore + load every run** | restic |
 | Talos: the cluster's own backups (paused 2026-11-30 to 2026-12-08: the nodes had no path to the storage network) | Longhorn `backup-daily` (`apps/kubernetes/talos/platform/longhorn/recurring-jobs.yaml`) + etcd CronJob (`platform/etcd-backup/`, snapshots **age-encrypted** to the homelab and Mac keys), over each node's VLAN 40 card | TrueNAS `The Archive/talos` (NFS `10.10.40.5`) | nightly | Longhorn drill 10-20 | `BackupJobMissing` (no success in 26 h) and `BackupJobNeverSucceeded` (`platform/monitoring/homelab-rules.yaml`) |
 | RomM's database (on Talos since 2026-12-09; library, saves and covers are files on TrueNAS `Gaming`) | `romm-db-backup` CronJob (`apps/kubernetes/talos/apps/romm/db-backup.yaml`): `mariadb-dump`, **age-encrypted** like the etcd snapshots | TrueNAS `Gaming/romm/db-backups`, 14 days | nightly 09:15 UTC | the dump must be non-empty | `BackupJobMissing`, `BackupJobNeverSucceeded` |
 | The repo itself (history, the SOPS-encrypted secrets, network policy) | git | Gitea on Athena, the Mac's clone, and the private GitHub copy `itshughboi/homelab-mirror` (Gitea's push mirror, off-site) | every push | `repo-mirror-check` on Athena every 6 h: GitHub is at Gitea's commit and still private | `repo-mirror` (backups) |
@@ -39,7 +45,7 @@ critical alert (repeated every 6 h until fixed) if it fails, goes stale or stops
 `pg_restore` / `mysql` / `tar -xzf` as usual.
 
 > [!CAUTION] Still no off-site copy, and the photos have no verified second copy
-> Everything above ends on pve-srv-1 (PBS disks, TrueNAS disks). TrueNAS ZFS snapshots were seen only on the Restic dataset (daily) and Liyah (weekly); the photo datasets (Epoch-1/2, Eros) and Music have none that could be verified. Open work: TrueNAS snapshot tasks on every dataset, the off-site copy below.
+> Everything above ends on pve-srv-1 (PBS disks, TrueNAS disks). TrueNAS snapshots per dataset are in git since 2026-12-17 (`storage/truenas/snapshots.tsv`, `scripts/truenas-snapshots.sh`): photos daily, weekly and monthly for a year, the live apps hourly. They guard against deletion by mistake, not against losing the pool. Open work: the off-site copy below.
 
 ### Data retention: nothing is lost by accident
 
@@ -71,8 +77,8 @@ be re-acquired goes there: **photos yes, concerts and other downloadable media n
 | Goes off-site | Doesn't |
 |---|---|
 | The restic repository (every app's data, database dumps, encrypted Athena/Proxmox dumps, the permanent archive) | Jellyfin media, concerts, YT audios |
-| Photos: `The Archive/Epoch-1`, `Epoch-2` (Immich), `Liyah` (Immich-eros) | Romm games |
-| `Eros` (irreplaceable, confirmed); `Music`: undecided, depends on its size | PBS VM images (the restic copy + git rebuild the VMs) |
+| Photos: `The Archive/Epoch-1`, `Epoch-2` (Immich), `immich-2` (immich-2) | Romm games |
+| `immich-2` (irreplaceable, confirmed); `Music`: undecided, depends on its size | PBS VM images (the restic copy + git rebuild the VMs) |
 
 Same standard as every other backup: each sync reports through backup-report (stale after 26 h,
 alerts repeat every 6 h).
@@ -88,7 +94,7 @@ The jobs are in git: `proxmox/backup-jobs.json`, compared and applied with `scri
 
 | Job | Schedule | VMs | Target | Keep |
 |---|---|---|---|---|
-| `daily-docker-hosts` | daily 04:30 | 108 (Athena), 110 (dock-prod), 112 (monitor, with its data disk: Prometheus, Loki, Grafana, Alertmanager), 113 (unifi: the UniFi controller and its own automatic backups) | `pbs` | `keep-top`: 7 daily, 8 weekly, 12 monthly, 1 yearly |
+| `daily-docker-hosts` | daily 04:30 | 108 (Athena), 110 (dock-prod), 112 (monitor, with its data disk: Prometheus, Loki, Grafana, Alertmanager), 113 (unifi: the UniFi controller and its own automatic backups), 116 (auth: Pocket ID, oauth2-proxy and Vaultwarden, since 2026-12-16) | `pbs` | `keep-top`: 7 daily, 8 weekly, 12 monthly, 1 yearly |
 | `backup-3ac2f4e0-0b5b` | weekly Sun 05:30 | 1000 (tailscale-gateway) | `pbs` | `keep-top` (same as above) |
 | `talos-nodes` (mini-PC cluster) | daily 05:30 | 901-906 (Talos) | `pbs`, namespace `talos` | `keep-talos`: 7 daily, 4 weekly |
 
@@ -144,10 +150,10 @@ password; it stopped silently when password SSH was turned off, unnoticed for 2 
 | Gap | State |
 |---|---|
 | No off-site copy of VMs, NAS data or Longhorn backups | Open; waits on more storage ([Roadmap](Roadmap.md)) |
-| PBS backups are not encrypted, and there is no second copy of the PBS datastore | Open; both wait for the 40 TB pool |
-| restic: nothing alerts if it stops succeeding | **Closed:** restic and its check report through `backup-report` (`restic-dock-prod`, `restic-check-dock-prod`), so `BackupFailed`, `BackupStale` and `BackupNeverReported` cover it |
+| PBS backups: encrypted on the Proxmox hosts since 2026-12-18 (older ones until pruned); no second copy of the PBS datastore yet | Encryption done; the second copy waits for the 40 TB pool |
+| restic: nothing alerts if it stops succeeding | **Closed:** restic and its check report through `backup-report` (`restic-dock-prod`, `restic-check-dock-prod`, and the prune as `restic-prune-dock-prod`), so `BackupFailed`, `BackupStale` and `BackupNeverReported` cover it |
 | PBS failed-task alerts | **Closed:** PBS sends its task results to ntfy `/pbs` (errors also to Discord) since 2026-11-30 (`ansible/playbooks/proxmox/notifications`), and `pbs-freshness` alerts on a VM whose newest snapshot is too old. Whether the exporter still reports `pbs_up 0` for the unmounted Synology datastore needs a look on the host |
-| Restore drills cover little | A weekly drill restores Athena's newest PBS backup and boots it (`pbs-restore-drill`, Wed 12:00); Vaultwarden and Pocket ID test-restore on every run. Nothing restores dock-prod, a restic path or a database dump on a schedule: the dumps are only read back (Audit-2026-12 R-07) |
+| Restore drills cover little | A weekly drill restores Athena's newest PBS backup and boots it (`pbs-restore-drill`, Wed 12:00); Vaultwarden and Pocket ID test-restore on every run. Since 2026-12-17 a weekly restore canary also reads the newest dumps back out of restic and loads every Postgres dump into a throwaway container (`restore-canary`, Sun 14:30, #490). Nothing restores a whole Docker host yet (Audit-2026-12 R-07) |
 
 What *does* alert today: every job in the table at the top, through `backup-report` and the three backup alerts; the Pocket ID snapshot also through healthchecks.io, if its ping URL is set; and the PBS jobs through Proxmox's and PBS's own notifications. The cluster's etcd and Longhorn backups through `BackupJobMissing` and `BackupJobNeverSucceeded`.
 

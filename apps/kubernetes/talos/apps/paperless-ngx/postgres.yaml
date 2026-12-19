@@ -21,6 +21,10 @@ spec:
           env:
             - name: PGDATA  # volume root has lost+found (ext4); initdb needs an empty dir
               value: /var/lib/postgresql/data/pgdata
+            - name: POSTGRES_DB        # plain here: the Secret is Docker's .env, which doesn't carry these two
+              value: paperless
+            - name: POSTGRES_USER
+              value: paperless
             - name: POSTGRES_PASSWORD  # the secret only carries PAPERLESS_DBPASS (what the webserver reads)
               valueFrom:
                 secretKeyRef:
@@ -32,6 +36,13 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data
+          livenessProbe:   # restarts a hung server; slow and patient so a long checkpoint isn't mistaken for one
+            exec:
+              command: ["pg_isready", "-U", "paperless", "-d", "paperless"]
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 5
           readinessProbe:
             exec:
               command: ["pg_isready", "-U", "paperless", "-d", "paperless"]
@@ -42,7 +53,7 @@ spec:
               cpu: 100m
               memory: 256Mi
             limits:
-              cpu: 500m
+              cpu: "1"            # DBs burst (checkpoints, vacuum): 500m throttled it ~30% of the time
               memory: 512Mi
       volumes:
         - name: data

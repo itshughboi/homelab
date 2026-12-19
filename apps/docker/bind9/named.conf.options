@@ -49,13 +49,15 @@ allow-query {            // If not on this list, Bind will **refuse** the query
     dnssec-validation yes;      // with the explicit trust-anchors above ('auto' = stale built-in key)
 
     // Outside names: forward only, never walk the tree ourselves (plain text to every root, TLD and
-    // authoritative server). First the Unbound sidecar on this host (unbound.conf, 127.0.0.1:5335),
-    // then dock-prod's Unbound: both forward to Quad9 over DNS-over-TLS on reused connections.
+    // authoritative server): everything goes to the Unbound sidecar on this host (unbound.conf,
+    // 127.0.0.1:5335), which forwards to Quad9 over DNS-over-TLS on reused connections. It is the only
+    // forwarder. dock-prod's Unbound was a second one until 2026-12-15: it ran on the same Proxmox
+    // host, so it covered a crash of the sidecar and nothing else. The second resolver is the second
+    // BIND (docs/1-networking/DNS-Design.md, phase 6), with its own Unbound beside it.
     // DNSSEC is still validated here. Not BIND's own DoT: it opens a TLS session per query, 345 ms
     // per cold lookup vs 151 ms through Unbound (measured 2026-10-20). docs/1-networking/DNS-Design.md
     forwarders {
         127.0.0.1 port 5335;
-        10.10.10.10 port 5335;
     };
     forward only;
 

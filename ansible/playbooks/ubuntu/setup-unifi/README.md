@@ -1,3 +1,7 @@
+---
+tags: [area/ansible, type/readme]
+---
+
 # setup-unifi: the UniFi controller VM
 
 The UniFi controller as UniFi OS Server, on its own VM (`unifi`, 10.10.10.13, VM 113 on pve-srv-1, built by `opentofu/vms`). Ubiquiti's installer runs it as a rootless Podman container under its own user; there is no Docker on this VM and no Compose file. It replaced the stack on dock-prod on 2026-12-10 (kept in the repo, retired: `apps/docker/_sunset/unifi`).
