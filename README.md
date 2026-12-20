@@ -2,7 +2,7 @@
 tags: [area/gitops, type/reference]
 ---
 
-> **This is a public snapshot of my private homelab repository** (last taken 2026-12-19 from commit `ebff30e4`). It holds what runs (Compose files, Kubernetes manifests, Ansible, OpenTofu, CI, scripts) and how it is built, with every secret, the security audits and the firewall layout left out. Some links point to files that stay private, and a few names are replaced: `immich-2` is a second, standalone Immich used to test the passed-through GPU. It is published automatically by `scripts/public-export.sh`; nothing is changed here directly, and issues and pull requests are not watched.
+> **This is a public snapshot of my private homelab repository** (last taken 2026-12-19 from commit `2717724a`). It holds what runs (Compose files, Kubernetes manifests, Ansible, OpenTofu, CI, scripts) and how it is built, with every secret, the security audits and the firewall layout left out. Some links point to files that stay private, and a few names are replaced: `immich-2` is a second, standalone Immich used to test the passed-through GPU. It is published automatically by `scripts/public-export.sh`; nothing is changed here directly, and issues and pull requests are not watched.
 
 # Homelab
 
@@ -100,7 +100,7 @@ A service runs on **Docker** (dock-prod or Athena) or on **Talos** (the cluster 
 | Vaultwarden | The real vault, used by every client; passwords stay on the proven tier. |
 | Traefik, BIND9, Gitea, Semaphore, Pocket ID, ntfy, AdGuard, monitoring | Foundations: reverse proxy, DNS, git, deploys, SSO, notifications, alerting. They must work when the cluster doesn't ([Roadmap Phase 3](docs/Roadmap.md#phase-3-docker-down-to-its-essentials)). |
 
-**On Talos:** adguard, ezbookkeeping, fasten-health, freshrss, hoarder, homepage, mealie, paperless-ngx, romm, searxng, syncthing (ntfy, pocket-id and home-assistant retired from the cluster 2026-12-02). Most are fresh instances that prove the app runs there; production data stays on Docker until an app is deliberately migrated (RomM was, on 2026-12-09). Status per app: [apps/kubernetes/talos/README.md](apps/kubernetes/talos/README.md) and [docs/9-talos/11-Apps.md](docs/9-talos/11-Apps.md).
+**On Talos:** adguard, atuin, ezbookkeeping, fasten-health, freshrss, hoarder, homepage, mealie, paperless-ngx, romm, searxng, syncthing (ntfy, pocket-id and home-assistant retired from the cluster 2026-12-02). Most are fresh instances that prove the app runs there; production data stays on Docker until an app is deliberately migrated (RomM was, on 2026-12-09). Status per app: [apps/kubernetes/talos/README.md](apps/kubernetes/talos/README.md) and [docs/9-talos/11-Apps.md](docs/9-talos/11-Apps.md).
 
 ---
 

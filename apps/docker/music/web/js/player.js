@@ -67,7 +67,11 @@ class Player extends EventTarget {
     this.at = i; this.counted = false; this.heard = 0; this.lastTick = null;
     if (this.sleepAfter) { this.sleepAfter = false; this.engine.pause(); this.say('sleep'); }
     ask('scrobble', { id: this.song.id, submission: false }).catch(() => {});
-    this.remember(); this.metadata(); this.say('song');
+    this.remember(); this.metadata(); this.say('song'); this.warm();
+  }
+  warm() {
+    clearTimeout(this.warming);                 // after the song that plays has its own start
+    this.warming = setTimeout(() => this.engine.warm([this.queue[this.at + 1], this.queue[this.at - 1]].filter(Boolean).map((q) => q.song)), 1500);
   }
   tick() {
     const p = this.position, now = Date.now();
@@ -117,7 +121,7 @@ class Player extends EventTarget {
     this.edited();
   }
   clear() { this.engine.pause(); this.queue = []; this.at = -1; this.loaded = false; this.start = 0; this.say('song'); this.edited(); }
-  edited() { this.remember(); if (this.loaded) this.engine.changed(); this.say('queue'); }
+  edited() { this.remember(); if (this.loaded) { this.engine.changed(); this.warm(); } this.say('queue'); }
   mix(list, from) { for (let i = list.length - 1; i > from; i--) { const j = from + Math.floor(Math.random() * (i - from + 1)); [list[i], list[j]] = [list[j], list[i]]; } }
   shuffle() { this.shuffled = true; this.mix(this.queue, this.at + 1); this.edited(); }
   loop() { this.repeat = { off: 'all', all: 'one', one: 'off' }[this.repeat]; store.write('repeat', this.repeat); this.edited(); this.say('state'); }

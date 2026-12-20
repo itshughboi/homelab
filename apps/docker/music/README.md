@@ -34,6 +34,10 @@ The live-show library as a music app: https://music.hughboi.cc. [Navidrome](http
 - `docker ps` on dock-prod: `music` is healthy (that check also creates the account on first start).
 - A first scan of the whole library over NFS takes a while; shows appear as it goes. `docker logs navidrome` shows it.
 
+## Artist pictures
+
+An artist's picture is the `folder.jpg` (or `folder.png`, `poster.jpg`) in their folder on the shares, served through the nugs app. Where there is none the player shows the initial; to give an artist a picture, put a `folder.jpg` there.
+
 ## Try it on your own machine
 
 Needs Docker, Node and Chrome, and a folder of FLAC files laid out as `<artist>/FLAC/<yyyy-mm-dd venue>/`. Make an override outside the repo that points `navidrome-data`'s `/data` at a throwaway folder, and sets `navidrome` to `user: "0:0"` with your folders mounted at `/music/TrueNAS` and `/music/Synology` and a throwaway `/data`, and publishes `127.0.0.1:18099:8080` for `music`; then `docker compose -f compose.yaml -f <override> up -d`.

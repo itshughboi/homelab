@@ -7,6 +7,7 @@ import { Flac, Opus, mediaSegment } from './mux.js';
 const FLAC = 'audio/mp4; codecs="flac"', OPUS = 'audio/mp4; codecs="opus"';
 const MS = globalThis.ManagedMediaSource || globalThis.MediaSource;
 const CHUNK = 1 << 20;                    // a FLAC file is read in pieces: a lost connection costs one
+const HEAD = 1 << 18;                     // the first piece is small, so that the sound starts soon
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export const can = { flac: !!MS?.isTypeSupported(FLAC), opus: !!MS?.isTypeSupported(OPUS) };
@@ -15,7 +16,7 @@ export class Engine extends EventTarget {
   constructor(host, { simple = false } = {}) {
     super();
     this.host = host; this.simple = simple || !can.opus || !can.flac;
-    this.line = []; this.run = 0; this.speed = 0; this.last = null; this.wanted = false; this.volume = 1;
+    this.line = []; this.heads = new Map(); this.run = 0; this.speed = 0; this.last = null; this.wanted = false; this.volume = 1;
     const a = this.audio = this.makeAudio();
     if (this.simple) { this.spare = this.makeAudio(); return; }
     a.disableRemotePlayback = true;       // Safari's ManagedMediaSource asks for it
@@ -233,13 +234,27 @@ export class Engine extends EventTarget {
     if (/json|xml|html/.test(r.headers.get('content-type') || '')) throw new Error('not a sound file: the server refused this song');
     return r;
   }
+  // The first piece of the songs that may be asked for next, so that a skip starts at once.
+  warm(songs) {
+    if (this.simple) return;
+    const urls = songs.map((song) => [this.host.quality(song), song]).filter(([q]) => q.raw).map(([q, song]) => this.host.url(song, q, 0));
+    for (const url of this.heads.keys()) if (!urls.includes(url)) this.heads.delete(url);
+    for (const url of urls) {
+      if (this.heads.has(url)) continue;
+      const got = this.read(url, { Range: `bytes=0-${HEAD - 1}` })
+        .then(async (r) => ({ total: +(/\/(\d+)$/.exec(r.headers.get('content-range') || '')?.[1] || 0), bytes: new Uint8Array(await r.arrayBuffer()) }));
+      got.catch(() => this.heads.delete(url));
+      this.heads.set(url, got);
+    }
+  }
+
   measure(n, ms) { if (n > 100000 && ms > 5) { const v = n / ms * 1000; this.speed = this.speed ? this.speed * 0.6 + v * 0.4 : v; } }
 
   // The file as it is, in ranges; the next one is fetched while this one is being used.
   async flac(item, signal, give, done) {
     const url = this.host.url(item.song, item.quality, 0), size = { all: item.song.size || Infinity };
-    const part = async (from) => {
-      const t = performance.now(), r = await this.read(url, { Range: `bytes=${from}-${from + CHUNK - 1}` }, signal);
+    const part = async (from, length = CHUNK) => {
+      const t = performance.now(), r = await this.read(url, { Range: `bytes=${from}-${from + length - 1}` }, signal);
       const m = /\/(\d+)$/.exec(r.headers.get('content-range') || '');
       if (m) size.all = +m[1];
       const b = new Uint8Array(await r.arrayBuffer());
@@ -247,7 +262,10 @@ export class Engine extends EventTarget {
       if (r.status === 200) size.all = b.length;
       return b;
     };
-    let first = await part(0), info = Flac.head(first);
+    const ready = await this.heads.get(url)?.catch(() => null);
+    if (ready?.total) size.all = ready.total;
+    if (signal.aborted) throw new DOMException('', 'AbortError');
+    let first = ready?.total ? ready.bytes : await part(0, HEAD), info = Flac.head(first);
     while (info?.need || !info) {                             // a big picture sits in front of the sound
       if (first.length >= size.all) throw new Error('not a whole FLAC file');
       const more = await part(first.length), b = new Uint8Array(first.length + more.length);

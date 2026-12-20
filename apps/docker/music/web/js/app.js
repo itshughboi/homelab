@@ -30,7 +30,7 @@ function sheet(title, rows) {
 }
 
 const dateBlock = (iso) => { if (!iso) return null; const d = day(iso); return h('span.date', { 'aria-label': spoken(iso) }, h('b', {}, `${d.mon} ${d.d}`), h('i', {}, d.y)); };
-const badges = (s) => { const f = facts(s); return f ? [f.video && h('span.badge', {}, 'Video'), f.gone && h('span.badge.gone', { title: 'No longer offered where it came from' }, 'Only here')] : []; };
+const badges = (s) => { const f = facts(s); return f ? [f.paid && h('span.badge', { title: 'You paid for this show' }, 'Purchased'), f.video && h('span.badge', {}, 'Video'), f.gone && h('span.badge.gone', { title: 'No longer offered where it came from' }, 'Only here')] : []; };
 
 function card(s, { artist = true } = {}) {
   return h('a.card', { href: link('show/' + s.id), oncontextmenu: (e) => { e.preventDefault(); showMenu(s); } },
@@ -103,7 +103,7 @@ const pages = {
     const md = today(), anniversary = onDay(md), recent = [...shelf.shows].sort((a, b) => b.created.localeCompare(a.created)), played = shelf.shows.filter((s) => s.played).sort((a, b) => b.played.localeCompare(a.played));
     const star = anniversary.at(-1) || [...shelf.shows].filter((s) => s.date).sort((a, b) => b.date.localeCompare(a.date))[0];
     const el = h('div.home', {}, star && hero(star, anniversary.length ? `On this day, ${new Date().getFullYear() - star.year === 0 ? 'this year' : count(new Date().getFullYear() - star.year, 'year') + ' ago'}` : 'Latest show'),
-      shelfRow('Played lately', played.slice(0, 14)), shelfRow('On this day', anniversary.length > 1 ? anniversary.slice(0, -1).reverse() : []),
+      shelfRow('Purchased', shelf.shows.filter((s) => facts(s)?.paid).sort((x, y) => y.date.localeCompare(x.date))), shelfRow('Played lately', played.slice(0, 14)), shelfRow('On this day', anniversary.length > 1 ? anniversary.slice(0, -1).reverse() : []),
       shelfRow('New in the library', recent.slice(0, 18), 'shows/new'), shelfRow('Picked for today', pick()),
       h('section.shelf', {}, h('header', {}, h('h2', {}, 'Artists'), h('a.more', { href: link('artists') }, 'All')), h('div.strip', {}, [...shelf.artists].sort((a, b) => b.shows.length - a.shows.length).slice(0, 14).map(artistCard))));
     return el;
@@ -128,8 +128,7 @@ const pages = {
       if (!hit.length) list.replaceChildren(empty('No show like that', 'Try a city, a venue or a month.'));
     };
     draw();
-    const face = a.shows.find((s) => s.cover);
-    return h('div', {}, h('div.artist-top', {}, face && thumb(face.cover, 640, 'wide'), h('div', {}, h('h1', {}, a.name), h('p.sub', {}, `${count(a.shows.length, 'show')}${years.length ? `, ${years.at(-1)}${years.length > 1 ? ' to ' + years[0] : ''}` : ''}, ${long(a.shows.reduce((n, s) => n + s.duration, 0))}`),
+    return h('div', {}, h('div.artist-top', {}, face(a.name, 'wide'), h('div', {}, h('h1', {}, a.name), h('p.sub', {}, `${count(a.shows.length, 'show')}${years.length ? `, ${years.at(-1)}${years.length > 1 ? ' to ' + years[0] : ''}` : ''}, ${long(a.shows.reduce((n, s) => n + s.duration, 0))}`),
       h('div.acts', {}, h('button.solid', { type: 'button', onclick: tryIt(async () => { const s = a.shows[Math.floor(Math.random() * a.shows.length)]; player.set((await show(s.id)).songs); go('show/' + s.id); }) }, icon('shuffle'), 'A random show'),
         h('button.ghost', { type: 'button', onclick: tryIt(async () => { const r = (await ask('getRandomSongs', { size: 500 })).randomSongs.song || [], mine = r.filter((s) => s.artistId === id).slice(0, 100); if (!mine.length) { const some = await Promise.all(a.shows.slice(0, 8).map((s) => show(s.id))); mine.push(...some.flatMap((s) => s.songs)); } player.set(mine, 0, { shuffle: true }); }) }, icon('play'), 'Shuffle songs')))), tabs, box, list);
   },
@@ -142,7 +141,7 @@ const pages = {
     if (f) extra('show/' + f.id).then((x) => draw(x.sets)).catch(() => {});
     const el = h('article.show', {}, h('header.show-top', {}, thumb(s.cover, 800, 'big', s.artist), h('div.show-t', {},
       s.date && h('p.when', {}, h('b', {}, `${day(s.date).mon} ${day(s.date).d}`), h('i', {}, s.year)), h('h1', {}, s.venue), h('p.sub', {}, h('a', { href: link('artist/' + s.artistId) }, s.artist), s.city && ` in ${s.city}`),
-      h('p.facts', {}, h('span', {}, count(s.songs.length, 'song')), h('span', {}, long(s.duration)), spec && h('span', {}, spec), f?.ok && h('span.ok', { title: 'Every file was read from start to end without an error' }, icon('check'), 'Verified'), f?.gone && h('span.badge.gone', { title: 'No longer offered where it came from' }, 'Only here')),
+      h('p.facts', {}, h('span', {}, count(s.songs.length, 'song')), h('span', {}, long(s.duration)), spec && h('span', {}, spec), f?.paid && h('span', {}, 'Purchased'), f?.ok && h('span.ok', { title: 'Every file was read from start to end without an error' }, icon('check'), 'Verified'), f?.gone && h('span.badge.gone', { title: 'No longer offered where it came from' }, 'Only here')),
       h('div.acts', {}, h('button.solid', { type: 'button', autofocus: true, onclick: () => player.set(s.songs) }, icon('play'), 'Play'), h('button.ghost', { type: 'button', onclick: () => player.set(s.songs, 0, { shuffle: true }) }, icon('shuffle'), 'Shuffle'),
         f?.video && h('a.ghost', { href: '/extra/open/' + f.id, target: '_blank', rel: 'noopener' }, icon('video'), 'Watch'), heart(s), button('more', 'More for this show', () => showMenu(s))))),
     list, h('nav.near', {}, i >= 0 && near[i + 1] && h('a', { href: link('show/' + near[i + 1].id) }, icon('left'), h('span', {}, h('small', {}, 'The show before'), near[i + 1].venue)), i > 0 && h('a.r', { href: link('show/' + near[i - 1].id) }, h('span', {}, h('small', {}, 'The show after'), near[i - 1].venue), icon('right'))));
@@ -219,7 +218,9 @@ const pages = {
       h('p.sub', {}, `${count(shelf.shows.length, 'show')}, ${count(shelf.shows.reduce((n, s) => n + s.songs, 0), 'song')}. `, h('button.text', { type: 'button', onclick: tryIt(async () => { await ask('startScan'); note('Looking for new shows. This can take a few minutes.'); }) }, 'Look for new shows now')));
   },
 };
-const artistCard = (a) => { const s = a.shows.find((x) => x.cover); return h('a.card.face', { href: link('artist/' + a.id) }, thumb(s?.cover, 320, '', a.name), h('span.card-t', {}, h('strong', {}, a.name), h('small', {}, count(a.shows.length, 'show')))); };
+// The artist's own picture (folder.jpg in the library); their initial where there is none, never a show's cover.
+const face = (name, cls = '') => h('span.art' + (cls && '.' + cls), { 'data-i': name[0] }, h('img', { src: '/extra/art/' + encodeURIComponent(name), loading: 'lazy', decoding: 'async', alt: '', onerror: (e) => e.target.remove() }));
+const artistCard = (a) => { return h('a.card.face', { href: link('artist/' + a.id) }, face(a.name), h('span.card-t', {}, h('strong', {}, a.name), h('small', {}, count(a.shows.length, 'show')))); };
 function hero(s, line) {
   const el = h('section.hero', {}, h('a.hero-art', { href: link('show/' + s.id), tabindex: '-1', 'aria-hidden': 'true' }, thumb(s.cover, 800, '', s.artist)), h('div.hero-t', {}, h('p.eyebrow', {}, line), h('p.when', {}, h('b', {}, `${day(s.date).mon} ${day(s.date).d}`), h('i', {}, s.year)), h('h1', {}, h('a', { href: link('show/' + s.id) }, s.artist)), h('p.sub', {}, [s.venue, s.city].filter(Boolean).join(', ')),
     h('div.acts', {}, h('button.solid', { type: 'button', onclick: tryIt(async () => player.set((await show(s.id)).songs)) }, icon('play'), 'Play the show'), h('a.ghost', { href: link('show/' + s.id) }, 'Setlist'))));

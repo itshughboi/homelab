@@ -53,6 +53,7 @@ spec:
 |---|---|---|
 | adguard, argocd, cert-manager, external-dns, oauth2-proxy, storage-exporters, traefik, kubelet-serving-cert-approver | restricted | Pass; enforced since 2026-12-02 |
 | kyverno, policy-reporter | restricted | From the start (2026-12-17): both charts set the restricted settings themselves |
+| atuin | restricted | From the start (2026-12-19) |
 | pyrra | restricted | From the start (2026-12-17). If its chart doesn't set the restricted settings, the pod is refused and Argo CD shows it; then they go into `platform/pyrra/values.yaml` |
 | cilium-secrets, default, kube-node-lease, kube-public | (Talos default) | No pods; covered when the cluster default becomes restricted |
 | kube-system | exempt | Talos exempts it (CoreDNS, the API server's helpers, Cilium, Tetragon, which needs the host's PID namespace and BPF to watch processes) |

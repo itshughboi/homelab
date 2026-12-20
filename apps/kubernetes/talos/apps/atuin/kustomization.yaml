@@ -1,0 +1,16 @@
+# atuin on Talos: sync for shell history. Plain kustomize (Argo CD compatible). Build: kubectl kustomize .
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: atuin            # = the folder name = Argo CD's destination namespace
+resources:
+  - certificate.yaml
+  - deployment.yaml
+  - ingressroute.yaml
+  - namespace.yaml
+  - pvc.yaml
+  - service.yaml
+# Default-deny ingress + the allows every app needs (traefik, monitoring, homepage, own namespace)
+components:
+  - ../../components/default-deny-ingress
+  - ../../components/keep-volumes   # volume claims are never pruned (R-22)
+  - ../../components/fast-failover   # off a dead node in 60 s, not 300 (#215)

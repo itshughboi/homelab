@@ -24,6 +24,7 @@ The scripts need `source talos/lab/env.sh` first.
 | App | What | Address | Sign-in |
 |---|---|---|---|
 | [adguard](apps/adguard/README.md) | Ad-blocking DNS | https://adguard.hughboi.cc | Pocket ID |
+| [atuin](apps/atuin/README.md) | Shell history sync | https://atuin.hughboi.cc | Own |
 | [ezbookkeeping](apps/ezbookkeeping/README.md) | Bookkeeping | https://bookkeeping.hughboi.cc | Own |
 | [fasten-health](apps/fasten-health/README.md) | Health records | https://fastenhealth.hughboi.cc | Own |
 | [freshrss](apps/freshrss/README.md) | RSS reader | https://freshrss.hughboi.cc | Own |

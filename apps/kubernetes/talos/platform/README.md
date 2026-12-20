@@ -20,7 +20,7 @@ What the apps stand on. One folder per component: `values.yaml` is the Helm char
 | `kyverno` | Policies, in audit mode: reports, blocks nothing | [18](../../../../docs/9-talos/18-Policy.md) |
 | `longhorn` | Replicated volumes on the workers' data disks; the nightly backup jobs | [6](../../../../docs/9-talos/06-Storage-Longhorn.md) |
 | `monitoring` | Prometheus and Alertmanager, the homelab's own alert rules, the peer of the central Alertmanager | [10](../../../../docs/9-talos/10-Observability.md) |
-| `network` | Only Longhorn's pods may reach the Storage network; only Traefik and Homepage may call Longhorn's UI, which has no login of its own | [5](../../../../docs/9-talos/05-Networking-Cilium.md) |
+| `network` | Only Longhorn's pods may reach the Storage network; only Traefik and Homepage may call Longhorn's UI, and only their known callers Prometheus and Alertmanager: none of the three has a login of its own | [5](../../../../docs/9-talos/05-Networking-Cilium.md) |
 | `oauth2-proxy` | Pocket ID sign-in for pages with no login of their own | [15](../../../../docs/9-talos/15-SSO.md) |
 | `policy-reporter` | Turns Kyverno's reports into metrics | [18](../../../../docs/9-talos/18-Policy.md) |
 | `pyrra` | Service level objectives as code (`slos/`) | [19](../../../../docs/9-talos/19-SLOs.md) |

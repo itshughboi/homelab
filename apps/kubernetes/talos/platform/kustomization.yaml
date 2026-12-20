@@ -17,6 +17,7 @@ resources:
   - etcd-backup/etcd-backup.yaml
   - network/storage-vlan-egress.yaml
   - network/longhorn-ui.yaml
+  - network/monitoring-api.yaml
 generators:
   - ksops.yaml
 configMapGenerator:

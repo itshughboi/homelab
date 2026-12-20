@@ -1,0 +1,71 @@
+# The cluster's Prometheus and Alertmanager have no login of their own: whoever reaches Alertmanager can
+# silence alerts, and Prometheus shows everything the lab measures. The Pocket ID sign-in sits in Traefik
+# and alertmanager-peer.yaml limits the LoadBalancer address, so both only protect the way in from
+# outside: without this, any pod in the cluster could call them directly (Night-Checks-2026-12-19, N3).
+#
+# CiliumNetworkPolicy and not NetworkPolicy, because callers from outside the pod network arrive with a
+# node's address: the monitor VM's connections to 10.10.30.74 are forwarded by whichever node holds that
+# address (seen in Hubble as remote-node), and so are `kubectl get --raw .../proxy/` queries, which the
+# API server makes. Cilium matches those as entities, never as an ipBlock. So 9093 and 9094 are open to
+# the nodes themselves; loadBalancerSourceRanges in monitoring/alertmanager-peer.yaml is what keeps
+# the rest of the LAN out of that path.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: prometheus-ingress
+  namespace: monitoring
+spec:
+  description: "Prometheus: Traefik (Pocket ID), Pyrra, Homepage, its own namespace and the nodes"
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: prometheus
+      operator.prometheus.io/name: kube-prometheus-stack-prometheus
+  ingress:
+    # Its own metrics and the config-reloader's (8080).
+    - fromEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: monitoring}
+      toPorts:
+        - ports:
+            - {port: "9090", protocol: TCP}
+            - {port: "8080", protocol: TCP}
+    - fromEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: traefik, app.kubernetes.io/name: traefik}
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: pyrra, app.kubernetes.io/name: pyrra}
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: homepage, app: homepage}   # siteMonitor
+      toPorts:
+        - ports:
+            - {port: "9090", protocol: TCP}
+    # The kubelet's health checks and the API server's proxy.
+    - fromEntities: [host, remote-node]
+      toPorts:
+        - ports:
+            - {port: "9090", protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: alertmanager-ingress
+  namespace: monitoring
+spec:
+  description: "Alertmanager: its own namespace, the monitor VM and the nodes"
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: alertmanager
+      alertmanager: kube-prometheus-stack-alertmanager
+  ingress:
+    # Prometheus sends alerts (9093) and reads metrics (9093, and the config-reloader's on 8080).
+    - fromEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: monitoring}
+      toPorts:
+        - ports:
+            - {port: "9093", protocol: TCP}
+            - {port: "8080", protocol: TCP}
+    # The monitor VM through 10.10.30.74: alerts (9093) and gossip (9094). Its own address is only seen
+    # when the node holding 10.10.30.74 is also the one running this pod; otherwise it is a node's.
+    - fromEntities: [host, remote-node]
+      toPorts: &peer-ports
+        - ports:
+            - {port: "9093", protocol: TCP}
+            - {port: "9094", protocol: TCP}
+    - fromCIDR: [10.10.10.12/32]
+      toPorts: *peer-ports

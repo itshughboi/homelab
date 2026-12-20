@@ -1,0 +1,18 @@
+# atuin.hughboi.cc. No Pocket ID in front: the atuin client cannot do that login. It has its own (a session token), registration is
+# closed, and what it stores is encrypted on the Mac. DNS: network/dns/hughboi.cc.tsv.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: atuin
+  namespace: atuin
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`atuin.hughboi.cc`)
+      kind: Rule
+      services:
+        - name: atuin
+          port: 8888
+  tls:
+    secretName: atuin-hughboi-tls

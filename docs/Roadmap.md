@@ -185,3 +185,5 @@ What should stay on Docker even with a cluster (it must work when the cluster do
 | 2026-12-19 | Music player: Navidrome with our own front end (Encore) at music.hughboi.cc (`apps/docker/music`): the concert library, gapless, lossless or smaller copies, phone and TV |
 | 2026-11-30 | Documentation check against the repo: a *State (2026-11-30)* line added under each item that is done, half done or decided differently. The table "Where things stand (2026-10-22)" is left as the record of that day |
 | 2026-12-19 | setbook: a Posters tab: the posters made for single shows, gathered daily from four sources, matched to the shows attended, with the owner's collection (variant, number, price, photo). |
+| 2026-12-19 | setbook: a memory book: your own photos and a note under each show, and a Memories tab of every night you've added to. Private to each account, location data dropped before upload |
+| 2026-12-19 | Only their known callers may reach the cluster's Prometheus and Alertmanager, which have no login of their own (night checks, N3); Longhorn's UI was closed the same way (#825). Next: default-deny per platform namespace |
