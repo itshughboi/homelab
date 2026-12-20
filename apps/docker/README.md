@@ -10,7 +10,7 @@ One folder per service: `compose.yaml`, its config, its secrets encrypted with S
 | Host | Services |
 |---|---|
 | Athena `10.10.10.8` | [gitea](gitea/README.md), [semaphore](semaphore/README.md), [bind9](bind9/README.md), [tofu-state](tofu-state/README.md), [docs](docs/README.md), [alloy-athena](alloy-athena/README.md) |
-| dock-prod `10.10.10.10` | [jellyfin](jellyfin/README.md), [music](music/README.md), [immich](immich/README.md), [restic](restic/README.md), [traefik](traefik/README.md), [alloy-dock-prod](alloy-dock-prod/README.md) |
+| dock-prod `10.10.10.10` | [jellyfin](jellyfin/README.md), [music](music/README.md), [audiolab](audiolab/README.md), [immich](immich/README.md), [restic](restic/README.md), [traefik](traefik/README.md), [alloy-dock-prod](alloy-dock-prod/README.md) |
 | runner `10.10.10.11` | [gitea-runner](gitea-runner/README.md) |
 | monitor `10.10.10.12` | [monitoring](monitoring/README.md), [ntfy](ntfy/README.md) |
 | edge `10.10.10.14` | [edge](edge/README.md) |

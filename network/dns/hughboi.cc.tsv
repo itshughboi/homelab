@@ -35,6 +35,7 @@ truenas	300	A	10.10.10.14	web UI through Traefik on the edge VM; the box itself 
 fastenhealth	300	A	10.10.30.71	Fasten Health on Talos: the cluster's Traefik (apps/kubernetes/talos/apps/fasten-health)
 synology	300	A	10.10.10.14	DSM through Traefik on the edge VM; the box itself is 10.10.10.87
 setbook	300	A	10.10.30.71	setbook on Talos: the cluster's Traefik (apps/kubernetes/talos/apps/setbook)
+setbook-staging	300	A	10.10.30.71	setbook's staging copy (apps/kubernetes/talos/apps/setbook-staging)
 paperless	300	A	10.10.30.71	Paperless-ngx on Talos: the cluster's Traefik (apps/kubernetes/talos/apps/paperless-ngx)
 pbs	300	A	10.10.10.6	PBS itself: own certificate, 443 forwarded to 8007 (docs/5-security/Certificates.md)
 pve-srv-1	300	A	10.10.10.1	the host itself: own certificate, 443 forwarded to 8006

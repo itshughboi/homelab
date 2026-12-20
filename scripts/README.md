@@ -73,6 +73,7 @@ The third column says what a script can change. "with `--apply`" means: without 
 | `truenas-snapshots.sh` | TrueNAS periodic snapshot tasks vs `storage/truenas/snapshots.tsv`: diff, apply (creates and updates, never deletes), export (adopt a task made by hand) | TrueNAS, with `--apply` |
 | `truenas-settings.sh` | TrueNAS system settings vs `storage/truenas/settings.tsv` (usage statistics and crash reports off): diff, apply; a key the running version lacks is reported and skipped (over SSH, TrueNAS's own API) | TrueNAS, with `--apply` |
 | `truenas-nfs.sh` | TrueNAS's NFS shares vs `storage/truenas/nfs-shares.tsv`: which hosts may mount each share and who its clients act as; diff, apply, export (over SSH, TrueNAS's own API) | TrueNAS, with `--apply` |
+| `truenas-smb.sh` | TrueNAS's SMB shares made from git (`storage/truenas/smb-shares.tsv`): shows what is missing, `--apply` creates it (create-only) |
 | `pve-tofu-token.sh` | Proxmox tokens for OpenTofu on pve-srv-1 (`vms`, `pbs`, and the read-only `vms-plan`), into SOPS | Proxmox and a file in git, with `--apply` |
 | `tofu-state-secrets.sh` | The password of OpenTofu's state database and the state encryption key, made at random, into SOPS (once) | Two files in git |
 | `tofu.sh` | OpenTofu for `opentofu/bootstrap`, `vms`, `talos` or `pbs`: the state's secrets and the Proxmox token from SOPS (read-only for plans), an SSH tunnel to the state database on Athena, `tofu fmt`, a plan with a short summary of what changes, and the apply of that exact plan after a yes; `drift` for the hourly check; non-interactive apply for Semaphore | The VMs, with `apply` |
@@ -114,6 +115,7 @@ The third column says what a script can change. "with `--apply`" means: without 
 | `lab-ca.sh` | Makes the lab CA once: the certificate (ansible/files/lab-ca.crt) and its key, encrypted (ansible/lab-ca.sops.yaml) | the two files, you commit them |
 | `alertmanager-peer-cert.sh` | Makes or renews the Talos Alertmanager's certificate for the gossip with the central one (lab CA, one year), as an encrypted Secret | `apps/kubernetes/talos/platform/alertmanager-gossip-tls.sops.yaml`, you commit it |
 | `semaphore-run.sh` | Start one Semaphore template by name, wait, fail if it fails (used by `scheduled-jobs.sh`) | whatever that template does |
+| `setbook-audio-token.sh` | A new token between setbook and its audio worker, piped straight into both SOPS files | the two files, you commit them |
 | `scheduled-jobs.sh` | Start the templates of one cadence (weekly, monthly, quarterly) from `ansible/semaphore/scheduled-jobs.tsv`, or one by name; run by the timers on Athena (`ansible/playbooks/ubuntu/scheduled-jobs`), ntfy on a failure | whatever those templates do |
 
 ### Gitea
@@ -324,6 +326,10 @@ Run this after a rebuild to see what still needs to be set up.
 
 ---
 
+### setbook-audio-token.sh
+
+`scripts/setbook-audio-token.sh` (on the Mac) makes a random `AUDIOLAB_TOKEN` and writes it, encrypted, to `apps/docker/audiolab/.env.sops` and into setbook's secret on Talos. Nothing is printed. Commit both and merge: Argo CD restarts setbook, and the deploy restarts the worker.
+
 ## First-time setup on a new machine
 
 ```bash
@@ -440,6 +446,10 @@ See "Deploying from Semaphore" in [docs/8-gitops/sops-secrets.md](../docs/8-gito
 ### `gitea-registry-logins.sh` — who may pull images from Gitea
 
 `scripts/gitea-registry-logins.sh [runner|setbook]` (on the Mac) makes one Gitea token per client with the scope `read:package` and pipes it into that client's SOPS file: `apps/docker/gitea-runner/docker-config.json.sops` (CI job images) and `apps/kubernetes/talos/apps/setbook/gitea-registry.sops.yaml` (the pod's `imagePullSecrets`). Nothing is printed. Commit the files, merge, and run the Semaphore template `gitea-runner`.
+
+### `truenas-smb.sh` — TrueNAS's SMB shares made from git
+
+Reads `storage/truenas/smb-shares.tsv` and shows which shares are missing; `--apply` creates them. Create-only: it never changes or deletes a share, and the shares made by hand before it are not in the file. Who may read and write is the dataset's access list (`storage/truenas/datasets.tsv`). Run it after `truenas-datasets.sh`.
 
 ### `config-drift.sh` — does the live configuration still match git?
 

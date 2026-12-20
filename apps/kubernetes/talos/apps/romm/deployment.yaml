@@ -34,6 +34,11 @@ spec:
               value: romm-user
             - name: HASHEOUS_API_ENABLED
               value: "true"
+            # Picks up games copied onto the share: nothing watches NFS. The cron is in UTC (03:00 Denver in winter).
+            - name: ENABLE_SCHEDULED_RESCAN
+              value: "true"
+            - name: SCHEDULED_RESCAN_CRON
+              value: "0 10 * * *"
           envFrom:
             - secretRef:
                 name: romm-env
@@ -65,12 +70,14 @@ spec:
               port: 8080
             initialDelaySeconds: 20
             periodSeconds: 15
+            timeoutSeconds: 5
           livenessProbe:
             httpGet:
               path: /api/heartbeat
               port: 8080
             initialDelaySeconds: 40
             periodSeconds: 30
+            timeoutSeconds: 5   # the default of 1 s restarted a slow but healthy RomM (2026-12-19)
           resources:
             requests:
               cpu: 200m

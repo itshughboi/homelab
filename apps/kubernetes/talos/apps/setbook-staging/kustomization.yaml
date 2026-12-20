@@ -1,0 +1,26 @@
+# setbook's staging copy: the same manifests as ../setbook, with its own namespace (so its own
+# database and volume), the image built from setbook's staging branch, and its own address.
+# It reads the same secrets; nothing in it is shared with production at run time.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: setbook-staging
+resources:
+  - ../setbook
+images:
+  - name: gitea.hughboi.cc/hughboi/setbook
+    newTag: staging
+patches:
+  - target: {kind: IngressRoute, name: setbook}
+    patch: |-
+      - {op: replace, path: /spec/routes/0/match, value: "Host(`setbook-staging.hughboi.cc`)"}
+      - {op: replace, path: /spec/routes/1/match, value: "Host(`setbook-staging.hughboi.cc`) && PathPrefix(`/api/machine/`)"}
+      - {op: replace, path: /spec/tls/secretName, value: setbook-staging-hughboi-tls}
+  - target: {kind: Certificate, name: setbook-hughboi}
+    patch: |-
+      - {op: replace, path: /spec/secretName, value: setbook-staging-hughboi-tls}
+      - {op: replace, path: /spec/dnsNames, value: [setbook-staging.hughboi.cc]}
+  - target: {kind: Deployment, name: setbook}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: SETBOOK_POSTERS, value: "off"}

@@ -133,12 +133,24 @@
   },
   {
     "name": "setbook-image",
-    "description": "Build the setbook image on Athena from main and push it to Gitea's registry (:commit and :latest). Then: kubectl -n setbook rollout restart deploy/setbook.",
+    "description": "Build apps/setbook from main (production) on Athena and push it as :commit and :latest. Then: kubectl -n setbook rollout restart deploy/setbook.",
     "playbook": "ansible/playbooks/docker/setbook-image/main.yaml",
     "inventory": "homelab",
     "repository": "homelab",
     "environment": null,
     "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "setbook-image-staging",
+    "description": "Build the setbook-staging branch's copy of apps/setbook on Athena and push it as :commit and :staging. Then: kubectl -n setbook-staging rollout restart deploy/setbook.",
+    "playbook": "ansible/playbooks/docker/setbook-image/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": ["-e", "ref=setbook-staging"],
     "limit": [],
     "allow_override_limit": false,
     "survey_vars": []

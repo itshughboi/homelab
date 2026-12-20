@@ -1,0 +1,37 @@
+# audiolab: setbook's audio worker. Reads the concert shares (read only), and reports checksums,
+# loudness, clipping, dropouts, waveforms and fingerprints to setbook. Nothing reaches into it.
+# The code is apps/setbook/audiolab; a change there alone doesn't redeploy this: raise the tag.
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3", tag: "{{.Name}}", labels: "com.docker.compose.project,com.docker.compose.service"}
+
+services:
+  audiolab:
+    container_name: audiolab
+    image: homelab/audiolab:0.2.0
+    build:
+      context: ../../setbook/audiolab
+    restart: unless-stopped
+    # Analysis is slow on purpose: two cores at most, niced, one file at a time.
+    cpus: 2
+    mem_limit: 3g
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
+    logging: *logging
+    environment:
+      TZ: America/Denver
+      SETBOOK_URL: https://setbook.hughboi.cc
+      AUDIOLAB_TOKEN: ${AUDIOLAB_TOKEN}
+      AUDIOLAB_SCAN_HOURS: "24"
+    volumes:
+      # create_host_path: false = with a share not mounted the container does not start, instead of
+      # finding an empty folder and reporting every recording as missing.
+      - {type: bind, source: /mnt/truenas/jellyfin/Concerts, target: /library/TrueNAS, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: /mnt/jellyfin/Concerts, target: /library/Synology, read_only: true, bind: {create_host_path: false}}
+    networks: [outside]
+
+networks:
+  outside:
+    ipam: {config: [{subnet: 172.16.78.0/29}]}

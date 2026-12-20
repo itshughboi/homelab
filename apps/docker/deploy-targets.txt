@@ -10,6 +10,7 @@
 #
 # service          host       mode    note (shown for manual)
 alloy-athena       athena     plain
+audiolab           dock-prod  sops
 alloy-dock-prod    dock-prod  plain
 bind9              athena     bind9
 docs               athena     plain

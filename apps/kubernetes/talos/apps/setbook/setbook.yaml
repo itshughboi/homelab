@@ -28,6 +28,8 @@ spec:
                 secretKeyRef: {name: setbook-env, key: POSTGRES_PASSWORD}
             - name: DATABASE_URL     # $(POSTGRES_PASSWORD) is filled in by Kubernetes from the line above
               value: postgres://setbook:$(POSTGRES_PASSWORD)@setbook-postgres:5432/setbook?sslmode=disable
+            - name: SETBOOK_TZ       # dates from feeds that give UTC times
+              value: America/Denver
             - name: SETBOOK_LISTEN_URL   # a poster's "Listen to this night" (Encore searches by date)
               value: https://music.hughboi.cc/#/search/{date}
           # SETBOOK_OWNER_EMAIL (secret: the owner's email stays out of the public copy); setlist.fm is
@@ -47,7 +49,7 @@ spec:
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           resources:
             requests: {cpu: 20m, memory: 32Mi}
-            limits: {memory: 256Mi}
+            limits: {memory: 512Mi}
 ---
 apiVersion: v1
 kind: Service

@@ -15,5 +15,22 @@ spec:
       services:
         - name: setbook
           port: 8080
+    # The audio worker on dock-prod: no sign-in page to fill in, so only its address is let through,
+    # and the app checks its token (AUDIOLAB_TOKEN) on every request.
+    - match: Host(`setbook.hughboi.cc`) && PathPrefix(`/api/machine/`)
+      kind: Rule
+      middlewares:
+        - name: from-dock-prod
+      services:
+        - name: setbook
+          port: 8080
   tls:
     secretName: setbook-hughboi-tls
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: from-dock-prod
+spec:
+  ipAllowList:
+    sourceRange: [10.10.10.10/32]

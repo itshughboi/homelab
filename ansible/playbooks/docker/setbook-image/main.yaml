@@ -1,11 +1,12 @@
 ---
-# Build the setbook image (apps/setbook) on Athena and push it to Gitea's container registry as
-# gitea.hughboi.cc/hughboi/setbook:<commit> and :latest. The Talos Deployment pulls :latest on
-# every restart (apps/kubernetes/talos/apps/setbook).
+# Build the setbook image (apps/setbook) on Athena and push it to
+# Gitea's container registry: ref=main as :<commit> and :latest (production), ref=setbook-staging
+# as :<commit> and :staging. The Talos Deployments pull those tags on every restart.
 #
-#   ansible-playbook playbooks/docker/setbook-image/main.yaml        (or Semaphore: setbook-image)
+#   ansible-playbook playbooks/docker/setbook-image/main.yaml [-e ref=setbook-staging]
+#   (or Semaphore: setbook-image, setbook-image-staging)
 #
-# Builds main as it is in Gitea, in its own folder on Athena (never a deploy checkout). The
+# Builds the branch as it is in Gitea, in its own folder on Athena (never a deploy checkout). The
 # registry token (a Gitea token with write:package) is decrypted on the controller, handed to
 # docker login on stdin, and logged out again at the end: it is never written on Athena.
 # Make the token file once: ansible/playbooks/docker/setbook-image/token.sh
@@ -20,8 +21,14 @@
     registry: gitea.hughboi.cc
     image: gitea.hughboi.cc/hughboi/setbook
     token_file: "{{ playbook_dir }}/registry.sops.yaml"
+    ref: main
+    channel: "{{ 'latest' if ref == 'main' else 'staging' }}"
 
   tasks:
+    - name: Only the two release branches are built
+      ansible.builtin.assert:
+        that: ref in ['main', 'setbook-staging']
+
     - name: The registry token (SOPS, on the controller)
       ansible.builtin.command: sops -d --extract '["gitea_package_token"]' {{ token_file | quote }}
       delegate_to: localhost
@@ -36,11 +43,11 @@
       changed_when: false
       check_mode: false
 
-    - name: The main branch from Gitea, in the build folder
+    - name: The branch from Gitea, in the build folder
       ansible.builtin.git:
         repo: "{{ repo_origin.stdout | trim }}"
-        dest: "{{ src_dir }}"
-        version: main
+        dest: "{{ src_dir }}-{{ ref }}"
+        version: "{{ ref }}"
         depth: 1
         force: true
       register: checkout
@@ -51,7 +58,7 @@
 
     - name: Build (web app, then the Go binary with it embedded)
       ansible.builtin.command:
-        cmd: docker build --pull -t {{ image }}:{{ commit }} -t {{ image }}:latest {{ src_dir }}/apps/setbook
+        cmd: docker build --pull -t {{ image }}:{{ commit }} -t {{ image }}:{{ channel }} {{ src_dir }}-{{ ref }}/apps/setbook
       changed_when: true
 
     - name: Push
@@ -65,7 +72,7 @@
 
         - name: Push both tags
           ansible.builtin.command: docker push {{ image }}:{{ item }}
-          loop: ["{{ commit }}", latest]
+          loop: ["{{ commit }}", "{{ channel }}"]
           changed_when: true
       always:
         - name: Log out (no credentials left in ~/.docker on Athena)
@@ -79,7 +86,7 @@
     - name: Remove this image's older tags (each one is in the registry)
       ansible.builtin.shell: |
         set -euo pipefail
-        { docker images {{ image }} --format '{{ "{{.Tag}}" }}' | grep -vx latest || true; } | sed 's|^|{{ image }}:|' | xargs -r docker image rm
+        { docker images {{ image }} --format '{{ "{{.Tag}}" }}' | grep -vxE 'latest|staging' || true; } | sed 's|^|{{ image }}:|' | xargs -r docker image rm
       args:
         executable: /bin/bash
       register: old_tags
@@ -98,5 +105,5 @@
     - name: Result
       ansible.builtin.debug:
         msg: >-
-          pushed {{ image }}:{{ commit }} and :latest. To run it now:
-          kubectl -n setbook rollout restart deploy/setbook
+          pushed {{ image }}:{{ commit }} and :{{ channel }}. To run it now:
+          kubectl -n {{ 'setbook' if ref == 'main' else 'setbook-staging' }} rollout restart deploy/setbook

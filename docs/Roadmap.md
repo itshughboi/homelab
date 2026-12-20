@@ -187,3 +187,4 @@ What should stay on Docker even with a cluster (it must work when the cluster do
 | 2026-12-19 | setbook: a Posters tab: the posters made for single shows, gathered daily from four sources, matched to the shows attended, with the owner's collection (variant, number, price, photo). |
 | 2026-12-19 | setbook: a memory book: your own photos and a note under each show, and a Memories tab of every night you've added to. Private to each account, location data dropped before upload |
 | 2026-12-19 | Only their known callers may reach the cluster's Prometheus and Alertmanager, which have no login of their own (night checks, N3); Longhorn's UI was closed the same way (#825). Next: default-deny per platform namespace |
+| 2026-12-19 | setbook moves to its own repository with `main` (production) and `staging`; a staging copy on Talos, image builds for both branches |

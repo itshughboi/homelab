@@ -36,6 +36,7 @@ The scripts need `source talos/lab/env.sh` first.
 | [romm](apps/romm/README.md) | Games and saves | https://romm.hughboi.cc | Own |
 | [searxng](apps/searxng/README.md) | Web search | https://search.hughboi.cc | None |
 | [setbook](apps/setbook/README.md) | Concert diary | https://setbook.hughboi.cc | Pocket ID |
+| [setbook staging](apps/setbook-staging/README.md) | The next release of setbook, with its own database | https://setbook-staging.hughboi.cc | Pocket ID |
 | [storage-exporters](apps/storage-exporters/README.md) | Storage numbers for Prometheus | – | – |
 | [syncthing](apps/syncthing/README.md) | File sync, unused | https://syncthing.hughboi.cc | Pocket ID |
 

@@ -37,6 +37,7 @@ jobs:
       trivy: ${{ steps.c.outputs.trivy }}
       docs: ${{ steps.c.outputs.docs }}
       js: ${{ steps.c.outputs.js }}
+      setbook: ${{ steps.c.outputs.setbook }}
       tailscale: ${{ steps.c.outputs.tailscale }}
       rules: ${{ steps.c.outputs.rules }}
       tailscale_apply: ${{ steps.c.outputs.tailscale_apply }}
@@ -72,6 +73,7 @@ jobs:
             echo "trivy=$(has '^(apps|opentofu)/')"
             echo "docs=$(has '^docs/')"
             echo "js=$(has '\.js$|^scripts/ci/js-check\.sh$')"
+            echo "setbook=$(has '^apps/setbook/')"
             echo "tailscale=$(has '^network/tailscale/|^scripts/tailscale-')"
             echo "rules=$(has '^apps/docker/monitoring/prometheus/|\.json$|^apps/kubernetes/talos/platform/monitoring/homelab-rules\.yaml$|^\.gitea/workflows/')"
             echo "tailscale_apply=$(has '^network/tailscale/(policy\.hujson|dns\.json)$|^network/dns/hughboi\.cc\.tsv$|^network/unifi/(networks|dhcp|wifi|clients)\.tsv$|^network/unifi/firewall\.yaml$|^proxmox/(backup-jobs|pbs-jobs)\.json$')"
@@ -605,11 +607,42 @@ jobs:
       - name: Export and check
         run: bash scripts/public-export.sh "${RUNNER_TEMP:-/tmp}/public"
 
+  setbook:
+    name: setbook tests
+    needs: changes
+    if: needs.changes.outputs.setbook == 'true'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: {POSTGRES_USER: setbook, POSTGRES_PASSWORD: ci-only, POSTGRES_DB: setbook}
+        options: --health-cmd "pg_isready -U setbook" --health-interval 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version: "1.26", cache: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - name: Server
+        run: cd apps/setbook/api && test -z "$(gofmt -l .)" && go vet ./... && go test ./...
+        env:
+          TEST_DATABASE_URL: postgres://setbook:ci-only@postgres:5432/setbook
+      - name: Web app
+        run: cd apps/setbook/web && npm ci --no-audit --no-fund && npm run build
+      - name: Fieldkit
+        run: cd apps/setbook/fieldkit && npm ci --no-audit --no-fund && npm test && npm run build
+      - name: Audio worker
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg libchromaprint-tools python3-venv >/dev/null
+          cd apps/setbook/audiolab
+          python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q --disable-pip-version-check -r requirements.txt
+          /tmp/venv/bin/python -m unittest
+
   ci-ok:
     name: All checks passed
     # The only required status on main (Settings -> Branches -> main -> status checks). Runs even
     # when something above failed (always()), so the required status is always reported.
-    needs: [changes, yaml-lint, kubeconform, opentofu, ansible-lint, shellcheck, js-check, compose-check, secret-scan, trivy-scan, kyverno-check, sops-coverage, docs-build, tailscale, rules-and-data, docs-check, public-copy]
+    needs: [changes, yaml-lint, kubeconform, opentofu, ansible-lint, shellcheck, js-check, compose-check, secret-scan, trivy-scan, kyverno-check, sops-coverage, docs-build, tailscale, rules-and-data, docs-check, public-copy, setbook]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -635,6 +668,7 @@ jobs:
           R_rules_and_data: ${{ needs['rules-and-data'].result }}
           R_docs_check: ${{ needs['docs-check'].result }}
           R_public_copy: ${{ needs['public-copy'].result }}
+          R_setbook: ${{ needs['setbook'].result }}
         run: |
           fail=0
           for v in $(compgen -e | grep '^R_' | sort); do
@@ -646,7 +680,7 @@ jobs:
             esac
           done
           n=$(compgen -e | grep -c '^R_' || true)
-          [ "$n" -eq 17 ] || { echo "::error::expected 17 job results, got $n (a job missing from env:?)"; fail=1; }
+          [ "$n" -eq 18 ] || { echo "::error::expected 18 job results, got $n (a job missing from env:?)"; fail=1; }
           [ "$fail" = 0 ] || { echo "::error::at least one job did not pass"; exit 1; }
           echo "all green (skipped jobs had nothing to check)"
 
@@ -676,6 +710,7 @@ jobs:
       - docs-build
       - tailscale
       - rules-and-data
+      - setbook
     if: failure()
     steps:
       - name: Ping ntfy
