@@ -1,0 +1,42 @@
+# Music (Encore) on Talos: Navidrome and our own player (web/, no build step). The Docker copy on
+# dock-prod (apps/docker/music) runs until the DNS cutover. Plain kustomize (Argo CD compatible).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: music                    # = the folder name = Argo CD's destination namespace
+resources:
+  - namespace.yaml
+  - storage.yaml
+  - music.yaml
+  - service.yaml
+  - sso-middleware.yaml
+  - certificate.yaml
+  - ingressroute.yaml
+# The player's files, in three ConfigMaps (one per folder); a change to any of them restarts the pod.
+configMapGenerator:
+  - name: music-nginx
+    files: [nginx.conf]
+  - name: music-web
+    files:
+      - web/app.css
+      - web/icon.svg
+      - web/index.html
+      - web/manifest.webmanifest
+      - web/sw.js
+  - name: music-web-js
+    files:
+      - web/js/api.js
+      - web/js/app.js
+      - web/js/arrows.js
+      - web/js/dom.js
+      - web/js/engine.js
+      - web/js/mux.js
+      - web/js/player.js
+      - web/js/store.js
+  - name: music-web-font
+    files:
+      - web/font/OFL.txt
+      - web/font/archivo.woff2
+components:
+  - ../../components/default-deny-ingress
+  - ../../components/keep-volumes   # volume claims are never pruned (R-22)
+  - ../../components/fast-failover   # off a dead node in 60 s, not 300 (#215)

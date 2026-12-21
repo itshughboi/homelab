@@ -128,6 +128,14 @@ http:
       rule: "Host(`semaphore.hughboi.cc`) && Path(`/api/ping`) && (ClientIP(`10.10.30.51`) || ClientIP(`10.10.30.52`) || ClientIP(`10.10.30.53`) || ClientIP(`10.10.30.61`) || ClientIP(`10.10.30.62`) || ClientIP(`10.10.30.63`))"
       entryPoints: [https]
       service: semaphore
+    # The nugs archiver's API, for the Talos music app's three read-only questions (a show's sets, its
+    # video, an artist's picture; apps/kubernetes/talos/apps/music/nginx.conf). Only the Talos nodes (pods
+    # leave masqueraded as their node), only GET, only those paths. Its target is where the archiver runs:
+    # dock-prod now (a LAN pass-through, ansible/playbooks/docker/nugs-api-lan), the torrent VM later.
+    nugs-api:
+      rule: "Host(`nugs-api.hughboi.cc`) && Method(`GET`) && PathRegexp(`^/api/(music|art/[^/]+|show/[0-9A-Za-z_-]+|open/[0-9A-Za-z_-]+)$`) && (ClientIP(`10.10.30.51`) || ClientIP(`10.10.30.52`) || ClientIP(`10.10.30.53`) || ClientIP(`10.10.30.61`) || ClientIP(`10.10.30.62`) || ClientIP(`10.10.30.63`))"
+      entryPoints: [https]
+      service: nugs-api
     # Alertmanager has no login of its own: its UI and API (silences too) are behind Pocket ID.
     # The one exception is /api/v2/alerts for the six Talos nodes: the cluster's Prometheus sends its
     # alerts there (monitoring values.yaml, additionalAlertManagerConfigs) and the Talos Homepage reads
@@ -231,6 +239,10 @@ http:
         serversTransport: dock-prod
         servers:
           - url: "https://10.10.10.10"
+    nugs-api:
+      loadBalancer:
+        servers:
+          - url: "http://10.10.10.10:8765"   # plain HTTP on the LAN, as docs and gitea above
     docs:
       loadBalancer:
         servers:

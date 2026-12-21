@@ -1393,6 +1393,18 @@
     "survey_vars": []
   },
   {
+    "name": "nugs-api-lan",
+    "description": "A LAN address (10.10.10.10:8765) for nugs-api on dock-prod, so the edge can route the Talos music app's three read-only questions. Temporary: goes when the nugs app moves to the torrent VM.",
+    "playbook": "ansible/playbooks/docker/nugs-api-lan/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": true,
+    "survey_vars": []
+  },
+  {
     "name": "lab-tls",
     "description": "Lab CA certificates on every host that talks mutual TLS (Loki first): makes missing keys on the hosts, signs or renews certificates with under 60 days left, restarts their readers. Monthly from scheduled-jobs.",
     "playbook": "ansible/playbooks/ubuntu/lab-tls/main.yaml",

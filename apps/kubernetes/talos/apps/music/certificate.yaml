@@ -1,0 +1,9 @@
+# Let's Encrypt certificate for music.hughboi.cc (DNS-01, so it is issued before the name points here).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: music-hughboi
+spec:
+  secretName: music-hughboi-tls
+  dnsNames: [music.hughboi.cc]
+  issuerRef: {name: letsencrypt-production, kind: ClusterIssuer}

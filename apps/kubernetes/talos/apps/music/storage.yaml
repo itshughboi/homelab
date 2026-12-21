@@ -1,0 +1,51 @@
+# The live-show library, read-only, from TrueNAS: the share "The Archive/Jellyfin" (the folder
+# Concerts in it), through the nodes' storage NICs (10.10.40.x, talos/lab/nodes). The share's
+# allowed hosts are in storage/truenas/nfs-shares.tsv. Navidrome only reads; the PV is mounted
+# read-only too. Retain: nothing on the share is ever deleted by this app.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: music-library
+spec:
+  capacity:
+    storage: 1Ti                 # a label only: NFS does not enforce it
+  accessModes:
+    - ReadOnlyMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:
+    namespace: music
+    name: music-library
+  mountOptions: [ro, hard, nolock]
+  nfs:
+    server: 10.10.40.5
+    path: /mnt/The Archive/Jellyfin
+    readOnly: true
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: music-library
+  namespace: music
+spec:
+  accessModes:
+    - ReadOnlyMany
+  storageClassName: ""
+  volumeName: music-library
+  resources:
+    requests:
+      storage: 1Ti
+---
+# Navidrome's data: accounts, playlists, favourites, play counts, the scan database. Longhorn, never NFS.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: music-data
+  namespace: music
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: longhorn
+  resources:
+    requests:
+      storage: 5Gi

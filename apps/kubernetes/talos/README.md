@@ -29,6 +29,7 @@ The scripts need `source talos/lab/env.sh` first.
 | [fasten-health](apps/fasten-health/README.md) | Health records | https://fastenhealth.hughboi.cc | Own |
 | [freshrss](apps/freshrss/README.md) | RSS reader | https://freshrss.hughboi.cc | Own |
 | [grimmory](apps/grimmory/README.md) | Books | https://grimmory.hughboi.cc | Pocket ID |
+| [music](apps/music/README.md) | Live shows (Encore) | https://music.hughboi.cc (after the cutover) | Pocket ID |
 | [hoarder](apps/hoarder/README.md) | Bookmarks (Karakeep) | https://hoarder.hughboi.cc | Pocket ID |
 | [homepage](apps/homepage/README.md) | Start page | https://home.hughboi.cc | Pocket ID |
 | [mealie](apps/mealie/README.md) | Recipes | https://mealie.hughboi.cc | Pocket ID |

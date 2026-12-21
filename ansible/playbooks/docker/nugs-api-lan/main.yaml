@@ -1,0 +1,60 @@
+---
+# nugs-api answers on the Docker bridge (172.17.0.1:8765) for the nugs-ui container. The Talos music
+# app asks it three read-only questions through the edge's route nugs-api.hughboi.cc, and the edge
+# is another machine: this puts a plain pass-through on dock-prod's LAN address (10.10.10.10:8765)
+# that forwards to the bridge address. nugs-api itself is untouched (it lives in its own repo).
+# The edge route lets only the Talos nodes, GET, and three paths through; nothing else reaches it.
+#
+# Temporary: when the nugs app moves to the torrent VM the route's target changes and this goes
+# (docs/Roadmap.md, the dock-prod table). Run once after the merge:
+#   ansible-playbook playbooks/docker/nugs-api-lan/main.yaml -l dock-prod
+- name: A LAN address for nugs-api, for the edge
+  hosts: dock-prod
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Socket
+      ansible.builtin.copy:
+        content: |
+          # Managed by Ansible (homelab repo, playbooks/docker/nugs-api-lan)
+          [Unit]
+          Description=nugs-api on the LAN address, for the edge
+
+          [Socket]
+          ListenStream=10.10.10.10:8765
+          FreeBind=true
+
+          [Install]
+          WantedBy=sockets.target
+        dest: /etc/systemd/system/nugs-api-lan.socket
+        owner: root
+        group: root
+        mode: "0644"
+      register: sock
+
+    - name: Forwarder
+      ansible.builtin.copy:
+        content: |
+          # Managed by Ansible (homelab repo, playbooks/docker/nugs-api-lan)
+          [Unit]
+          Description=Forward nugs-api-lan.socket to nugs-api on the Docker bridge
+          Requires=nugs-api-lan.socket
+          After=nugs-api-lan.socket
+
+          [Service]
+          ExecStart=/usr/lib/systemd/systemd-socket-proxyd 172.17.0.1:8765
+          DynamicUser=yes
+          PrivateTmp=yes
+          NoNewPrivileges=yes
+        dest: /etc/systemd/system/nugs-api-lan.service
+        owner: root
+        group: root
+        mode: "0644"
+      register: svc
+
+    - name: Socket enabled and running
+      ansible.builtin.systemd:
+        name: nugs-api-lan.socket
+        enabled: true
+        state: "{{ 'restarted' if sock.changed or svc.changed else 'started' }}"
+        daemon_reload: true

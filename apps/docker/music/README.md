@@ -26,6 +26,7 @@ The live-show library as a music app: https://music.hughboi.cc. [Navidrome](http
 - **Sign-in:** Pocket ID at Traefik. nginx then tells Navidrome the listener is `listener`, whatever a request says, so there is no second password. Navidrome believes that header from the player's address only. Account management is refused at nginx.
 - **Data:** `/home/hughboi/data/navidrome` on dock-prod (accounts, playlists, favourites, play counts), in the VM's nightly backup. The library itself can be rebuilt by scanning.
 - **Nothing leaves the house:** usage reports, artist lookups, scrobbling to other services and sharing are off (`docs/5-security/Telemetry.md`).
+- **Moving to Talos (2026-12-20):** `apps/kubernetes/talos/apps/music` is the next home; this copy runs until the cutover there.
 - **Deploy:** on merge (`apps/docker/deploy-targets.txt`, no secrets).
 - **Updates:** images are pinned; Renovate opens the PRs.
 

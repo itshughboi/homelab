@@ -1058,3 +1058,8 @@ html[data-mx-theme="cobalt"] {
   #mix .mx-head { row-gap: 4px; }
   #mix .mx-wan { flex-direction: column; align-items: flex-end; gap: 0; line-height: 1.25; }
 }
+
+/* The Home / Tiles tab bar is hidden (2026-12-20). The tabs stay in settings.yaml, because they are what keeps the
+   stock tiles from loading; the page is drawn by custom.js and nobody needs the switcher. Several selectors, since
+   Homepage draws the bar in the browser. */
+#myTab, #tabs, [role="tablist"] { display: none !important; }

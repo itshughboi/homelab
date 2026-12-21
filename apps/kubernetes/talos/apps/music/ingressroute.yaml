@@ -1,0 +1,27 @@
+# music.hughboi.cc: the Pocket ID sign-in (sso) in front of everything but one static file.
+# DNS (network/dns/hughboi.cc.tsv) points the name at Traefik (10.10.30.71) only at the cutover; until
+# then the name still goes through the edge to the Docker copy on dock-prod.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: music
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`music.hughboi.cc`)
+      kind: Rule
+      middlewares:
+        - name: sso
+      services:
+        - name: music
+          port: 8080
+    # One harmless file without the login, for the Homepage tile's status check (a check through the
+    # login collects cookies until other apps show as down). The longer rule wins.
+    - match: Host(`music.hughboi.cc`) && Path(`/manifest.webmanifest`)
+      kind: Rule
+      services:
+        - name: music
+          port: 8080
+  tls:
+    secretName: music-hughboi-tls
