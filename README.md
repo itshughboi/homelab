@@ -2,7 +2,7 @@
 tags: [area/gitops, type/reference]
 ---
 
-> **This is a public snapshot of my private homelab repository** (last taken 2026-12-23 from commit `4e9ca0b7`). It holds what runs (Compose files, Kubernetes manifests, Ansible, OpenTofu, CI, scripts) and how it is built, with every secret, the security audits and the firewall layout left out. Some links point to files that stay private, and a few names are replaced: `immich-2` is a second, standalone Immich used to test the passed-through GPU. It is published automatically by `scripts/public-export.sh`; nothing is changed here directly, and issues and pull requests are not watched.
+> **This is a public snapshot of my private homelab repository** (last taken 2026-12-24 from commit `650671e9`). It holds what runs (Compose files, Kubernetes manifests, Ansible, OpenTofu, CI, scripts) and how it is built, with every secret, the security audits and the firewall layout left out. Some links point to files that stay private, and a few names are replaced: `immich-2` is a second, standalone Immich used to test the passed-through GPU. It is published automatically by `scripts/public-export.sh`; nothing is changed here directly, and issues and pull requests are not watched.
 
 # Homelab
 

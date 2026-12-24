@@ -38,6 +38,7 @@ jobs:
       docs: ${{ steps.c.outputs.docs }}
       js: ${{ steps.c.outputs.js }}
       setbook: ${{ steps.c.outputs.setbook }}
+      liftr: ${{ steps.c.outputs.liftr }}
       tailscale: ${{ steps.c.outputs.tailscale }}
       rules: ${{ steps.c.outputs.rules }}
       tailscale_apply: ${{ steps.c.outputs.tailscale_apply }}
@@ -74,6 +75,7 @@ jobs:
             echo "docs=$(has '^docs/')"
             echo "js=$(has '\.js$|^scripts/ci/js-check\.sh$')"
             echo "setbook=$(has '^apps/setbook/')"
+            echo "liftr=$(has '^apps/liftr/')"
             echo "tailscale=$(has '^network/tailscale/|^scripts/tailscale-')"
             echo "rules=$(has '^apps/docker/monitoring/prometheus/|\.json$|^apps/kubernetes/talos/platform/monitoring/homelab-rules\.yaml$|^\.gitea/workflows/')"
             echo "tailscale_apply=$(has '^network/tailscale/(policy\.hujson|dns\.json)$|^network/dns/hughboi\.cc\.tsv$|^network/unifi/(networks|dhcp|wifi|clients)\.tsv$|^network/unifi/firewall\.yaml$|^proxmox/(backup-jobs|pbs-jobs)\.json$')"
@@ -638,11 +640,30 @@ jobs:
           python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q --disable-pip-version-check -r requirements.txt
           /tmp/venv/bin/python -m unittest
 
+  liftr:
+    name: liftr tests
+    needs: changes
+    if: needs.changes.outputs.liftr == 'true'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: {POSTGRES_USER: liftr, POSTGRES_PASSWORD: ci-only, POSTGRES_DB: liftr}
+        options: --health-cmd "pg_isready -U liftr" --health-interval 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version: "1.26", cache: false}
+      - name: Server (formatting, vet, tests against Postgres)
+        run: cd apps/liftr && test -z "$(gofmt -l .)" && go vet ./... && go test ./...
+        env:
+          TEST_DATABASE_URL: postgres://liftr:ci-only@postgres:5432/liftr
+
   ci-ok:
     name: All checks passed
     # The only required status on main (Settings -> Branches -> main -> status checks). Runs even
     # when something above failed (always()), so the required status is always reported.
-    needs: [changes, yaml-lint, kubeconform, opentofu, ansible-lint, shellcheck, js-check, compose-check, secret-scan, trivy-scan, kyverno-check, sops-coverage, docs-build, tailscale, rules-and-data, docs-check, public-copy, setbook]
+    needs: [changes, yaml-lint, kubeconform, opentofu, ansible-lint, shellcheck, js-check, compose-check, secret-scan, trivy-scan, kyverno-check, sops-coverage, docs-build, tailscale, rules-and-data, docs-check, public-copy, setbook, liftr]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -669,6 +690,7 @@ jobs:
           R_docs_check: ${{ needs['docs-check'].result }}
           R_public_copy: ${{ needs['public-copy'].result }}
           R_setbook: ${{ needs['setbook'].result }}
+          R_liftr: ${{ needs['liftr'].result }}
         run: |
           fail=0
           for v in $(compgen -e | grep '^R_' | sort); do
@@ -680,7 +702,7 @@ jobs:
             esac
           done
           n=$(compgen -e | grep -c '^R_' || true)
-          [ "$n" -eq 18 ] || { echo "::error::expected 18 job results, got $n (a job missing from env:?)"; fail=1; }
+          [ "$n" -eq 19 ] || { echo "::error::expected 19 job results, got $n (a job missing from env:?)"; fail=1; }
           [ "$fail" = 0 ] || { echo "::error::at least one job did not pass"; exit 1; }
           echo "all green (skipped jobs had nothing to check)"
 
@@ -711,6 +733,7 @@ jobs:
       - tailscale
       - rules-and-data
       - setbook
+      - liftr
     if: failure()
     steps:
       - name: Ping ntfy

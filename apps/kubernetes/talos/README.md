@@ -33,6 +33,7 @@ The scripts need `source talos/lab/env.sh` first.
 | [hoarder](apps/hoarder/README.md) | Bookmarks (Karakeep) | https://hoarder.hughboi.cc | Pocket ID |
 | [homepage](apps/homepage/README.md) | Start page | https://home.hughboi.cc | Pocket ID |
 | [mealie](apps/mealie/README.md) | Recipes | https://mealie.hughboi.cc | Pocket ID |
+| [liftr](apps/liftr/README.md) | Workout and body-weight log | https://liftr.hughboi.cc | Pocket ID |
 | [paperless-ngx](apps/paperless-ngx/README.md) | Documents | https://paperless.hughboi.cc | Own |
 | [romm](apps/romm/README.md) | Games and saves | https://romm.hughboi.cc | Own |
 | [searxng](apps/searxng/README.md) | Web search | https://search.hughboi.cc | None |

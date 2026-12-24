@@ -90,7 +90,7 @@ The third column says what a script can change. "with `--apply`" means: without 
 | `merge-watch.sh` | Every minute on Athena: when main moved and CI passed, run `deploy-on-merge.sh` and `apply-on-merge.sh` for the new commits (plan only until switched to live); replaces CI's deploy jobs so CI holds no Semaphore token | starts Semaphore tasks (live) |
 | `merge-watch-token.sh` | Store the Semaphore token `merge-watch.sh` uses in `ansible/semaphore/merge-watch.sops.yaml` (hidden prompt) | a file in git |
 | `gitea-read-token.sh` | Make the read-only Gitea token `merge-watch.sh` reads CI's result with (on Athena, straight into `ansible/semaphore/gitea-read.sops.yaml`) | a token in Gitea, a file in git |
-| `gitea-registry-logins.sh` | Make the read-only registry logins of the CI runner and setbook (on Athena, straight into their SOPS files) | two tokens in Gitea, two files in git |
+| `gitea-registry-logins.sh` | Make the read-only registry logins of the CI runner, setbook and liftr (on Athena, straight into their SOPS files) | one token in Gitea and one file in git per client |
 | `config-drift.sh` | Hourly on Athena: does live configuration still match git | nothing |
 | `ansible-drift.sh` | Nightly on Athena: do the hosts still match their playbooks? Runs the Semaphore template `ansible-drift` (`--check --diff`, never applied) and writes each host's result as `homelab_config_drift{check="ansible-<host>"}` for the ConfigDrift alerts | nothing (`--metrics FILE` writes the metrics) |
 | `root-tfa.sh` | Does `root@pam` still have TOTP and recovery keys on Proxmox and PBS (read-only; part of the hourly drift check) | nothing |
@@ -445,7 +445,7 @@ See "Deploying from Semaphore" in [docs/8-gitops/sops-secrets.md](../docs/8-gito
 
 ### `gitea-registry-logins.sh` — who may pull images from Gitea
 
-`scripts/gitea-registry-logins.sh [runner|setbook]` (on the Mac) makes one Gitea token per client with the scope `read:package` and pipes it into that client's SOPS file: `apps/docker/gitea-runner/docker-config.json.sops` (CI job images) and `apps/kubernetes/talos/apps/setbook/gitea-registry.sops.yaml` (the pod's `imagePullSecrets`). Nothing is printed. Commit the files, merge, and run the Semaphore template `gitea-runner`.
+`scripts/gitea-registry-logins.sh [runner|setbook|liftr]` (on the Mac; no argument: runner and setbook) makes one Gitea token per client with the scope `read:package` and pipes it into that client's SOPS file: `apps/docker/gitea-runner/docker-config.json.sops` (CI job images) and `apps/kubernetes/talos/apps/setbook/gitea-registry.sops.yaml` (the pod's `imagePullSecrets`). Nothing is printed. Commit the files, merge, and run the Semaphore template `gitea-runner`.
 
 ### `truenas-smb.sh` — TrueNAS's SMB shares made from git
 

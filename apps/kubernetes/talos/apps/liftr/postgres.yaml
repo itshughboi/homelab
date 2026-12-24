@@ -1,0 +1,74 @@
+# liftr's database: one PostgreSQL, data on Longhorn (backed up nightly with the other volumes).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: liftr-postgres
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: longhorn
+  resources:
+    requests:
+      storage: 2Gi  # workouts and body weight are small
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: liftr-postgres
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: liftr-postgres}
+  template:
+    metadata:
+      labels: {app: liftr-postgres}
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70              # postgres in the alpine image
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          env:
+            - name: PGDATA         # the volume root has lost+found; initdb needs an empty folder
+              value: /var/lib/postgresql/data/pgdata
+            - {name: POSTGRES_DB, value: liftr}
+            - {name: POSTGRES_USER, value: liftr}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: liftr-env, key: POSTGRES_PASSWORD}
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "liftr", "-d", "liftr"]
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+            - {name: run, mountPath: /var/run/postgresql}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: liftr-postgres
+        - name: run
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: liftr-postgres
+spec:
+  selector: {app: liftr-postgres}
+  ports:
+    - port: 5432
+      targetPort: 5432

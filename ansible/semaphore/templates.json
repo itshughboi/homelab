@@ -144,6 +144,18 @@
     "survey_vars": []
   },
   {
+    "name": "liftr-image",
+    "description": "Build apps/liftr from main on Athena and push it as :commit and :latest. Then: kubectl -n liftr rollout restart deploy/liftr.",
+    "playbook": "ansible/playbooks/docker/liftr-image/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": null,
+    "arguments": [],
+    "limit": [],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
     "name": "setbook-image-staging",
     "description": "Build the setbook-staging branch's copy of apps/setbook on Athena and push it as :commit and :staging. Then: kubectl -n setbook-staging rollout restart deploy/setbook.",
     "playbook": "ansible/playbooks/docker/setbook-image/main.yaml",

@@ -1,0 +1,108 @@
+---
+# Build the liftr image (apps/liftr) on Athena from main and push it to Gitea's container registry as
+# :<commit> and :latest. The Talos Deployment pulls :latest on every restart.
+#
+#   ansible-playbook playbooks/docker/liftr-image/main.yaml
+#   (or Semaphore: liftr-image)
+#
+# Builds the branch as it is in Gitea, in its own folder on Athena (never a deploy checkout). The
+# registry token (a Gitea token with write:package) is decrypted on the controller, handed to
+# docker login on stdin, and logged out again at the end: it is never written on Athena. It is
+# setbook-image's token file (one write token for the registry): ansible/playbooks/docker/setbook-image/token.sh
+
+- name: Build and push the liftr image
+  hosts: athena
+  gather_facts: false
+  become: false
+  vars:
+    ansible_become: false
+    src_dir: /home/hughboi/build/liftr-src
+    registry: gitea.hughboi.cc
+    image: gitea.hughboi.cc/hughboi/liftr
+    token_file: "{{ playbook_dir }}/../setbook-image/registry.sops.yaml"
+    ref: main
+    channel: latest
+
+  tasks:
+    - name: Only main is built
+      ansible.builtin.assert:
+        that: ref == 'main'
+
+    - name: The registry token (SOPS, on the controller)
+      ansible.builtin.command: sops -d --extract '["gitea_package_token"]' {{ token_file | quote }}
+      delegate_to: localhost
+      register: token
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Where Athena's own checkout fetches from (Gitea over SSH, its read-only deploy key)
+      ansible.builtin.command: git -C /home/hughboi/homelab remote get-url origin
+      register: repo_origin
+      changed_when: false
+      check_mode: false
+
+    - name: The branch from Gitea, in the build folder
+      ansible.builtin.git:
+        repo: "{{ repo_origin.stdout | trim }}"
+        dest: "{{ src_dir }}-{{ ref }}"
+        version: "{{ ref }}"
+        depth: 1
+        force: true
+      register: checkout
+
+    - name: The commit being built
+      ansible.builtin.set_fact:
+        commit: "{{ checkout.after[:12] }}"
+
+    - name: Build (the tests run inside the build; a failing one stops it)
+      ansible.builtin.command:
+        cmd: docker build --pull -t {{ image }}:{{ commit }} -t {{ image }}:{{ channel }} {{ src_dir }}-{{ ref }}/apps/liftr
+      changed_when: true
+
+    - name: Push
+      block:
+        - name: Log in to the registry (token on stdin)
+          ansible.builtin.command:
+            cmd: docker login {{ registry }} -u hughboi --password-stdin
+            stdin: "{{ token.stdout }}"
+          no_log: true
+          changed_when: false
+
+        - name: Push both tags
+          ansible.builtin.command: docker push {{ image }}:{{ item }}
+          loop: ["{{ commit }}", "{{ channel }}"]
+          changed_when: true
+      always:
+        - name: Log out (no credentials left in ~/.docker on Athena)
+          ansible.builtin.command: docker logout {{ registry }}
+          changed_when: false
+          failed_when: false
+
+    # Athena keeps only :latest of this image (the next build starts from it) and a week of build
+    # cache: every pushed commit tag is in the registry, and stacked up they filled Athena's disk
+    # (2026-12-17: 6 GB of old images and 8 GB of build cache).
+    - name: Remove this image's older tags (each one is in the registry)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        { docker images {{ image }} --format '{{ "{{.Tag}}" }}' | grep -vxE 'latest' || true; } | sed 's|^|{{ image }}:|' | xargs -r docker image rm
+      args:
+        executable: /bin/bash
+      register: old_tags
+      changed_when: old_tags.stdout | length > 0
+
+    - name: Build cache older than a week, and untagged images
+      ansible.builtin.shell: |
+        set -euo pipefail
+        docker builder prune -f --filter until=168h
+        docker image prune -f
+      args:
+        executable: /bin/bash
+      register: pruned
+      changed_when: "pruned.stdout is search('reclaimed space: [1-9]')"
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: >-
+          pushed {{ image }}:{{ commit }} and :{{ channel }}. To run it now:
+          kubectl -n liftr rollout restart deploy/liftr

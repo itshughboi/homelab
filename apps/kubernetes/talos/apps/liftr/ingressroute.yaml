@@ -1,0 +1,20 @@
+# liftr.hughboi.cc (DNS: network/dns/hughboi.cc.tsv, the cluster's Traefik at 10.10.30.71). Every
+# request goes through the Pocket ID sign-in (sso); /healthz is answered by the app and Homepage
+# reaches it inside the cluster, not through here.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: liftr
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`liftr.hughboi.cc`)
+      kind: Rule
+      middlewares:
+        - name: sso
+      services:
+        - name: liftr
+          port: 8080
+  tls:
+    secretName: liftr-hughboi-tls

@@ -318,6 +318,12 @@
       description: Concerts I've been to
       icon: mdi-ticket-confirmation-outline
       siteMonitor: http://setbook.setbook.svc.cluster.local:8080/healthz
+  # The workout log (apps/liftr); /healthz is outside the sign-in, the rest is behind it.
+  - Liftr:
+      href: https://liftr.hughboi.cc
+      description: Workouts and weight
+      icon: mdi-dumbbell
+      siteMonitor: http://liftr.liftr.svc.cluster.local:8080/healthz
   # Placeholder: the live-streaming project, not deployed yet (custom.js PLANNED shows it as "planned").
   - StageStream:
       description: Live concert streaming · planned

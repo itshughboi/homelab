@@ -22,6 +22,7 @@
 #   .gitea/images/ansible/Dockerfile  ci-image             -
 #   ansible/requirements.yaml         ci-image             -   (the CI image's collections)
 #   apps/setbook/ (Dockerfile, api/, web/, fieldkit/)  setbook-image  -   (the app's image; the pod still needs a restart)
+#   apps/liftr/ (Dockerfile, *.go, go.mod, go.sum, web/)  liftr-image  -   (the app's image; the pod still needs a restart)
 #
 # --plan prints what it would start and calls nothing.
 # Needs SEMAPHORE_URL and SEMAPHORE_API_TOKEN (as scripts/deploy-on-merge.sh), curl and jq.
@@ -47,6 +48,7 @@ for p in backup-jobs pbs-jobs; do
 done
 grep -qxE '\.gitea/images/ansible/Dockerfile|ansible/requirements\.yaml' <<<"$changed" && todo+=("ci image|ci-image|{}")
 grep -qE '^apps/setbook/(Dockerfile$|api/|web/|fieldkit/)' <<<"$changed" && todo+=("setbook image|setbook-image|{}")
+grep -qE '^apps/liftr/(Dockerfile$|[^/]*\.go$|go\.(mod|sum)$|web/)' <<<"$changed" && todo+=("liftr image|liftr-image|{}")
 if ((${#todo[@]} == 0)); then echo "Nothing to apply (${BEFORE:0:8}..${AFTER:0:8})."; exit 0; fi
 echo "To apply (${BEFORE:0:8}..${AFTER:0:8}):"; printf '  %s\n' "${todo[@]%%|*}"
 

@@ -4,8 +4,9 @@
 #
 #   runner   apps/docker/gitea-runner/docker-config.json.sops   CI job images (the runner VM)
 #   setbook  apps/kubernetes/talos/apps/setbook/gitea-registry.sops.yaml   imagePullSecret (Talos)
+#   liftr    apps/kubernetes/talos/apps/liftr/gitea-registry.sops.yaml     imagePullSecret (Talos)
 #
-#   scripts/gitea-registry-logins.sh [runner|setbook]      (no argument: both)
+#   scripts/gitea-registry-logins.sh [runner|setbook|liftr]      (no argument: runner and setbook)
 #
 # Each gets its own token, made by Gitea's command line on Athena with the scope read:package (it can
 # pull images, nothing else), and it goes straight into sops: never printed, never an argument. Then
@@ -42,9 +43,16 @@ import base64,sys
 print("apiVersion: v1\nkind: Secret\ntype: kubernetes.io/dockerconfigjson\nmetadata:\n  name: gitea-registry\n  namespace: setbook\ndata:\n  .dockerconfigjson: "+base64.b64encode(sys.stdin.read().strip().encode()).decode())' \
     | store apps/kubernetes/talos/apps/setbook/gitea-registry.sops.yaml yaml yaml
 }
+liftr() {
+  token liftr | docker_config | python3 -c '
+import base64,sys
+print("apiVersion: v1\nkind: Secret\ntype: kubernetes.io/dockerconfigjson\nmetadata:\n  name: gitea-registry\n  namespace: liftr\ndata:\n  .dockerconfigjson: "+base64.b64encode(sys.stdin.read().strip().encode()).decode())' \
+    | store apps/kubernetes/talos/apps/liftr/gitea-registry.sops.yaml yaml yaml
+}
 case ${1:-both} in
   runner) runner ;;
   setbook) setbook ;;
+  liftr) liftr ;;
   both) runner; setbook ;;
-  *) echo "usage: scripts/gitea-registry-logins.sh [runner|setbook]"; exit 2 ;;
+  *) echo "usage: scripts/gitea-registry-logins.sh [runner|setbook|liftr]"; exit 2 ;;
 esac

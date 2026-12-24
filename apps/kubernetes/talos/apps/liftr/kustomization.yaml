@@ -1,0 +1,25 @@
+# Liftr on Talos (the app: apps/liftr). Plain kustomize (Argo CD compatible): kubectl kustomize .
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: liftr                    # = the folder name = Argo CD's destination namespace
+resources:
+  - namespace.yaml
+  - networkpolicies.yaml
+  - postgres.yaml
+  - liftr.yaml
+  - sso-middleware.yaml
+  - certificate.yaml
+  - ingressroute.yaml
+# Built and pushed by the Semaphore template liftr-image (ansible/playbooks/docker/liftr-image), which
+# tags every build with its commit and "latest"; the Deployment pulls latest on each restart.
+images:
+  - name: gitea.hughboi.cc/hughboi/liftr
+    newTag: latest
+  - name: postgres
+    newTag: "16-alpine"
+generators:
+  - ksops.yaml
+components:
+  - ../../components/keep-volumes   # volume claims are never pruned (R-22)
+  - ../../components/reload-on-change   # restart when its secrets change (Reloader)
+  - ../../components/fast-failover   # off a dead node in 60 s, not 300 (#215)

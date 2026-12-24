@@ -1,0 +1,57 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: liftr
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: liftr}
+  template:
+    metadata:
+      labels: {app: liftr}
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      imagePullSecrets:
+        - name: gitea-registry       # read-only login for Gitea's registry (scripts/gitea-registry-logins.sh)
+      containers:
+        - name: liftr
+          image: gitea.hughboi.cc/hughboi/liftr:latest
+          imagePullPolicy: Always
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: liftr-env, key: POSTGRES_PASSWORD}
+            - name: DATABASE_URL     # $(POSTGRES_PASSWORD) is filled in by Kubernetes from the line above
+              value: postgres://liftr:$(POSTGRES_PASSWORD)@liftr-postgres:5432/liftr?sslmode=disable
+          # LIFTR_OWNER_EMAIL: the one email let in (secret: it stays out of the public copy of this repo).
+          envFrom:
+            - secretRef:
+                name: liftr-env
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            initialDelaySeconds: 20
+            periodSeconds: 30
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: liftr
+spec:
+  selector: {app: liftr}
+  ports:
+    - port: 8080
+      targetPort: 8080
