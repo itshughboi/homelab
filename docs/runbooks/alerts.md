@@ -610,8 +610,8 @@ and node_systemd_timer_last_trigger_seconds{name=~"(config-drift|pbs-freshness|d
 **What to do:** The timer should have run by now. On the host: systemctl status `name`; systemctl list-timers.
 
 ```promql
-time() - node_systemd_timer_last_trigger_seconds{name=~"(dock-prod-dumps|athena-dumps|vaultwarden-backup|pocket-id-snapshot-check|pve-config-backup|repo-mirror-check|ansible-drift|vaultwarden-offsite-check|nugs-nightly)\\.timer"} > 26 * 3600
-and node_systemd_timer_last_trigger_seconds{name=~"(dock-prod-dumps|athena-dumps|vaultwarden-backup|pocket-id-snapshot-check|pve-config-backup|repo-mirror-check|ansible-drift|vaultwarden-offsite-check|nugs-nightly)\\.timer"} > 0
+time() - node_systemd_timer_last_trigger_seconds{name=~"(dock-prod-dumps|athena-dumps|vaultwarden-backup|pocket-id-snapshot-check|pve-config-backup|repo-mirror-check|ansible-drift|vaultwarden-offsite-check|nugs-nightly|nugs-backup)\\.timer"} > 26 * 3600
+and node_systemd_timer_last_trigger_seconds{name=~"(dock-prod-dumps|athena-dumps|vaultwarden-backup|pocket-id-snapshot-check|pve-config-backup|repo-mirror-check|ansible-drift|vaultwarden-offsite-check|nugs-nightly|nugs-backup)\\.timer"} > 0
 ```
 
 **warning** after 30m · `apps/docker/monitoring/prometheus/rules/hosts.yaml`, group `hosts` · evaluated by the central Prometheus (monitor VM)

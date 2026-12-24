@@ -1,0 +1,11 @@
+# Let's Encrypt certificate for the production name (Traefik's wildcard covers it too; this one
+# keeps the app independent of it).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: wallos-hughboi
+  namespace: wallos
+spec:
+  secretName: wallos-hughboi-tls
+  dnsNames: [wallos.hughboi.cc]
+  issuerRef: {name: letsencrypt-production, kind: ClusterIssuer}

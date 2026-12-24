@@ -1273,6 +1273,35 @@
     "survey_vars": []
   },
   {
+    "name": "setup-nugs",
+    "description": "The nugs archiver on the torrent VM: the Jellyfin share, the downloader, its page and API. Its timers stay off until a run with nugs_live=true (the switch from dock-prod). After setup-torrent.",
+    "playbook": "ansible/playbooks/ubuntu/setup-nugs/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [
+      "torrent"
+    ],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
+    "name": "nugs-state-copy",
+    "description": "Stops the nugs page and timers on dock-prod and copies its state (history, jobs, artwork) to the torrent VM. Run with confirm=yes, after setup-nugs; the first half of the switch.",
+    "playbook": "ansible/playbooks/ubuntu/nugs-state-copy/main.yaml",
+    "inventory": "homelab",
+    "repository": "homelab",
+    "environment": "default",
+    "arguments": [],
+    "limit": [
+      "dock-prod",
+      "torrent"
+    ],
+    "allow_override_limit": false,
+    "survey_vars": []
+  },
+  {
     "name": "log-shipper",
     "description": "Alloy as a native service on the VMs without an Alloy container (runner, unifi): their journal to Loki, Alloy's metrics to Prometheus. Run again after a new alloy_version or a config change.",
     "playbook": "ansible/playbooks/ubuntu/log-shipper/main.yaml",

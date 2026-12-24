@@ -1,0 +1,124 @@
+---
+# Moves the nugs archiver's state from dock-prod to the torrent VM: the catalogue history, health and
+# job records, the per-artist run state and the artwork (about 40 MB; the logs, the staging folder
+# and the login session stay behind, the session is made again on the first run).
+#
+#   (cd ansible && ansible-playbook playbooks/ubuntu/nugs-state-copy/main.yaml -l dock-prod,torrent -e confirm=yes)
+#   Semaphore: template nugs-state-copy
+#
+# Run setup-nugs first (code, mount, page). This is the first half of the switch: it stops the dock-prod
+# copy (page, timers) so its databases are quiet, then copies. Nothing on dock-prod is deleted; going
+# back is `systemctl start nugs-api nugs-{watch,replays,nightly,weekly}.timer` there (MANUAL.md next to
+# the code). The second half is `setup-nugs -e nugs_live=true` and the edge route change.
+- name: Only for dock-prod and the torrent VM, and only on purpose
+  hosts: all
+  gather_facts: false
+  any_errors_fatal: true
+  strategy: linear
+  tasks:
+    - name: The run is limited to dock-prod,torrent and confirmed  # noqa: run-once[task]
+      ansible.builtin.assert:
+        that:
+          - (ansible_limit | default('')) in ['dock-prod,torrent', 'torrent,dock-prod']
+          - (confirm | default('')) == 'yes'
+        fail_msg: "add -l dock-prod,torrent -e confirm=yes (this stops the nugs page and timers on dock-prod)"
+      run_once: true
+
+- name: The old copy is stopped and packed
+  hosts: dock-prod
+  gather_facts: false
+  become: true
+  vars:
+    old_dir: /home/hughboi/nugs_downloader/Nugs-Downloader
+    pack: /var/tmp/nugs-state.tar.gz
+  tasks:
+    - name: Downloads that are running
+      ansible.builtin.command: pgrep -x nugs_dl
+      register: running
+      failed_when: running.rc == 0
+      changed_when: false
+      check_mode: false
+
+    - name: Timers stopped
+      ansible.builtin.systemd_service:
+        name: "{{ item }}.timer"
+        state: stopped
+        enabled: false
+      loop: [nugs-watch, nugs-replays, nugs-nightly, nugs-weekly]
+
+    - name: API stopped
+      ansible.builtin.systemd_service:
+        name: nugs-api.service
+        state: stopped
+
+    # Relative names, so it unpacks into whatever folder the other side runs in.
+    - name: State packed (no logs, no staging folder, no session)
+      ansible.builtin.shell: |
+        set -o pipefail
+        cd {{ old_dir | quote }}
+        { printf '%s\n' data webui/jobs webui/static/art
+          find artists -path 'artists/*.state/*' -type f ! -name '*.log' ! -name '*.out' ! -name '*.lock'; } \
+          | tar -T - -czf {{ pack | quote }}
+        chmod 0600 {{ pack | quote }}
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Fetched to the controller
+      ansible.builtin.fetch:
+        src: "{{ item }}"
+        dest: /var/tmp/nugs-copy/
+        flat: true
+      loop: ["{{ pack }}"]
+
+- name: The new copy gets it
+  hosts: torrent
+  gather_facts: false
+  become: true
+  vars:
+    nugs_dir: /opt/nugs-archiver
+    nugs_app_user: hughboi
+  tasks:
+    - name: API stopped while the state lands
+      ansible.builtin.systemd_service:
+        name: nugs-api.service
+        state: stopped
+
+    - name: State unpacked
+      ansible.builtin.unarchive:
+        src: /var/tmp/nugs-copy/nugs-state.tar.gz
+        dest: "{{ nugs_dir }}"
+        owner: "{{ nugs_app_user }}"
+        group: "{{ nugs_app_user }}"
+
+    - name: The library table is rebuilt from what is on the share
+      ansible.builtin.command:
+        cmd: /usr/bin/python3 -I webui/library_db.py rebuild
+        chdir: "{{ nugs_dir }}"
+      become: true
+      become_user: "{{ nugs_app_user }}"
+      changed_when: true
+
+    - name: API started again
+      ansible.builtin.systemd_service:
+        name: nugs-api.service
+        state: started
+
+    - name: The copies on the controller and on dock-prod are removed
+      ansible.builtin.file:
+        path: /var/tmp/nugs-copy
+        state: absent
+      delegate_to: localhost
+      become: false
+      changed_when: true
+
+- name: dock-prod's packed copies removed
+  hosts: dock-prod
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Removed
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: [/var/tmp/nugs-state.tar.gz]

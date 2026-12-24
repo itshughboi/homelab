@@ -13,6 +13,12 @@ paths = [
   # gitignored. Minified vendor JS (asciinema-player) trips the aws-access-token rule
   # on base64 blobs. The path is gone from HEAD; this silences the history hits.
   '''docs/hugo/public/.*''',
+  # The nugs archiver's code (its own folder, nugs-archiver): the mobile app's developer key and client ID
+  # that the open-source downloader it comes from has in its source (Sorrow446/Nugs-Downloader, same
+  # values, checked 2026-12-23). Public identifiers every copy of that program carries, not the owner's
+  # login (that is in ansible/nugs-config.sops.yaml).
+  '''(^|/)nugs-archiver/main\.go$''',
+  '''(^|/)nugs-archiver/webui/purchased\.py$''',
 ]
 
 # Rotated-and-dead historical leaks. gitleaks scans full history, so already-rotated

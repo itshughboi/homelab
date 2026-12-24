@@ -1,0 +1,95 @@
+# Wallos (bellamy/wallos): a PHP app behind nginx, SQLite on a volume. The image starts as root
+# (startup.sh), but nothing in it needs root once the volumes are writable for www-data, so the
+# pod runs as that user (82) with no capabilities but NET_BIND_SERVICE (nginx on port 80), and
+# start.sh / scheduler.sh (ConfigMap wallos-scripts) replace startup.sh and its cron. Checked with
+# the image in a container started this way before it was written here.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wallos
+  namespace: wallos
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: wallos
+  template:
+    metadata:
+      labels:
+        app: wallos
+    spec:
+      securityContext:   # Pod Security restricted (docs/9-talos/16-Pod-Security.md)
+        runAsNonRoot: true
+        runAsUser: 82
+        runAsGroup: 82
+        fsGroup: 82
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: wallos
+          image: bellamy/wallos:6.2.0
+          command: ["dumb-init", "--", "sh", "/scripts/start.sh"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+              add: ["NET_BIND_SERVICE"]
+          ports:
+            - containerPort: 80
+              name: http
+          env:
+            - name: TZ
+              value: America/Denver
+          readinessProbe:
+            httpGet:
+              path: /health.php
+              port: 80
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          livenessProbe:
+            httpGet:
+              path: /health.php
+              port: 80
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          volumeMounts:
+            - name: db
+              mountPath: /var/www/html/db
+            - name: logos
+              mountPath: /var/www/html/images/uploads/logos
+            - name: scripts
+              mountPath: /scripts
+            - name: run
+              mountPath: /var/run
+            - name: nginx-lib
+              mountPath: /var/lib/nginx
+            - name: nginx-log
+              mountPath: /var/log/nginx
+            - name: cron-log
+              mountPath: /var/log/cron
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+      volumes:
+        - name: db
+          persistentVolumeClaim:
+            claimName: wallos-db
+        - name: logos
+          persistentVolumeClaim:
+            claimName: wallos-logos
+        - name: scripts
+          configMap:
+            name: wallos-scripts
+        - {name: run, emptyDir: {}}
+        - {name: nginx-lib, emptyDir: {}}
+        - {name: nginx-log, emptyDir: {}}
+        - {name: cron-log, emptyDir: {}}
+        - {name: tmp, emptyDir: {}}

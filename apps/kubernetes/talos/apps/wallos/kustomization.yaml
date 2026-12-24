@@ -1,0 +1,29 @@
+# wallos on Talos. Plain kustomize (Argo CD compatible). Build: kubectl kustomize .
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: wallos            # = the folder name = Argo CD's destination namespace
+resources:
+  - certificate.yaml
+  - deployment.yaml
+  - ingressroute.yaml
+  - namespace.yaml
+  - pvc.yaml
+  - service.yaml
+# The two scripts that replace the image's root-only startup.sh and its cron (see start.sh)
+configMapGenerator:
+  - name: wallos-scripts
+    files:
+      - start.sh
+      - scheduler.sh
+patches:
+  - target: {kind: Deployment}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/enableServiceLinks
+        value: false
+# Default-deny ingress + the allows every app needs (traefik, monitoring, homepage, own namespace)
+components:
+  - ../../components/default-deny-ingress
+  - ../../components/keep-volumes   # volume claims are never pruned (R-22)
+  - ../../components/reload-on-change   # restart when its scripts change (Reloader)
+  - ../../components/fast-failover   # off a dead node in 60 s, not 300 (#215)

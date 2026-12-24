@@ -43,7 +43,12 @@ spec:
           # when it changed. The image puts its own start time in that hash, so with two copies it
           # differed every time the other one answered. The build's id instead: the same in both, and
           # new with every version.
-          args: ["sh", "-c", "export HOMEPAGE_BUILDTIME=$(cat .next/BUILD_ID); exec node server.js"]
+          #
+          # Node refuses a request whose headers pass 16 KB with a 431, and a browser that has met every
+          # app on *.hughboi.cc (the login's session and CSRF cookies are shared by the whole domain) can
+          # send more than that: the page then answered "431 Request Header Fields Too Large" right after
+          # the login (2026-12-23). 64 KB is the limit here; everything in front of Homepage allows more.
+          args: ["sh", "-c", "export HOMEPAGE_BUILDTIME=$(cat .next/BUILD_ID); exec node --max-http-header-size=65536 server.js"]
           ports:
             - containerPort: 3000
               name: http

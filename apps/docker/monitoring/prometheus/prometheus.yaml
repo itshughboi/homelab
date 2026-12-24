@@ -148,6 +148,10 @@ scrape_configs:
       - targets: ['10.10.10.16:9100']
         labels:
           instance: auth
+      # The torrent VM (ansible/playbooks/ubuntu/setup-torrent): the nugs timers' metrics come from here once they are switched on.
+      - targets: ['10.10.90.10:9100']
+        labels:
+          instance: torrent
       # Proxmox hosts (ansible/playbooks/proxmox/node-exporter).
       - targets: ['10.10.10.1:9100']
         labels:

@@ -115,8 +115,8 @@ groups:
           description: 'The timer should have run by now. On the host: systemctl status {{ $labels.name }}; systemctl list-timers.'
       - alert: HostTimerOverdue
         expr: |
-          time() - node_systemd_timer_last_trigger_seconds{name=~"(dock-prod-dumps|athena-dumps|vaultwarden-backup|pocket-id-snapshot-check|pve-config-backup|repo-mirror-check|ansible-drift|vaultwarden-offsite-check|nugs-nightly)\\.timer"} > 26 * 3600
-          and node_systemd_timer_last_trigger_seconds{name=~"(dock-prod-dumps|athena-dumps|vaultwarden-backup|pocket-id-snapshot-check|pve-config-backup|repo-mirror-check|ansible-drift|vaultwarden-offsite-check|nugs-nightly)\\.timer"} > 0
+          time() - node_systemd_timer_last_trigger_seconds{name=~"(dock-prod-dumps|athena-dumps|vaultwarden-backup|pocket-id-snapshot-check|pve-config-backup|repo-mirror-check|ansible-drift|vaultwarden-offsite-check|nugs-nightly|nugs-backup)\\.timer"} > 26 * 3600
+          and node_systemd_timer_last_trigger_seconds{name=~"(dock-prod-dumps|athena-dumps|vaultwarden-backup|pocket-id-snapshot-check|pve-config-backup|repo-mirror-check|ansible-drift|vaultwarden-offsite-check|nugs-nightly|nugs-backup)\\.timer"} > 0
         for: 30m
         labels:
           severity: warning

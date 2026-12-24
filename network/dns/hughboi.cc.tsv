@@ -31,6 +31,7 @@ freshrss	300	A	10.10.30.71	FreshRSS on Talos: the cluster's Traefik (apps/kubern
 atuin	300	A	10.10.30.71	atuin (shell history sync) on Talos: the cluster's Traefik (apps/kubernetes/talos/apps/atuin)
 bookkeeping	300	A	10.10.30.71	ezBookkeeping on Talos: the cluster's Traefik (apps/kubernetes/talos/apps/ezbookkeeping)
 mealie	300	A	10.10.30.71	Mealie on Talos: the cluster's Traefik (apps/kubernetes/talos/apps/mealie)
+wallos	300	A	10.10.30.71	Wallos on Talos: the cluster's Traefik (apps/kubernetes/talos/apps/wallos)
 truenas	300	A	10.10.10.14	web UI through Traefik on the edge VM; the box itself is 10.10.10.5
 fastenhealth	300	A	10.10.30.71	Fasten Health on Talos: the cluster's Traefik (apps/kubernetes/talos/apps/fasten-health)
 synology	300	A	10.10.10.14	DSM through Traefik on the edge VM; the box itself is 10.10.10.87

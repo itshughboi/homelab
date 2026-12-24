@@ -39,6 +39,7 @@ The scripts need `source talos/lab/env.sh` first.
 | [setbook](apps/setbook/README.md) | Concert diary | https://setbook.hughboi.cc | Pocket ID |
 | [setbook staging](apps/setbook-staging/README.md) | The next release of setbook, with its own database | https://setbook-staging.hughboi.cc | Pocket ID |
 | [storage-exporters](apps/storage-exporters/README.md) | Storage numbers for Prometheus | – | – |
+| [wallos](apps/wallos/README.md) | Subscription tracker | https://wallos.hughboi.cc | Own |
 | [syncthing](apps/syncthing/README.md) | File sync, unused | https://syncthing.hughboi.cc | Pocket ID |
 
 All of them together use about 3.4 GiB of memory (2026-12-19), the platform about 5 GiB more. Nothing is parked. Retired apps: [_sunset](_sunset/README.md).

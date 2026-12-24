@@ -11,6 +11,11 @@
 #                                        give every file and folder already in one dataset the
 #                                        file's owner and access entries (after an owner changed);
 #                                        without --apply it only says what it would do
+#   scripts/truenas-datasets.sh rename OLD NEW [--apply]
+#                                        rename a dataset in place (its data, key and snapshots stay);
+#                                        NEW must be in the file and OLD not; it lists the shares and
+#                                        snapshot tasks that name OLD, which are changed by their own
+#                                        scripts afterwards; without --apply it only says what it would do
 #   scripts/truenas-datasets.sh keys     save the key of every encryption root on TrueNAS (the pool's
 #                                        top dataset too), encrypted with SOPS, in
 #                                        storage/truenas/dataset-keys.secrets.sops.yaml (each must be a
@@ -19,7 +24,7 @@
 #                                        every dataset on TrueNAS and what encrypts it: its own key,
 #                                        a parent's (which), or NOT ENCRYPTED (reads only)
 #
-# Create-only: never deletes, renames or re-encrypts a dataset. One change in place: a dataset with
+# Create-only: never deletes or re-encrypts a dataset, and renames one only with the rename command. One change in place: a dataset with
 # its own key that the file says inherit is put under its parent's key (zfs change-key -i, no data
 # rewritten). Any other wrong encryption is reported: fixing it means a new dataset and moving the data. The owner and the access entries are set on
 # the top folder only; what is created below inherits the entries. Only reown touches existing files,
@@ -38,7 +43,7 @@ KEYS=storage/truenas/dataset-keys.secrets.sops.yaml
 HOST=${TRUENAS_HOST:-10.10.10.5}; TUSER=${TRUENAS_USER:-hughboi}
 KEY=${SSH_KEY:-$HOME/.ssh/homelab-mac_id_ed25519}
 MODE=${1:-}
-case $MODE in ""|--apply|keys|reown|export|encryption) ;; *) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;; esac
+case $MODE in ""|--apply|keys|reown|export|encryption|rename) ;; *) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;; esac
 for c in ssh jq base64; do command -v $c >/dev/null || { echo "$c not found"; exit 2; }; done
 [[ -r $FILE ]] || { echo "cannot read $FILE"; exit 2; }
 
@@ -173,6 +178,26 @@ if [[ $MODE == export ]]; then
         printf '%s\t%s\t%s\t%s\t%s\n' "$ds" "$enc" "$owner" "$access" "$purpose"
       done
   exit 0
+fi
+
+if [[ $MODE == rename ]]; then
+  old=${2:-}; new=${3:-}
+  [[ -n $old && -n $new ]] || { echo "usage: scripts/truenas-datasets.sh rename \"The Archive/Old\" \"The Archive/New\" [--apply]"; exit 2; }
+  awk -F'\t' -v d="$new" '!/^#/ && $1 == d {f=1} END {exit !f}' "$FILE" || { echo "$new is not in $FILE: change the file first"; exit 2; }
+  ! awk -F'\t' -v d="$old" '!/^#/ && $1 == d {f=1} END {exit !f}' "$FILE" || { echo "$old is still in $FILE"; exit 2; }
+  [[ -n $(call pool.dataset.query "$(q id "$old")" | jq -c '.[0] // empty') ]] || { echo "$old does not exist on TrueNAS"; exit 2; }
+  [[ -z $(call pool.dataset.query "$(q id "$new")" | jq -c '.[0] // empty') ]] || { echo "$new exists already on TrueNAS"; exit 2; }
+  [[ $(call core.get_methods | jq 'has("pool.dataset.rename")') == true ]] || { echo "this TrueNAS has no pool.dataset.rename: nothing changed"; exit 2; }
+  echo "~ rename   $old -> $new (data, encryption key and snapshots stay with it)"
+  echo "Shares and snapshot tasks that name it (change them after, with their own scripts):"
+  call sharing.nfs.query | jq -r --arg p "/mnt/$old" '.[] | select(.path == $p or (.path | startswith($p + "/"))) | "  NFS share \(.path)"'
+  call sharing.smb.query | jq -r --arg p "/mnt/$old" '.[] | select(.path == $p or (.path | startswith($p + "/"))) | "  SMB share \(.name) \(.path)"'
+  call pool.snapshottask.query | jq -r --arg d "$old" '.[] | select(.dataset == $d) | "  snapshot task \(.naming_schema) (\(.lifetime_value) \(.lifetime_unit))"'
+  echo "Stop what uses it first (Mac SMB mounts, apps). Afterwards: truenas-smb.sh rename, truenas-snapshots.sh --apply, truenas-datasets.sh keys."
+  if [[ ${4:-} != --apply ]]; then echo "To do it: scripts/truenas-datasets.sh rename \"$old\" \"$new\" --apply"; exit 1; fi
+  call -j pool.dataset.rename "$old" "$(jq -cn --arg n "$new" '{new_name: $n}')" >/dev/null
+  echo "renamed; checking again:"
+  exec "$0"
 fi
 
 if [[ $MODE == reown ]]; then

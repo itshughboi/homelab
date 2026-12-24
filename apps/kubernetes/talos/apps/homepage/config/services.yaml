@@ -347,6 +347,11 @@
       description: Private search
       icon: searxng.png
       siteMonitor: http://searxng.searxng.svc.cluster.local:8080
+  - Wallos:
+      href: https://wallos.hughboi.cc
+      description: Subscriptions
+      icon: wallos.png
+      siteMonitor: http://wallos.wallos.svc.cluster.local:80/health.php
   - ezBookKeeping:
       href: https://bookkeeping.hughboi.cc
       description: Finances

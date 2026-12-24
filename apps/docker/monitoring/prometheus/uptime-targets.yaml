@@ -90,6 +90,8 @@
   labels: {name: Atuin, group: Talos apps, module: http_2xx}
 - targets: ['https://mealie.hughboi.cc']
   labels: {name: Mealie, group: Talos apps, module: http_2xx}
+- targets: ['https://wallos.hughboi.cc/health.php']
+  labels: {name: Wallos, group: Talos apps, module: http_2xx}
 - targets: ['https://hoarder.hughboi.cc']
   labels: {name: Hoarder, group: Talos apps, module: http_2xx}
 - targets: ['https://paperless.hughboi.cc']

@@ -4,6 +4,10 @@
 #
 #   scripts/truenas-users.sh          show what is missing or different (reads only)
 #   scripts/truenas-users.sh --apply  create the missing groups and users, check again
+#   scripts/truenas-users.sh rename OLD NEW [--apply]
+#                                     give a service user and its group a new name (same number, so
+#                                     the files keep their owner); NEW must be in the file and OLD not;
+#                                     without --apply it only says what it would do
 #
 # A service user owns an app's dataset and never signs in: password disabled, no SMB, shell nologin,
 # home /var/empty, no role. Its group has the same name and number.
@@ -20,7 +24,7 @@ FILE=${USERS_FILE:-storage/truenas/users.tsv}
 HOST=${TRUENAS_HOST:-10.10.10.5}; TUSER=${TRUENAS_USER:-hughboi}
 KEY=${SSH_KEY:-$HOME/.ssh/homelab-mac_id_ed25519}
 MODE=${1:-}
-case $MODE in ""|--apply) ;; *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;; esac
+case $MODE in ""|--apply|rename) ;; *) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;; esac
 for c in ssh jq base64; do command -v $c >/dev/null || { echo "$c not found"; exit 2; }; done
 [[ -r $FILE ]] || { echo "cannot read $FILE"; exit 2; }
 
@@ -34,6 +38,24 @@ call() {
 }
 qs() { jq -cn --arg v "$2" "[[\"$1\", \"=\", \$v]]"; }       # a query filter on a text field
 qn() { jq -cn --argjson v "$2" "[[\"$1\", \"=\", \$v]]"; }   # ... on a number
+
+if [[ $MODE == rename ]]; then
+  old=${2:-}; new=${3:-}
+  [[ -n $old && -n $new ]] || { echo "usage: scripts/truenas-users.sh rename OLD NEW [--apply]"; exit 2; }
+  [[ $new =~ ^[a-z][a-z0-9_-]{0,30}$ ]] || { echo "not a username: $new"; exit 2; }
+  awk -F'\t' -v n="$new" '!/^#/ && $1 == n {f=1} END {exit !f}' "$FILE" || { echo "$new is not in $FILE: change the file first"; exit 2; }
+  ! awk -F'\t' -v n="$old" '!/^#/ && $1 == n {f=1} END {exit !f}' "$FILE" || { echo "$old is still in $FILE: the file must name the user $new only"; exit 2; }
+  u=$(call user.query "$(qs username "$old")" | jq -c '.[0] // empty'); [[ -n $u ]] || { echo "no user $old on TrueNAS"; exit 2; }
+  [[ -z $(call user.query "$(qs username "$new")" | jq -c '.[0] // empty') ]] || { echo "a user $new exists already"; exit 2; }
+  g=$(call group.query "$(qs group "$old")" | jq -c '.[0] // empty'); [[ -n $g ]] || { echo "no group $old on TrueNAS"; exit 2; }
+  [[ -z $(call group.query "$(qs group "$new")" | jq -c '.[0] // empty') ]] || { echo "a group $new exists already"; exit 2; }
+  echo "~ rename   user $old -> $new (number $(jq -r .uid <<<"$u")), and its group $old -> $new (number $(jq -r .gid <<<"$g")); files keep their owner, their number does not change"
+  if [[ ${4:-} != --apply ]]; then echo "To do it: scripts/truenas-users.sh rename $old $new --apply"; exit 1; fi
+  call group.update "$(jq -r .id <<<"$g")" "$(jq -cn --arg n "$new" '{name: $n}')" >/dev/null
+  call user.update "$(jq -r .id <<<"$u")" "$(jq -cn --arg n "$new" '{username: $n}')" >/dev/null
+  echo "renamed; checking again:"
+  exec "$0"
+fi
 
 changes=0; todo=()
 while IFS=$'\t' read -r name num purpose || [[ -n ${name:-} ]]; do
