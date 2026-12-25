@@ -4,6 +4,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: mealie            # = the folder name = Argo CD's destination namespace
 resources:
+  - allow-from-liftr.yaml
   - certificate.yaml
   - deployment.yaml
   - ingressroute.yaml

@@ -69,6 +69,10 @@ The `IMMICH_VERSION` env var controls both images. To upgrade:
 2. Merge to `main`: deploy on merge pulls the images and recreates the containers
 3. The server runs DB migrations automatically on startup — check `docker logs immich_server` for success
 
+Immich v4 (2026-12-24): server and machine learning at `v4.0.1`. The database stays at Postgres 14 with VectorChord 0.4.3 (v4's minimum is 0.4; Postgres 19 is optional and a later, separate change). The server has a `/cache` volume (`immich_immich-server-cache`), and machine learning uses the v2 models, so smart search and faces re-run after the upgrade. v2 mobile apps no longer connect: update the phone app.
+
+Smart search uses `ViT-SO400M-16-SigLIP2-384__webli`, set in `compose.yaml` as `IMMICH_CONFIG_MACHINE_LEARNING_CLIP_MODEL_NAME` (the web UI field is locked while it is set). It is the most accurate model in Immich's benchmark, about 3.9 GB of memory, so the machine-learning container is capped at 8 GB. After a change of model, run Administration > Jobs > Smart Search > All.
+
 Check the [Immich release notes](https://github.com/immich-app/immich/releases) — breaking migrations do occur between versions. Do not skip multiple major versions.
 
 ## Backup

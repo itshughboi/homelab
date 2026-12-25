@@ -28,7 +28,10 @@ spec:
                 secretKeyRef: {name: liftr-env, key: POSTGRES_PASSWORD}
             - name: DATABASE_URL     # $(POSTGRES_PASSWORD) is filled in by Kubernetes from the line above
               value: postgres://liftr:$(POSTGRES_PASSWORD)@liftr-postgres:5432/liftr?sslmode=disable
+            - name: MEALIE_URL       # recipes and the meal plan; the link is on once MEALIE_TOKEN is in the secret
+              value: http://mealie.mealie.svc.cluster.local:9000
           # LIFTR_OWNER_EMAIL: the one email let in (secret: it stays out of the public copy of this repo).
+          # MEALIE_TOKEN: Mealie's API token (scripts/liftr-mealie-token.sh); without it meals are typed in by hand.
           envFrom:
             - secretRef:
                 name: liftr-env

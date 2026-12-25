@@ -9,7 +9,7 @@ services:
     mem_limit: 4g   # cap so one runaway can't starve dock-prod (peak 1.6 GB, 2026-10-21)
     # An exact version, not "release": Renovate opens a PR for a new one (server and machine learning
     # together, groupName immich). Both instances move in the same PR.
-    image: ghcr.io/immich-app/immich-server:v3.4.2
+    image: ghcr.io/immich-app/immich-server:v4.0.1
     # no command: "start.sh immich" is deprecated (v1.118); the image entrypoint is the supported start
     extends:
       file: hwaccel.transcoding.yaml
@@ -26,12 +26,17 @@ services:
         tag: "{{.Name}}"
         labels: "com.docker.compose.project,com.docker.compose.service"
     volumes:
+      - immich-server-cache:/cache  # v4: scratch space (reverse-geocoding data first); rebuilt if lost
       # Do not edit the next line. If you want to change the media storage location on your system, edit the value of UPLOAD_LOCATION in the .env file
       - /home/hughboi/data/immich/upload/:/usr/src/app/upload  # may want to change to a bind mount. This is like if you uploaded from your phone to Immich where the files would be stored
       - /mnt/truenas/immich:/external-media:ro
       - /etc/localtime:/etc/localtime:ro
     env_file:
       - .env
+    environment:
+      # Smart search model, set here and not in the web UI (v4 reads IMMICH_CONFIG_*; the UI field is then locked).
+      # Best in Immich's benchmark (86% recall, about 3.9 GB). A change means Smart Search > All in Administration > Jobs.
+      IMMICH_CONFIG_MACHINE_LEARNING_CLIP_MODEL_NAME: ViT-SO400M-16-SigLIP2-384__webli
     healthcheck:
       disable: false
     labels:
@@ -53,10 +58,11 @@ services:
 
   immich-machine-learning:
     container_name: immich_machine_learning
-    mem_limit: 6g   # cap so one runaway can't starve dock-prod (models load on demand (OpenVINO), 2026-10-21)
-    # Machine learning gets no build of its own for every server release: 3.4.2 shipped without one,
-    # so this stays at 3.4.1 (what "release-openvino" pointed to) until Renovate offers a newer tag.
-    image: ghcr.io/immich-app/immich-machine-learning:v3.4.1-openvino
+    mem_limit: 8g   # cap so one runaway can't starve dock-prod (was 6g; the large search model needs about 4 GB, 2026-12-24)
+    # Machine learning does not always get a build for every server release (3.4.2 had none and stayed
+    # at 3.4.1): if a tag is missing, stay on the newest one that exists until Renovate offers a newer tag.
+    # v4 uses the v2 models by default (new download on first start; smart search and faces re-run).
+    image: ghcr.io/immich-app/immich-machine-learning:v4.0.1-openvino
     restart: always
     cap_add:                       ## Needed for GPU usage
       - SYS_ADMIN                  ## Needed for GPU usage
@@ -125,6 +131,8 @@ services:
       - immich
 
 volumes:
+  immich-server-cache:
+    name: immich_immich-server-cache
   immich-cache:
     name: immich_immich-cache
   immich-postgres:

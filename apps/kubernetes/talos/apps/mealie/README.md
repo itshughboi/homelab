@@ -15,3 +15,4 @@ Recipes and meal plans: https://mealie.hughboi.cc.
 
 - The alert `SecretInImage` names this image: a key packed by its makers inside the image, not one of ours ([chapter 20](../../../../../docs/9-talos/20-Vulnerability-Scanning.md)).
 - Deployed by Argo CD, backed up every night with the other Longhorn volumes, restarted on another worker within about 2 minutes when a node dies: the same for every app, in [chapter 11](../../../../../docs/9-talos/11-Apps.md).
+- Liftr (workout and meal log) reads recipes, their nutrition and the meal plan over the API with a token of its own; `allow-from-liftr.yaml` lets only Liftr's pod reach port 9000 ([Liftr on Talos](../liftr/README.md)). A recipe's nutrition fields feed Liftr's calorie and protein totals.

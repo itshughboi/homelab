@@ -116,6 +116,7 @@ The third column says what a script can change. "with `--apply`" means: without 
 | `alertmanager-peer-cert.sh` | Makes or renews the Talos Alertmanager's certificate for the gossip with the central one (lab CA, one year), as an encrypted Secret | `apps/kubernetes/talos/platform/alertmanager-gossip-tls.sops.yaml`, you commit it |
 | `semaphore-run.sh` | Start one Semaphore template by name, wait, fail if it fails (used by `scheduled-jobs.sh`) | whatever that template does |
 | `setbook-audio-token.sh` | A new token between setbook and its audio worker, piped straight into both SOPS files | the two files, you commit them |
+| `liftr-mealie-token.sh` | Puts Mealie's API token into Liftr's encrypted secret (hidden prompt or stdin), for the Mealie link | `liftr-env.sops.yaml`, you commit it |
 | `scheduled-jobs.sh` | Start the templates of one cadence (weekly, monthly, quarterly) from `ansible/semaphore/scheduled-jobs.tsv`, or one by name; run by the timers on Athena (`ansible/playbooks/ubuntu/scheduled-jobs`), ntfy on a failure | whatever those templates do |
 
 ### Gitea
@@ -390,6 +391,10 @@ user) and can't traverse into `$HOME` at all, regardless of the key file's own p
 `/etc/sops/age/` is world-traversable (`755`) with the key itself still restricted (`640`,
 `hughboi:root`). **Not kept in sync automatically** — if you rotate the key, update both copies.
 See "Deploying from Semaphore" in [docs/8-gitops/sops-secrets.md](../docs/8-gitops/sops-secrets.md).
+
+### liftr-mealie-token.sh
+
+`scripts/liftr-mealie-token.sh` (on the Mac) reads Mealie's API token from a hidden prompt or stdin and sets `MEALIE_TOKEN` in `apps/kubernetes/talos/apps/liftr/liftr-env.sops.yaml`, keeping the other keys; running it again replaces the token. Nothing is printed and the token is never on a command line. The token is made in Mealie (profile, API Tokens). Commit the file and merge: Argo CD applies it and Reloader restarts Liftr.
 
 ### `unifi-firewall.sh` — the UniFi firewall as a file in git
 

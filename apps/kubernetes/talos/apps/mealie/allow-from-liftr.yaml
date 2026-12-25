@@ -1,0 +1,18 @@
+# Liftr (the workout and meal log) reads recipes and the meal plan over Mealie's API, with its own token.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-from-liftr
+spec:
+  podSelector:
+    matchLabels: {app: mealie}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: liftr
+          podSelector:
+            matchLabels: {app: liftr}
+      ports:
+        - port: 9000

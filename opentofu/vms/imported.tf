@@ -44,6 +44,7 @@ removed {
 # for their own VMs and for Talos: over the 30 days to 2026-12-14 the containers that stay peaked at
 # 5.2 GiB together (Prometheus, cAdvisor working set), in a month without a large Immich job. 12 GB
 # leaves room for two Immich stacks scanning at once; look again after one before going lower.
+# 2026-12-24: 16 GB (was 12) for Immich v4's large search model (about 4 GB) on top of that; pve-srv-1 has 96 GB with about 13 GB free, so not more.
 # Applying a memory change leaves it pending: stop and start dock-prod at a quiet time.
 # net1 is on VLAN 10 live, not on the storage VLAN 40 the docs describe for NFS: kept as it is here
 # (changing it would cut whatever uses it); docs/4-storage/TrueNAS/README.md has the open item.
@@ -66,7 +67,7 @@ resource "proxmox_virtual_environment_vm" "dock_prod" {
     type  = "host"
   }
   memory {
-    dedicated = 12288
+    dedicated = 16384
     floating  = 0
   }
 
